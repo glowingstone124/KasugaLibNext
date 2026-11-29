@@ -1,8 +1,11 @@
 package test.kasuga.create.track;
 
 import com.simibubi.create.AllTags;
+import com.simibubi.create.content.trains.track.TrackMaterial;
+import lib.kasuga.create.compat.simrail.SimrailCompat;
 import lib.kasuga.create.registration.track.TrackReg;
 import lib.kasuga.registration.Registry;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import test.kasuga.create.bogey.AllExampleBogey;
 
@@ -30,29 +33,50 @@ public final class ExampleTracks {
         }
         registered = true;
 
+        // Simurail's track registries key by TrackType identity, so the instances handed to the
+        // materials below are the same ones registered with SimrailCompat at the end.
+        TrackMaterial.TrackType standardType = new TrackMaterial.TrackType(
+                ResourceLocation.fromNamespaceAndPath(registry.getModId(), "standard"),
+                (properties, material) -> new ExampleTrackBlock(
+                        properties,
+                        material,
+                        AllExampleBogey.STANDARD_BOGEY::getEntry
+                )
+        );
+        TrackMaterial.TrackType tielessType = new TrackMaterial.TrackType(
+                ResourceLocation.fromNamespaceAndPath(registry.getModId(), "tieless"),
+                (properties, material) -> new ExampleTrackBlock(
+                        properties,
+                        material,
+                        AllExampleBogey.CW2_BOGEY::getEntry
+                )
+        );
+
         ExampleTrackMaterial.STANDARD
                 .block(STANDARD_TRACK)
-                .trackType(
-                        ResourceLocation.fromNamespaceAndPath(registry.getModId(), "standard"),
-                        (properties, material) -> new ExampleTrackBlock(
-                                properties,
-                                material,
-                                AllExampleBogey.STANDARD_BOGEY::getEntry
-                        )
-                )
+                .trackType(standardType)
                 .setParent(registry);
         ExampleTrackMaterial.TIELESS
                 .block(TIELESS_TRACK)
-                .trackType(
-                        ResourceLocation.fromNamespaceAndPath(registry.getModId(), "tieless"),
-                        (properties, material) -> new ExampleTrackBlock(
-                                properties,
-                                material,
-                                AllExampleBogey.CW2_BOGEY::getEntry
-                        )
-                )
+                .trackType(tielessType)
                 .setParent(registry);
         STANDARD_TRACK.setParent(registry);
         TIELESS_TRACK.setParent(registry);
+
+        // Simurail compat: teach the physics bogeys these track types. Deferred by SimrailCompat
+        // until registration completes and a no-op when Simurail is absent. The track state
+        // supplier resolves the registered block lazily, so registration order does not matter.
+        SimrailCompat.registerTrackType(standardType,
+                Component.literal("Standard Track"),
+                Component.literal("Standard"),
+                false, 15.45 * 2 / 16, 5.48125 / 16,
+                () -> 1, () -> 1, () -> 1,
+                () -> STANDARD_TRACK.getEntry().defaultBlockState());
+        SimrailCompat.registerTrackType(tielessType,
+                Component.literal("Tieless Track"),
+                Component.literal("Tieless"),
+                false, 15.45 * 2 / 16, 5.48125 / 16,
+                () -> 1, () -> 1, () -> 1,
+                () -> TIELESS_TRACK.getEntry().defaultBlockState());
     }
 }

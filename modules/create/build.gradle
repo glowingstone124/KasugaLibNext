@@ -260,12 +260,21 @@ dependencies {
     runtimeOnly("dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}")
     implementation("com.tterrag.registrate:Registrate:${registrate_version}")
 
-    // Create addons resolved through CurseMaven. Pinned to the newest 1.21.1/NeoForge file of each.
-    // Simurail is built on Aeronautics; Loconautics also requires Sable and Create at runtime.
-    implementation("curse.maven:create-aeronautics-676721:9711672") { transitive = false } // Create Aeronautics 1.3.3
-    implementation("curse.maven:create-simurail-1583981:9854929") { transitive = false } // Create Simurail 0.1.5
-    implementation("curse.maven:createloconautics-1793084:9821427") { transitive = false } // Create: Loconautics 0.1.4BETA
-    implementation("curse.maven:sable-1312371:9043865") { transitive = false } // Sable 2.0.6
+    // Create addons resolved through CurseMaven. Pinned to the newest 1.21.1/NeoForge file of
+    // each. All of them are optional compat targets, not runtime requirements: compileOnly where
+    // code references them, dev-run and test classpaths keep them through localRuntime, and they
+    // are never published to consumers.
+    localRuntime("curse.maven:create-aeronautics-676721:9711672") { transitive = false } // Create Aeronautics 1.3.3
+    localRuntime("curse.maven:createloconautics-1793084:9821427") { transitive = false } // Create: Loconautics 0.1.4BETA
+    localRuntime("curse.maven:sable-1312371:9043865") { transitive = false } // Sable 2.0.6
+    compileOnly("curse.maven:create-simurail-1583981:9854929") { transitive = false } // Create Simurail 0.1.5
+    localRuntime("curse.maven:create-simurail-1583981:9854929") { transitive = false }
+    // Tests verifying the compat path compile and run against simurail directly. ModDev's unit
+    // test environment only picks up declared test configurations, not localRuntime, and loading
+    // simurail as a mod drags in its required siblings (sable, simulated).
+    testImplementation("curse.maven:create-simurail-1583981:9854929") { transitive = false }
+    testImplementation("curse.maven:sable-1312371:9043865") { transitive = false }
+    testImplementation("curse.maven:create-aeronautics-676721:9711672") { transitive = false }
 
 
 
