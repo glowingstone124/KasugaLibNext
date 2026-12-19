@@ -12,12 +12,27 @@ import java.io.*;
 import java.util.Locale;
 import java.util.Optional;
 
+/**
+ * Loads in-memory images addressed by pairs of a sprite key and a {@link BufferedImage}.
+ */
 public class BufferedImageTextureSource extends TextureSource<Pair> {
 
+    /**
+     * Creates a source for in-memory images.
+     *
+     * @param name source name used when registering this loader
+     */
     public BufferedImageTextureSource(String name) {
         super(name);
     }
 
+    /**
+     * Derives the sprite name from the first value of the pair. A resource location is
+     * used directly; a string is lowercased and interpreted in the lattice namespace.
+     *
+     * @param sourceIdentifier pair with a non-null key and an image
+     * @return the supplied or derived name, falling back to a key-hash name
+     */
     @Override
     public ResourceLocation toRL(Pair sourceIdentifier) {
         if (sourceIdentifier.getFirst() instanceof ResourceLocation rl) {
@@ -29,6 +44,13 @@ public class BufferedImageTextureSource extends TextureSource<Pair> {
         return ResourceLocation.tryBuild("lattice", "textures/" + sourceIdentifier.getFirst().hashCode());
     }
 
+    /**
+     * Encodes the image to an in-memory PNG stream.
+     *
+     * @param input pair whose second value is the source image
+     * @return an open stream the caller must close, or an empty optional if encoding
+     *         reports an I/O error
+     */
     @Override
     public Optional<InputStream> getInput(Pair input) {
         try(ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
