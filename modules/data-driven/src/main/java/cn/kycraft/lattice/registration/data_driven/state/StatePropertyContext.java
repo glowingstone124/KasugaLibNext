@@ -13,7 +13,16 @@ public final class StatePropertyContext {
 
     private StatePropertyContext() {}
 
-    /** Construct one opted-in block; nested calls and exceptions restore the previous context. */
+    /**
+     * Runs block construction with the given properties on the calling thread. Nested calls
+     * and exceptions restore the prior thread-local property set.
+     *
+     * @param properties validated properties to expose to the constructor
+     * @param constructor construction action executed synchronously
+     * @param <T> constructed value type
+     * @return the result returned by the constructor
+     * @throws NullPointerException if either argument is null
+     */
     public static <T> T construct(StatePropertySet properties, Supplier<T> constructor) {
         Objects.requireNonNull(properties, "properties");
         Objects.requireNonNull(constructor, "constructor");
@@ -27,13 +36,23 @@ public final class StatePropertyContext {
         }
     }
 
-    /** Called from an opted-in block's {@code createBlockStateDefinition} override. */
+    /**
+     * Adds the active properties from the block's {@code createBlockStateDefinition} override.
+     * Outside a construction scope this leaves the builder unchanged.
+     *
+     * @param builder Minecraft state-definition builder receiving the properties
+     */
     public static void addTo(StateDefinition.Builder<Block, BlockState> builder) {
         StatePropertySet properties = CURRENT.get();
         if (properties != null) properties.addTo(builder);
     }
 
-    /** Called after {@code super(properties)} and before registering the block's default state. */
+    /**
+     * Applies the scoped defaults after superclass construction and before default-state registration.
+     *
+     * @param state block state containing the installed properties
+     * @return the state with configured defaults, or the input state outside a construction scope
+     */
     public static BlockState applyDefaults(BlockState state) {
         StatePropertySet properties = CURRENT.get();
         return properties == null ? state : properties.applyDefaults(state);
