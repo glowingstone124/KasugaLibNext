@@ -84,3 +84,7 @@ The [Lattice website repository](https://github.com/KasugaLibGroup/KasugaLibNext
 - [Skeleton physics, IK and diamond closures](doc/explanation/skeleton-dynamics.en.md).
 - [Model loading and rendering](doc/guides/modelling.en.md) / [中文](doc/guides/modelling.md).
 - [Project & version metadata](doc/meta/README.en.md) / [中文](doc/meta/README.md): compatibility matrix, changelog, licensing, limitations and glossary.
+
+### Optional demos
+
+Download or build the optional resource packs in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos). To run the Java cinematic controllers from this source checkout, clone the demos next to it and pass `-PlatticeDemosDir=../Lattice-Demos` to the development client. Standard builds leave these assets out.

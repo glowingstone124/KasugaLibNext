@@ -72,7 +72,7 @@ public final class CobaltBlueDemo {
         SceneTrack track;
         try { track = SceneTrack.load(id("cobalt_blue/track.json")); }
         catch (RuntimeException failure) { return reject(failure.getMessage()); }
-        if (!track.available()) return reject("Cobalt blue music is missing. Run scripts/cobalt-blue.py --music <FLAC> first.");
+        if (!track.available()) return reject("Cobalt blue music is missing. Run the Lattice-Demos scripts/cobalt-blue.py --music <FLAC> first.");
         var next = new Session(track);
         next.hideGuiBefore = mc.options.hideGui;
         next.silentBefore = mc.player.isSilent();

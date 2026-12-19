@@ -122,6 +122,22 @@ tasks.named('processContentTestingResources', ProcessResources) {
 }
 
 // Pure simulation checks exercise the development demo without starting Minecraft.
+// Rendering demos opt in to content from a separate checkout. Release and normal tests stay offline.
+def latticeDemosDir = providers.gradleProperty('latticeDemosDir')
+if (latticeDemosDir.isPresent()) {
+    File demos = rootProject.file(latticeDemosDir.get())
+    File clientPack = new File(demos, 'packs/cinematics-client')
+    File dataPack = new File(demos, 'packs/cinematics-data')
+    if (!new File(clientPack, 'pack.mcmeta').isFile() || !new File(dataPack, 'pack.mcmeta').isFile()) {
+        throw new GradleException("latticeDemosDir must point to a Lattice-Demos checkout: ${demos}")
+    }
+    tasks.named('processContentTestingResources', ProcessResources) {
+        from(clientPack) { include 'assets/**' }
+        from(dataPack) { include 'data/**' }
+    }
+}
+
+
 sourceSets.test.compileClasspath += sourceSets.contentTesting.output
 sourceSets.test.runtimeClasspath += sourceSets.contentTesting.output
 

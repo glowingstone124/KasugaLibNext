@@ -1,5 +1,7 @@
 # Nebula 曲速飞行 demo
 
+运行前把 [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos) 克隆到本仓库旁边。也可以给启动脚本传 `--demos-dir /path/to/Lattice-Demos`。本次开发运行才会加载演示素材与舞台维度。
+
 Nebula 是 `contentTesting` 中的完整渲染示例：OBJ 星舰穿过体积星云，经过蓄能、跃迁、曲速和脱出，镜头从近景逐渐拉到远景。它演示 Lattice 后处理图、受管 MRT、OBJ/MTL 加载、GPU 资源、shader 参数和共享动画时钟的组合方式，不随正式库 jar 发布。
 
 ## 运行与录制
@@ -22,8 +24,8 @@ Nebula 是 `contentTesting` 中的完整渲染示例：OBJ 星舰穿过体积星
 ```sh
 python3 scripts/nebula-sim.py --cinematic --fresh-world --record-seconds 100 \
   --width 3840 --height 2160 --fps 60 --film-samples 4 --timeout-seconds 43200 \
-  --captions-zh examples/nebula-sim/homecoming/nebula-homecoming.zh.srt \
-  --captions-en examples/nebula-sim/homecoming/nebula-homecoming.en.srt \
+  --captions-zh ../Lattice-Demos/examples/nebula-sim/homecoming/nebula-homecoming.zh.srt \
+  --captions-en ../Lattice-Demos/examples/nebula-sim/homecoming/nebula-homecoming.en.srt \
   --output build/nebula-homecoming
 ```
 
@@ -138,9 +140,9 @@ flowchart LR
 | `map_Ke` | 自发光数据图 |
 | `Ke` / `Pr` | 材质自发光颜色 / 标量粗糙度 |
 
-`map_Pr` 在本 demo 中承载打包数据图。通道解释属于 Nebula shader 约定，不能推断其他 OBJ renderer 自动采用同样语义。贴图名称由 MTL 提供。底色生成提示词见 [imagegen-material-prompt.txt](../../examples/nebula-sim/imagegen-material-prompt.txt)，其余数据图由 [资产脚本](../../scripts/generate-nebula-starship-obj.py) 生成。
+`map_Pr` 在本 demo 中承载打包数据图。通道解释属于 Nebula shader 约定，不能推断其他 OBJ renderer 自动采用同样语义。贴图名称由 MTL 提供。底色生成提示词见 [imagegen-material-prompt.txt](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/examples/nebula-sim/imagegen-material-prompt.txt)，其余数据图由 [资产脚本](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/scripts/generate-nebula-starship-obj.py) 生成。
 
-主碟直径约占全舰长度的 47%。推进舱的前肩宽于尾段。以 OBJ 局部坐标计，收集器中心位于 `x=±0.116, y=0.098`，下倾的椭圆喷口中心为 `(±0.116, 0.054, -0.560)`。顶点着色器让两侧叶片反向旋转，充能时打开分体尾鳍并带动作动杆。相机和反射阴影图使用相同的变形，金属蒙皮的 UV 沿用静止坐标。前端玻璃按视线折射到内层绕组，与转动的叶片共享曲面高光。运行 `python3 scripts/generate-nebula-starship-obj.py` 可重建两艘船、轨道站的网格和共用 MTL，保留已有图像。
+主碟直径约占全舰长度的 47%。推进舱的前肩宽于尾段。以 OBJ 局部坐标计，收集器中心位于 `x=±0.116, y=0.098`，下倾的椭圆喷口中心为 `(±0.116, 0.054, -0.560)`。顶点着色器让两侧叶片反向旋转，充能时打开分体尾鳍并带动作动杆。相机和反射阴影图使用相同的变形，金属蒙皮的 UV 沿用静止坐标。前端玻璃按视线折射到内层绕组，与转动的叶片共享曲面高光。运行 `python3 ../Lattice-Demos/scripts/generate-nebula-starship-obj.py` 可重建两艘船、轨道站的网格和共用 MTL，保留已有图像。
 
 电影使用[十张 1254 × 1254 的 sRGB 分区贴图](../../modules/modelling/src/contentTesting/resources/assets/lattice_demo/models/)，覆盖船壳、维修面板、推进舱、港区模块、散热器、飞行甲板和管线等表面。公共 `GpuTexture2D.png` 支持按需请求各向异性过滤。这里的 sRGB 图请求 4 倍，取硬件支持上限，无扩展时回退到三线性过滤。
 
@@ -196,4 +198,4 @@ flowchart LR
 
 ## 运行环境
 
-[示例 README](../../examples/nebula-sim/README.md) 提供 960 × 540 的预览命令。启动脚本关闭可选渲染模组。开发环境为 Apple M3 Max、Java 21、Minecraft 1.21.1 和 NeoForge 21.1.268。其他 GPU 和外部光影包的兼容性与性能可能不同。
+[示例 README](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/examples/nebula-sim/README.md) 提供 960 × 540 的预览命令。启动脚本关闭可选渲染模组。开发环境为 Apple M3 Max、Java 21、Minecraft 1.21.1 和 NeoForge 21.1.268。其他 GPU 和外部光影包的兼容性与性能可能不同。

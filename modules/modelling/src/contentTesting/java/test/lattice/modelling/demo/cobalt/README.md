@@ -1,5 +1,7 @@
 # Cobalt blue
 
+Clone [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos) next to this checkout and add `-PlatticeDemosDir=../Lattice-Demos` to the development run.
+
 在启用 `contentTesting` 的开发客户端、私有单人世界中执行：
 
 ```text
@@ -23,7 +25,7 @@
 海岸 OBJ/MTL/贴图是可重复生成的确定性资产：
 
 ```sh
-python3 scripts/generate-cobalt-beach.py
+python3 ../Lattice-Demos/scripts/generate-cobalt-beach.py
 ```
 
 生成器同时校验有限顶点、岸线起伏和贴图尺寸。JVM 资产契约检查：
@@ -35,7 +37,7 @@ python3 scripts/generate-cobalt-beach.py
 选用音乐为「あよ - インスタントブルー」，展示信息来自 `assets/lattice_demo/cobalt_blue/track.json`。音频转换为单声道 Ogg Vorbis 以支持位置声源。用户录音和生成的 Ogg 不纳入 Git；重新准备本地音频时，在仓库根目录执行：
 
 ```sh
-python3 scripts/cobalt-blue.py --music '/Users/glowingstone/Music/网易云音乐/あよ - インスタントブルー.flac'
+python3 ../Lattice-Demos/scripts/cobalt-blue.py --music /path/to/source.flac
 ```
 
 自动客户端验收（每次使用新目录；不要再同时设置 Quick Play 世界）：

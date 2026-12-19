@@ -14,8 +14,7 @@ import time
 from fractions import Fraction
 
 ROOT = Path(__file__).resolve().parents[1]
-HOME_COMING_AUDIO = (ROOT / "modules/modelling/src/contentTesting/resources/assets/"
-                     "lattice_demo/sounds/nebula/homecoming.ogg")
+HOME_COMING_AUDIO_PATH = Path("packs/cinematics-client/assets/lattice_demo/sounds/nebula/homecoming.ogg")
 
 
 class RenderProgress:
@@ -209,6 +208,8 @@ def main():
     world_option = parser.add_mutually_exclusive_group()
     world_option.add_argument("--world", type=Path, help="Copy an existing singleplayer world")
     world_option.add_argument("--fresh-world", action="store_true", help="Create a new world in the isolated client")
+    parser.add_argument("--demos-dir", type=Path, default=ROOT.parent / "Lattice-Demos",
+                        help="Path to the external Lattice-Demos checkout")
     parser.add_argument("--output", type=Path, default=ROOT / "build/nebula-sim")
     parser.add_argument("--progress-window", action="store_true", help="Display a separate desktop progress window")
     parser.add_argument("--cinematic", action="store_true", help="Play the Enterprise docking and warp cinematic")
@@ -254,7 +255,12 @@ def main():
         parser.error("ffmpeg and ffprobe must be on PATH to record")
     if args.record_seconds and (args.width % 2 or args.height % 2):
         parser.error("H.264 capture requires even dimensions")
-    if args.cinematic and args.record_seconds and not args.picture_only and not HOME_COMING_AUDIO.is_file():
+    demos = args.demos_dir.resolve()
+    homecoming_audio = demos / HOME_COMING_AUDIO_PATH
+    for pack in ("cinematics-client", "cinematics-data"):
+        if not (demos / "packs" / pack / "pack.mcmeta").is_file():
+            parser.error(f"Missing {pack}; pass --demos-dir pointing to your Lattice-Demos checkout")
+    if args.cinematic and args.record_seconds and not args.picture_only and not homecoming_audio.is_file():
         parser.error("The local Nebula Homecoming audio asset is missing")
     if args.audio_master and (args.picture_only or not args.cinematic or not args.record_seconds or not args.audio_master.is_file()):
         parser.error("--audio-master requires an existing sound file and a cinematic recording with audio")
@@ -304,7 +310,7 @@ def main():
                     "org.gradle.wrapper.GradleWrapperMain"]
     command = [*launcher, f":modules:modelling:{task}", "--console=plain",
                f"-PlatticeClientDirectory={client}",
-               "-PlatticeNebulaAuto=true", "-PlatticeRendererMods=false"]
+               "-PlatticeNebulaAuto=true", "-PlatticeRendererMods=false", f"-PlatticeDemosDir={demos}"]
     command.append("-PlatticeNebulaFreshWorld=true" if args.fresh_world else "-PlatticeQuickPlayWorld=nebula-sim")
     if args.cinematic:
         command.append("-PlatticeNebulaCinematic=true")
@@ -337,7 +343,7 @@ def main():
         if args.cinematic and not args.picture_only:
             progress.update("muxing")
             captions = [(lang, file) for lang, file in (("eng", args.captions_en), ("zho", args.captions_zh)) if file]
-            mux_movie(output, frames / args.fps, args.audio_master or HOME_COMING_AUDIO, captions)
+            mux_movie(output, frames / args.fps, args.audio_master or homecoming_audio, captions)
             movie = output / "Nebula-Homecoming.mp4"
         progress.update("verifying")
         verify_movie(movie, args, captions)

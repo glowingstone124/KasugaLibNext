@@ -25,7 +25,7 @@ Blockbench 编辑与预览插件由独立仓库 [Lattice-BlockBenchPlugin](https
 }
 ```
 
-上例只展示放置位置；完整可编辑工程、Java/Bedrock 示例以及 Schema 在 `examples/model-components/`。扩展未知字段在插件内保留。缺少扩展时使用旧模型加载路径；未知版本保留原文并禁止插件编辑，游戏加载器给出版本错误。
+上例只展示放置位置；完整可编辑工程、Java/Bedrock 示例以及 Schema 在 [`examples/model-components/`](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/examples/model-components)。扩展未知字段在插件内保留。缺少扩展时使用旧模型加载路径；未知版本保留原文并禁止插件编辑，游戏加载器给出版本错误。
 
 ## 骨骼与引用
 
