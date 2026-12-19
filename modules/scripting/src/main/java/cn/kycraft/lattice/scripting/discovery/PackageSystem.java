@@ -22,6 +22,12 @@ import java.io.InputStreamReader;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Discovers script packages in a scoped resource pack and records scan diagnostics.
+ *
+ * <p>A scan starts at {@code scripts/package.toml}. A resolved root can declare workspace
+ * directories, whose packages are registered in the same registry as the root.</p>
+ */
 @Context()
 public class PackageSystem {
 
@@ -43,30 +49,55 @@ public class PackageSystem {
     protected final Set<String> engineMissing = new HashSet<>();
 
 
+    /** Clears accumulated package and engine diagnostics before a new discovery pass. */
     public void init() {
         synchronized (loadingErrors) { loadingErrors.clear(); }
         engineErrors.clear();
         synchronized (engineMissing) { engineMissing.clear(); }
     }
 
+    /**
+     * Checks whether package diagnostics have been recorded.
+     *
+     * @return whether the package error list is nonempty
+     */
     public boolean hasLoadingErrors() {
         synchronized (loadingErrors) {
             return !loadingErrors.isEmpty();
         }
     }
 
+    /**
+     * Returns a snapshot of the package diagnostics in recording order.
+     *
+     * @return an unmodifiable copy of the current package error list
+     */
     public List<PackageLoadingError> getLoadingErrors() {
         synchronized (loadingErrors) {
             return List.copyOf(loadingErrors);
         }
     }
 
+    /**
+     * Appends a package diagnostic to the current pass.
+     *
+     * @param error package error to record
+     */
     public void addLoadingError(PackageLoadingError error) {
         synchronized (loadingErrors) {
             loadingErrors.add(error);
         }
     }
 
+    /**
+     * Reads the UTF-8 {@code package.toml} manifest at a pack-relative directory.
+     * Entry and workspace values are normalized to lists in manifest order.
+     *
+     * @param spr resource pack that supplies the manifest
+     * @param packRelativeRoot package directory inside the pack
+     * @return parsed metadata, or {@code null} if the manifest is absent
+     * @throws PackageLoadingError if opening or reading the manifest fails with an I/O error
+     */
     @Nullable
     public PackageInfo readPackageInfo(ScopedPackResources spr, String packRelativeRoot) {
         if (!spr.exists(packRelativeRoot, "package.toml"))
@@ -96,10 +127,26 @@ public class PackageSystem {
         );
     }
 
+    /**
+     * Discovers packages and registers them in this system's configured registry.
+     *
+     * @param packResource resource pack to scan
+     * @return successfully registered packages, in discovery order
+     */
     public List<ResolvedPackage> scan(ScopedPackResources packResource) {
         return scan(packResource, packageRegistry);
     }
 
+    /**
+     * Registers the root package and then its workspace packages in the supplied registry.
+     * Workspace discovery uses the directory listing of hierarchical packs. Missing engines
+     * and duplicate registrations are recorded in the corresponding diagnostics.
+     *
+     * @param packResource resource pack to scan
+     * @param packages registry to receive the packages
+     * @return successfully registered packages, with the root first, or an empty list if
+     *         the root is absent or cannot be resolved and registered
+     */
     public List<ResolvedPackage> scan(ScopedPackResources packResource, PackageRegistry packages) {
         List<ResolvedPackage> result = new ArrayList<>();
 
@@ -194,6 +241,12 @@ public class PackageSystem {
         return type;
     }
 
+    /**
+     * Returns the names requested by packages whose engines were unavailable.
+     * This includes registered engines with loading issues.
+     *
+     * @return an unmodifiable snapshot of unavailable engine names
+     */
     public Set<String> getMissingEngines() {
         synchronized (engineMissing) {
             return Set.copyOf(engineMissing);
