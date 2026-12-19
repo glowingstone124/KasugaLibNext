@@ -751,14 +751,28 @@ public final class SkeletonRagdoll implements AutoCloseable {
         return world.addGroundPlane(y, friction, restitution);
     }
 
+    /**
+     * Adds an upward-facing plane at a host-world Y coordinate, relative to the current origin.
+     * @param y host-world height
+     * @param friction contact friction, clamped to at least zero
+     * @param restitution bounce coefficient, clamped to [0, 1]
+     * @return registered plane handle for later removal
+     */
     public PlaneCollider addGroundPlaneWorld(double y, float friction, float restitution) {
         return world.addGroundPlane((float) (y - world.worldOrigin().y), friction, restitution);
     }
 
+    /**
+     * Removes a plane from this physics world.
+     * @param plane the registered plane handle
+     */
     public void removePlaneCollider(PlaneCollider plane) {
         world.removePlaneCollider(plane);
     }
 
+    /**
+     * Removes all registered planes in the physics world, including those shared by other ragdolls.
+     */
     public void clearPlaneColliders() {
         world.clearPlaneColliders();
     }
@@ -769,6 +783,19 @@ public final class SkeletonRagdoll implements AutoCloseable {
         return world.addStaticBoxCollider(minimum, maximum, friction, restitution);
     }
 
+    /**
+     * Adds an axis-aligned box after converting both host-world corners to simulation coordinates.
+     * @param minX minimum host-world X
+     * @param minY minimum host-world Y
+     * @param minZ minimum host-world Z
+     * @param maxX maximum host-world X
+     * @param maxY maximum host-world Y
+     * @param maxZ maximum host-world Z
+     * @param friction contact friction, clamped to at least zero
+     * @param restitution bounce coefficient, clamped to [0, 1]
+     * @return registered box handle for later removal
+     * @throws IllegalArgumentException if converted bounds are non-finite or do not enclose positive volume
+     */
     public StaticBoxCollider addStaticBoxColliderWorld(
             double minX, double minY, double minZ,
             double maxX, double maxY, double maxZ,
@@ -777,10 +804,17 @@ public final class SkeletonRagdoll implements AutoCloseable {
                 world.worldToLocal(maxX, maxY, maxZ), friction, restitution);
     }
 
+    /**
+     * Removes a static box from this physics world.
+     * @param box the registered box handle
+     */
     public void removeStaticBoxCollider(StaticBoxCollider box) {
         world.removeStaticBoxCollider(box);
     }
 
+    /**
+     * Removes all registered static boxes from the physics world, including in a shared scene.
+     */
     public void clearStaticBoxColliders() {
         world.clearStaticBoxColliders();
     }
@@ -793,10 +827,17 @@ public final class SkeletonRagdoll implements AutoCloseable {
         return world.addEnvironmentMesh(friction, restitution);
     }
 
+    /**
+     * Detaches an environment mesh from the physics world; the handle retains its Java-side cells.
+     * @param mesh registered environment mesh
+     */
     public void removeEnvironmentMesh(StaticEnvironmentMesh mesh) {
         world.removeEnvironmentMesh(mesh);
     }
 
+    /**
+     * @return the current environment provider for the physics world, or {@code null} if none is installed
+     */
     public cn.kycraft.lattice.rendering.models.uml.dynamic.physics.core.CollisionEnvironment collisionEnvironment() {
         return world.collisionEnvironment();
     }
