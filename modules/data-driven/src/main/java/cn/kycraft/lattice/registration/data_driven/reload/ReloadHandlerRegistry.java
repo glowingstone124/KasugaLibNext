@@ -6,23 +6,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * The reload-domain counterpart of {@link cn.kycraft.lattice.registration.data_driven.TypeHandlerRegistry}: a
- * static, insertion-ordered table of {@link ReloadHandler}s by {@link ReloadHandler#typeName()}.
+ * Process-wide registry of reload handlers, keyed by {@link ReloadHandler#typeName()}.
  *
- * <p>Order is load-bearing. The orchestrator iterates {@link #all()} to decide both the dispatch order
- * and the register order, which together determine last-wins: a later handler's entry for an id is
- * judged against the earlier handlers' buckets exactly as the resource manager's file order would. A
- * {@link LinkedHashMap} preserves the order handlers were registered in; callers that need a specific
- * order (e.g. state machines before clips) must register in that order.
+ * <p>The reload orchestrator uses registration order when dispatching and registering
+ * entries. Register dependent handlers in the order they should run, for example state
+ * machines before clips. Replacing a handler keeps its original position.
  *
- * <p>Registration is idempotent by type name — re-registering the same {@code typeName} replaces the
- * previous handler in place, keeping its original position. This lets a {@code @Context} bean re-run
- * safely in tests without duplicating keys.
- *
- * <p>Unlike its registration-side sibling, this table exposes {@link #clearForTest()}: the absence of
- * an equivalent hook on {@code TypeHandlerRegistry} means a test that registers a handler leaks it into
- * every later test in the same JVM, and was recorded as a pitfall in the design. This table is new, so
- * the hook is present from the start; production code never calls it.
+ * <p>Configure the registry during startup, before a reload begins.
  */
 public final class ReloadHandlerRegistry {
 
@@ -41,19 +31,27 @@ public final class ReloadHandlerRegistry {
         HANDLERS.put(handler.typeName(), handler);
     }
 
-    /** The handler registered for {@code typeName}, or {@code null} when none is. */
+    /**
+     * Looks up a handler by its exact type name.
+     *
+     * @param typeName the top-level reload content type
+     * @return the registered handler, or {@code null} if the name is unknown
+     */
     public static ReloadHandler<?> get(String typeName) {
         return HANDLERS.get(typeName);
     }
 
-    /** Every registered handler, in registration order. */
+    /**
+     * Lists the handlers in registration order.
+     *
+     * @return a live, unmodifiable view that reflects registration and test resets
+     */
     public static Collection<ReloadHandler<?>> all() {
         return Collections.unmodifiableCollection(HANDLERS.values());
     }
 
     /**
-     * Drops every registered handler. Reserved for tests that install a fixture handler and must not
-     * leak it into later tests; production code leaves the table populated for the process lifetime.
+     * Resets the process-wide table to an empty state between tests that register fixture handlers.
      */
     public static void clearForTest() {
         HANDLERS.clear();

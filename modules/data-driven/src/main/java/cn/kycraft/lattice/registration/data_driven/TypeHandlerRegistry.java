@@ -48,7 +48,7 @@ public class TypeHandlerRegistry {
 
     /**
      * Returns the first handler embedded in the named parent type, or {@code null} if none exists.
-     * A parent type can therefore have only one embedded handler in this registry.
+     * If several handlers declare the same parent, this lookup uses registration order.
      *
      * @param parentType parent handler's top-level field name
      * @return first matching embedded handler, or {@code null}
