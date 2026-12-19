@@ -32,7 +32,16 @@ public final class StateProperty<T extends Comparable<T>> {
         this.property = property;
     }
 
-    /** Resolve the actual property instance; JSON-created properties are not global constants. */
+    /**
+     * Resolves the property instance from the given block's state definition.
+     *
+     * @param <T> the exact property value type
+     * @param block the block that declares the property
+     * @param name the serialized property name
+     * @param valueType the exact value class declared by the property
+     * @return a typed reference to that property on that block
+     * @throws IllegalArgumentException if the property is absent or its value class differs
+     */
     @SuppressWarnings("unchecked")
     public static <T extends Comparable<T>> StateProperty<T> of(Block block, String name, Class<T> valueType) {
         Objects.requireNonNull(block, "block");
@@ -49,20 +58,49 @@ public final class StateProperty<T extends Comparable<T>> {
         return new StateProperty<>(block, (Property<T>) property);
     }
 
+    /**
+     * @return the block that owns this property reference
+     */
     public Block block() { return block; }
 
+    /**
+     * @return the exact Minecraft property from the block's state definition
+     */
     public Property<T> property() { return property; }
 
+    /**
+     * Reads the value from the supplied state.
+     *
+     * @param state a state of the owning block
+     * @return the property's current value
+     * @throws IllegalArgumentException if the state belongs to a different block
+     */
     public T get(BlockState state) {
         requireBlock(state);
         return state.getValue(property);
     }
 
+    /**
+     * Reads the value from the block state currently at a world position.
+     *
+     * @param level the block-state reader
+     * @param pos the position to read
+     * @return the property's current value
+     * @throws IllegalArgumentException if the position contains a different block
+     */
     public T get(BlockGetter level, BlockPos pos) {
         return get(level.getBlockState(pos));
     }
 
-    /** Return another immutable state; this does not change the world or fire listeners. */
+    /**
+     * Selects a state with the requested value without updating the world.
+     * An unchanged value returns the supplied state.
+     *
+     * @param state a state of the owning block
+     * @param value an allowed value of the property
+     * @return the immutable state with that value
+     * @throws IllegalArgumentException if the state belongs to a different block or the value is not allowed
+     */
     public BlockState with(BlockState state, T value) {
         requireBlock(state);
         return state.setValue(property, Objects.requireNonNull(value, "value"));
