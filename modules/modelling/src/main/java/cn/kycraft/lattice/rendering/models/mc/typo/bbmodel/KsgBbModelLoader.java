@@ -75,6 +75,11 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
      *
      * <p>For textures with {@code render_mode} set to {@code emissive}, alpha zero is a cutout.
      * Alpha 1 through 255 gives solid coverage and an emission strength of {@code (255 - alpha) / 255}.
+     * When the image decodes, the loader registers both the albedo and the emission-bearing
+     * specular map under a sprite key derived from the model resource ID and the texture-array
+     * index. A second model may therefore use the same source image with ordinary alpha coverage.
+     * For ordinary textures, the image alpha selects opaque coverage, binary cutouts, or blending
+     * when any texel has partial alpha.
      *
      * @param identifier resource key to use for the model
      * @param input complete Blockbench model JSON
@@ -645,7 +650,8 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
     /**
      * Looks up an already registered texture without decoding or loading an image.
      *
-     * @param textureIdentifier integer material-builder key; nonnegative keys are model texture indices
+     * @param textureIdentifier integer material-builder key; use a zero-based texture-array
+     *                          index for a declared texture, rather than its exported string ID
      * @return registered texture, or null if the builder has no entry for the key
      * @throws ClassCastException if a non-null key is not an integer
      */
