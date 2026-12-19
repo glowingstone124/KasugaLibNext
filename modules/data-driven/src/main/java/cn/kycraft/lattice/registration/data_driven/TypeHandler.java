@@ -47,17 +47,29 @@ public interface TypeHandler<T> {
     /** Top-level JSON field this handler consumes, e.g. {@code "blocks"} or {@code "items"}. */
     String getTypeName();
 
-    /** Parses one JSON object into an immutable or handler-private definition value. */
+    /**
+     * Parses one JSON object without registering game content.
+     *
+     * @param json raw definition supplied by the loader
+     * @return an immutable or handler-private definition value
+     */
     T parse(JsonObject json);
 
     /**
-     * Lifecycle phase this handler is applied in. Handlers with a lower value are applied first
-     * within their phase; groups must be applied before blocks/items so that blocks can attach to
-     * already-created groups, and embedded entities after their parent blocks.
+     * Supplies the phase used by the build's stable ordering. Lower values sort before higher
+     * ones when dependencies allow it: use the groups, content, and embedded phases for the
+     * corresponding kinds of definitions.
+     *
+     * @return numeric registration phase
      */
     int getPhase();
 
-    /** Registers the parsed definition into the supplied build context. */
+    /**
+     * Applies one parsed definition using the current build's registration context.
+     *
+     * @param definition parsed definition selected for application
+     * @param context current registration build context
+     */
     void apply(T definition, BuildContext context);
 
     /**
@@ -82,6 +94,9 @@ public interface TypeHandler<T> {
     /**
      * Performs side-effect-free validation against the complete prepared definition directory.
      * Handlers that support strict preparation must implement this method.
+     *
+     * @param definition parsed definition to validate
+     * @param context read-only definition lookup and diagnostic reporting for this definition
      */
     default void validate(T definition, ValidationContext context) {
     }
@@ -91,6 +106,10 @@ public interface TypeHandler<T> {
      * The returned types become available through {@link cn.kycraft.lattice.registration.data_driven.pipeline.PreparedContent#artifacts()}
      * and the apply {@link BuildContext}. Diagnostics must be reported through the per-definition
      * validation contexts supplied by {@code context}.
+     *
+     * @param definitions selected definitions belonging to this handler
+     * @param context shared directory access and per-definition diagnostic reporting
+     * @return immutable artifacts keyed by type; each type is contributed once per build
      */
     default Map<Class<?>, ?> prepareArtifacts(
             List<? extends LocatedDefinition<?>> definitions,
@@ -103,6 +122,10 @@ public interface TypeHandler<T> {
      * Declares every final Minecraft registry entry produced by this definition.
      * The return value is empty for configuration handlers and may be empty for a registration
      * handler whose factory creates no direct registry entry in this session.
+     *
+     * @param definition parsed definition whose registry effects are declared
+     * @param context validation context for registry claims and references
+     * @return the registry entries declared for this definition
      */
     default List<RegistryClaim> claims(T definition, ValidationContext context) {
         return List.of();
@@ -110,7 +133,10 @@ public interface TypeHandler<T> {
 
     /**
      * Returns the definition that must be applied before this one. This is used for stable parent
-     * ordering and cycle detection inside a handler phase.
+     * ordering and cycle detection.
+     *
+     * @param definition parsed definition whose ordering dependency is requested
+     * @return stable key of the parent definition, or {@code null} for no parent dependency
      */
     default DefinitionKey parentDefinition(T definition) {
         return null;
@@ -163,6 +189,11 @@ public interface TypeHandler<T> {
     /**
      * Policy-aware identity used by the strict multi-source pipeline. Legacy handlers keep their
      * previous behavior unless they opt into the distinction explicitly.
+     *
+     * @param modId owning namespace for unqualified identities
+     * @param definition parsed definition to identify
+     * @param strict whether the caller is using strict multi-source preparation
+     * @return normalized identity, or {@code null} to opt out of duplicate detection
      */
     default String resolveIdentity(String modId, T definition, boolean strict) {
         return resolveIdentity(modId, definition);
