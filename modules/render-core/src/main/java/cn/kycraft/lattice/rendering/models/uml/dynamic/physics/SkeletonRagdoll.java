@@ -540,30 +540,59 @@ public final class SkeletonRagdoll implements AutoCloseable {
         world.setDragSettings(dragSettings);
     }
 
+    /**
+     * Returns an independent copy of the physics world's gravity vector.
+     * @return the current simulation acceleration vector
+     */
     public Vector3f gravity() {
         return world.gravity();
     }
 
+    /**
+     * Copies the gravity vector into the physics world and applies it to the solver.
+     * In a shared scene, this updates gravity for the entire scene.
+     * @param gravity acceleration vector in simulation axes
+     * @throws NullPointerException if {@code gravity} is null
+     */
     public void setGravity(Vector3f gravity) {
         world.setGravity(gravity);
     }
 
+    /**
+     * Returns the compatibility iteration setting.
+     * @return the stored setting; Box3D uses {@link #substepCount()} for solver subdivision
+     */
     public int solverIterations() {
         return world.solverIterations();
     }
 
+    /**
+     * Stores the compatibility iteration setting. Use {@link #setSubstepCount(int)} to tune Box3D subdivision.
+     * @param solverIterations stored iteration count from 1 through 128
+     * @throws IllegalArgumentException if the value is outside that range
+     */
     public void setSolverIterations(int solverIterations) {
         world.setSolverIterations(solverIterations);
     }
 
+    /**
+     * @return whether collision detection is enabled for this physics world
+     */
     public boolean collisionsEnabled() {
         return world.collisionsEnabled();
     }
 
+    /**
+     * Changes collision detection for the whole physics world, including other ragdolls in a shared scene.
+     * @param enabled whether the world should detect collisions
+     */
     public void setCollisionsEnabled(boolean enabled) {
         world.setCollisionsEnabled(enabled);
     }
 
+    /**
+     * @return whether continuous collision detection is enabled for this physics world
+     */
     public boolean continuousCollisionEnabled() {
         return world.continuousCollisionEnabled();
     }
@@ -573,6 +602,9 @@ public final class SkeletonRagdoll implements AutoCloseable {
         world.setContinuousCollisionEnabled(enabled);
     }
 
+    /**
+     * @return whether bodies within this ragdoll can collide; a shared scene uses this ragdoll's own setting
+     */
     public boolean selfCollisionsEnabled() {
         return physicsScene == null ? world.selfCollisionsEnabled() : sharedSelfCollisionsEnabled;
     }
@@ -589,12 +621,20 @@ public final class SkeletonRagdoll implements AutoCloseable {
         world.setSelfCollisionsEnabled(true);
     }
 
-    /** Unique body-to-body contacts from the latest Box3D step. */
+    /**
+     * Returns the current count of touching non-static shape pairs across the physics world.
+     * A shared scene can include contacts involving other ragdolls.
+     * @return the total number of non-static contact pairs
+     */
     public int selfContactCount() {
         return world.selfContactCount();
     }
 
-    /** Number of simulated bodies touching static geometry after the latest Box3D step. */
+    /**
+     * Counts registered non-static bodies with at least one contact against static geometry.
+     * In a shared scene, the count covers the whole physics world.
+     * @return the number of bodies touching static geometry
+     */
     public int staticContactBodyCount() {
         return world.staticContactBodyCount();
     }
@@ -604,23 +644,45 @@ public final class SkeletonRagdoll implements AutoCloseable {
         return world.restitutionThreshold();
     }
 
+    /**
+     * Sets the relative impact speed below which the solver suppresses bounce.
+     * Applies to the entire physics world, including a shared scene.
+     * @param threshold finite nonnegative speed, in metres per second
+     * @throws IllegalArgumentException if the threshold is negative or non-finite
+     */
     public void setRestitutionThreshold(float threshold) {
         world.setRestitutionThreshold(threshold);
     }
 
+    /**
+     * @return the number of fixed simulation steps per second
+     */
     public float simulationHertz() {
         return world.simulationHertz();
     }
 
-    /** Sets the fixed world-step frequency. Frame delta is accumulated, never used as a variable solver step. */
+    /**
+     * Sets the fixed-step frequency of the physics world and clears any accumulated fractional time.
+     * In a shared scene, this changes the frequency for the whole scene.
+     * @param simulationHertz finite frequency from 10 through 1000 Hz
+     * @throws IllegalArgumentException if the frequency is non-finite or outside that range
+     */
     public void setSimulationHertz(float simulationHertz) {
         world.setSimulationHertz(simulationHertz);
     }
 
+    /**
+     * @return the number of solver substeps within one fixed simulation step
+     */
     public int substepCount() {
         return world.substepCount();
     }
 
+    /**
+     * Sets the solver subdivision for the whole physics world, including a shared scene.
+     * @param substepCount number of substeps per fixed step, from 1 through 50
+     * @throws IllegalArgumentException if the value is outside that range
+     */
     public void setSubstepCount(int substepCount) {
         world.setSubstepCount(substepCount);
     }
@@ -643,24 +705,34 @@ public final class SkeletonRagdoll implements AutoCloseable {
         world.setSpeedLimits(maxLinearSpeed, maxAngularSpeed);
     }
 
+    /**
+     * @return the maximum number of fixed steps the world processes in one update
+     */
     public int maxFixedStepsPerUpdate() {
         return world.maxFixedStepsPerUpdate();
     }
 
     /**
-     * Bounds catch-up work performed by one {@link #step(float)} call. Excess
-     * accumulated time is discarded to prevent a persistent catch-up spiral.
+     * Sets the maximum number of fixed steps per physics-world update. When elapsed time exceeds
+     * that budget, the solver drops excess whole-step time and retains the fractional remainder.
+     * The limit applies to the whole physics world, including a shared scene.
+     * @param maximum fixed steps per update, from 1 through 1000
+     * @throws IllegalArgumentException if the value is outside that range
      */
     public void setMaxFixedStepsPerUpdate(int maximum) {
         world.setMaxFixedStepsPerUpdate(maximum);
     }
 
-    /** Number of fixed world steps completed by the latest update. */
+    /**
+     * @return the fixed world steps processed by the latest world update, or zero if it ran no steps
+     */
     public int lastFixedStepCount() {
         return world.lastFixedStepCount();
     }
 
-    /** Total wall-clock seconds discarded by the configured catch-up budget. */
+    /**
+     * @return accumulated elapsed seconds dropped by the world's catch-up limit since its last reset
+     */
     public float droppedSimulationTime() {
         return world.droppedSimulationTime();
     }
