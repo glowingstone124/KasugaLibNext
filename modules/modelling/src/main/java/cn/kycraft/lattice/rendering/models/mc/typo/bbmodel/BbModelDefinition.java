@@ -184,13 +184,24 @@ public record BbModelDefinition(
      * @param height declared image height in pixels, defaulting to the project height
      * @param uvWidth horizontal UV-canvas span in pixels, defaulting to the project width
      * @param uvHeight vertical UV-canvas span in pixels, defaulting to the project height
-     * @param emissive whether nonzero alpha stores inverse emission in the Blockbench texture
+     * @param emissive whether the loader interprets the image alpha as an emission channel;
+     *                 exported JSON enables it with a texture-level {@code "render_mode": "emissive"}.
+     *                 Alpha zero stays transparent; alpha 1 through 255 gives opaque coverage and
+     *                 emission strength {@code (255 - alpha) / 255}.
      */
     public record Texture(int index, String id, String name, String source, int width, int height,
                           int uvWidth, int uvHeight, boolean emissive) {
         /**
-         * Creates a texture with ordinary alpha coverage. All arguments follow the canonical
-         * texture constructor, with {@code emissive} defaulting to {@code false}.
+         * Creates a texture using ordinary image alpha for coverage.
+         *
+         * @param index zero-based position in the exported texture array
+         * @param id exported texture ID
+         * @param name exported display name
+         * @param source exported locator or embedded image data
+         * @param width image width in pixels
+         * @param height image height in pixels
+         * @param uvWidth horizontal UV-canvas span in pixels
+         * @param uvHeight vertical UV-canvas span in pixels
          */
         public Texture(int index, String id, String name, String source, int width, int height,
                        int uvWidth, int uvHeight) {
