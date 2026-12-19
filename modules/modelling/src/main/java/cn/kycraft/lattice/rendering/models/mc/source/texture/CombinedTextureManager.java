@@ -33,6 +33,11 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+/**
+ * Client-side source manager that stitches color, normal and specular maps in separate atlases.
+ * Queue related maps together before a resource reload; after upload the manager publishes
+ * the lookup for that batch.
+ */
 public class CombinedTextureManager extends LatticeTextureManager {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -48,7 +53,18 @@ public class CombinedTextureManager extends LatticeTextureManager {
     private final Function<ResourceLocation, SpriteContents>[] missingImages;
     private final DefaultSpriteSupplier[] defaultSprites;
 
+    /**
+     * Supplies a matching auxiliary sprite when a texture has no usable auxiliary image.
+     */
     public interface DefaultSpriteSupplier {
+        /**
+         * Creates a fallback sprite matching the color sprite's dimensions.
+         *
+         * @param rl atlas sprite name of the color image
+         * @param width width in pixels
+         * @param height height in pixels
+         * @return fallback sprite content with the requested dimensions
+         */
         SpriteContents get(ResourceLocation rl, int width, int height);
     }
 
@@ -259,6 +275,15 @@ public class CombinedTextureManager extends LatticeTextureManager {
         return combined;
     }
 
+    /**
+     * Queues normal and specular generation for a registered color texture before reload.
+     * Repeated requests for the same image instance and equal profile share the first request.
+     *
+     * @param identifier original color texture key used for registration
+     * @param source image used by the bake; keep its pixels stable while the request is pending
+     * @param profile PBR generation settings for this key
+     * @throws IllegalStateException if the pending request for the key has a different image instance or profile
+     */
     public void requestPbrBake(Object identifier, BufferedImage source, PbrBakeProfile profile) {
         bakeRequests.compute(identifier, (ignored, request) -> {
             if (request == null) return new BakeRequest(identifier, source, profile);
@@ -383,12 +408,30 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new UnsupportedOperationException("Use apply(List<SpriteLoader.Preparations>) instead for combined texture manager");
     }
 
+    /**
+     * Queues a color texture with default auxiliary maps unless a PBR bake is supplied.
+     *
+     * @param sourceIdentifier key accepted by a registered texture source
+     * @return an empty optional because the maps are prepared during reload
+     * @throws IllegalArgumentException if no registered source accepts the color key
+     */
     @Override
     public Optional<InputStream> load(@NonNull Object sourceIdentifier) {
         return this.load(sourceIdentifier, null, null);
     }
 
 
+    /**
+     * Queues one color texture and its optional auxiliary maps for the next reload. All
+     * provided identifiers are read through the texture source selected for the color key.
+     * The first registration for a color key in the batch is retained.
+     *
+     * @param sourceIdentifier color texture key accepted by a registered source
+     * @param normalMapIdentifier normal texture key, or {@code null} to use the default or baked map
+     * @param specularMapIdentifier specular texture key, or {@code null} to use the default or baked map
+     * @return an empty optional because the maps are prepared during reload
+     * @throws IllegalArgumentException if no registered source accepts the color key
+     */
     public Optional<InputStream> load(@NonNull Object sourceIdentifier,
                                       @Nullable Object normalMapIdentifier,
                                       @Nullable Object specularMapIdentifier) {
@@ -408,6 +451,13 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new IllegalArgumentException("No source found for identifier: " + sourceIdentifier);
     }
 
+    /**
+     * Looks up the color sprite in the most recently published atlas batch.
+     *
+     * @param identifier original color texture key
+     * @return the mapped sprite, the current missing sprite for an unmatched key when available,
+     *         or {@code null} when no mapping or missing sprite is available
+     */
     @Override
     public TextureAtlasSprite get(Object identifier) {
         TextureAtlasSprite[] sprites = loadedSprites.get(identifier);
@@ -436,6 +486,13 @@ public class CombinedTextureManager extends LatticeTextureManager {
         return specularMap;
     }
 
+    /**
+     * Selects one of the registered atlases in upload order.
+     *
+     * @param index {@code 0} for color, {@code 1} for normal, or {@code 2} for specular
+     * @return the corresponding live atlas
+     * @throws IllegalArgumentException if the index is outside {@code 0..2}
+     */
     public @NonNull TextureAtlas getAtlas(int index) {
         return switch (index) {
             case 0 -> getTextureAtlas();

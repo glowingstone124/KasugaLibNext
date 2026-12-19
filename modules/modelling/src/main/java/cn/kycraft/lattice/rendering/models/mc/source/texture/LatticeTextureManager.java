@@ -30,6 +30,11 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+/**
+ * Client-side manager that queues texture sources and stitches them into a Minecraft atlas.
+ * Register a source that accepts your texture key, call {@link #load(Object)} before the
+ * resource reload, and look up the uploaded sprite with {@link #get(Object)}.
+ */
 @Getter
 public class LatticeTextureManager extends SourceManager<InputStream> implements PreparableReloadListener, AutoCloseable {
 
@@ -42,6 +47,15 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
     private final Function<ResourceLocation, SpriteContents> missingImage;
 
 
+    /**
+     * Creates the client texture source manager and registers its atlas with Minecraft.
+     *
+     * @param type category used by the source loader
+     * @param name manager name used to select this source manager
+     * @param textureManager Minecraft texture registry receiving the new atlas
+     * @param textureAtlasLocation identifier under which the atlas is registered
+     * @param missingImage factory for the missing sprite, or {@code null} to use Minecraft's default
+     */
     public LatticeTextureManager(SourceType type, String name,
                                 TextureManager textureManager,
                                 ResourceLocation textureAtlasLocation,
@@ -131,6 +145,14 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
         return super.getName();
     }
 
+    /**
+     * Queues a texture for the next atlas reload. A key already queued in this batch keeps
+     * its existing source.
+     *
+     * @param sourceIdentifier key accepted by a registered texture source; use the same key for lookup
+     * @return an empty optional because the image is read during reload
+     * @throws IllegalArgumentException if no registered source accepts the key
+     */
     @Override
     public Optional<InputStream> load(Object sourceIdentifier) {
         if (this.spriteUploaders.containsKey(sourceIdentifier)) {
@@ -145,10 +167,21 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
         throw new IllegalArgumentException("No source found for identifier: " + sourceIdentifier);
     }
 
+    /**
+     * Looks up an uploaded sprite by the original source key.
+     *
+     * @param identifier key passed to {@link #load(Object)}, rather than a derived atlas sprite name
+     * @return the mapped sprite, or {@code null} if no mapping exists
+     */
     public TextureAtlasSprite get(Object identifier) {
         return loadedSprites.get(identifier);
     }
 
+    /**
+     * Gets the registered primary texture atlas.
+     *
+     * @return the live atlas updated by resource reloads
+     */
     public @NonNull TextureAtlas getTextureAtlas() {
         return this.textureAtlas;
     }
