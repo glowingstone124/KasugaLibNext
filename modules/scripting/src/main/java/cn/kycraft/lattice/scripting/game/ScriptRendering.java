@@ -28,6 +28,15 @@ public final class ScriptRendering implements ReusableScriptHandle {
 
     ScriptRendering(ScriptGame game) { this.game = game; }
 
+    /**
+     * Creates a client black-hole effect at world coordinates in blocks. The position
+     * defaults to the origin, the horizon radius to one block, and depth testing to enabled.
+     *
+     * @param definition position, horizon radius, influence, distortion, glow and depth-test settings
+     * @param callback completion receiving the owned effect handle or an error
+     * @throws IllegalArgumentException if an effect option is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void blackHole(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         Vec3 position = new Vec3(options.numberInRange("x", 0, -30_000_000, 30_000_000),
@@ -48,6 +57,15 @@ public final class ScriptRendering implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Creates a client billboard from a texture resource. Size, color and alpha interpolate
+     * between their endpoints over the effect's lifetime, expressed in ticks.
+     *
+     * @param definition texture identifier, world position, size, color, motion and lifetime
+     * @param done completion receiving the owned effect handle or an error
+     * @throws IllegalArgumentException if an effect option is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void billboard(ScriptValue definition, ScriptFunction done) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         ResourceLocation texture = GameData.id(options.string("texture", ""));
@@ -86,14 +104,42 @@ public final class ScriptRendering implements ReusableScriptHandle {
                 (rgb & 255) / 255f, alpha);
     }
 
+    /**
+     * Creates a client post-processing pipeline from a linear pass definition.
+     *
+     * @param name package-local name for the pipeline
+     * @param definition pipeline settings and ordered passes
+     * @param callback completion receiving the owned pipeline handle or an error
+     * @throws IllegalArgumentException if the name or pipeline definition is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void postProcess(String name, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         postProcess(name, ScriptRenderPipeline.Definition.parse(GameData.object(definition)), callback);
     }
 
+    /**
+     * Creates a client post-processing graph whose passes read named inputs and write an
+     * output. Passes can copy buffers or draw fullscreen shaders.
+     *
+     * @param name package-local name for the pipeline
+     * @param definition graph targets, passes and pipeline settings
+     * @param callback completion receiving the owned pipeline handle or an error
+     * @throws IllegalArgumentException if the name or graph definition is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void postProcessGraph(String name, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         postProcess(name, ScriptRenderPipeline.Definition.graph(GameData.object(definition)), callback);
     }
 
+    /**
+     * Creates a client mesh in the world render pipeline.
+     *
+     * @param name package-local name for the mesh
+     * @param definition mesh geometry and render settings
+     * @param callback completion receiving the owned mesh handle or an error
+     * @throws IllegalArgumentException if the name or mesh definition is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void worldMesh(String name, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptWorldMesh.Definition mesh = ScriptWorldMesh.Definition.parse(
                 GameData.parse(GameData.encode(definition, ScriptWorldMesh.MAX_DEFINITION_LENGTH)));
@@ -106,6 +152,16 @@ public final class ScriptRendering implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Creates a client GPU float buffer for shader passes. A closed buffer's name can
+     * be reused; a still-open buffer with the same name is reported through the callback.
+     *
+     * @param name package-local name used when referring to the buffer from a pass
+     * @param values initial numeric buffer contents
+     * @param callback completion receiving the owned buffer handle or an error
+     * @throws IllegalArgumentException if the name or values are invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void buffer(String name, ScriptValue values, ScriptFunction callback) throws ScriptException {
         float[] initial = ScriptGpuBuffer.values(values);
         ResourceLocation id = GameData.id(game.packageName + ":" + GameData.name(name)).withPrefix("script/gpu_buffer/");
