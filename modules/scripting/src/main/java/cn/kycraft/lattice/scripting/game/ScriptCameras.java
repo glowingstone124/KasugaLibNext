@@ -24,6 +24,13 @@ public final class ScriptCameras implements ReusableScriptHandle {
 
     ScriptCameras(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns this package's current player-camera handle, creating one if needed.
+     * It shares the package's four-live-camera limit with free and following cameras.
+     *
+     * @param callback completion receiving the handle or an error
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void player(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             game.runtime.requireClient();
@@ -32,6 +39,16 @@ public final class ScriptCameras implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Creates a client camera at the given world position and rotation.
+     * Position defaults to the origin and angles are in degrees. The default projection
+     * is 320 by 180 pixels with a 60-degree vertical field of view.
+     *
+     * @param definition camera position, orientation, projection, render settings and optional filter
+     * @param callback completion receiving the camera or an error
+     * @throws IllegalArgumentException if an option is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void free(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         double x = options.numberInRange("x", 0, -30_000_000, 30_000_000);
@@ -49,6 +66,15 @@ public final class ScriptCameras implements ReusableScriptHandle {
         create(callback, () -> ScriptCameraClient.free(view, settings), filter);
     }
 
+    /**
+     * Creates a client camera that follows an entity in the current client level.
+     *
+     * @param entity target entity UUID
+     * @param definition projection, render settings and optional filter
+     * @param callback completion receiving the camera or an error
+     * @throws IllegalArgumentException if the UUID or an option is invalid
+     * @throws ScriptException if the callback cannot be retained for later delivery
+     */
     @Api public void follow(String entity, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(entity);
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
