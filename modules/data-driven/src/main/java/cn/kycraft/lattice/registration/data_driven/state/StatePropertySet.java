@@ -27,7 +27,9 @@ import java.util.regex.Pattern;
 
 /** Immutable, validated properties and their defaults for one block. */
 public final class StatePropertySet {
+    /** Maximum number of allowed values in one declared property. */
     public static final int MAX_VALUES_PER_PROPERTY = 64;
+    /** Maximum product of the value counts of the properties declared in this set. */
     public static final int MAX_STATES = 4096;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_]+");
     private static final Pattern VANILLA_FIELD = Pattern.compile("[A-Z0-9_]+");
@@ -39,16 +41,45 @@ public final class StatePropertySet {
         this.entries = List.copyOf(entries);
     }
 
+    /**
+     * Returns the shared empty set.
+     *
+     * @return a set with no declared properties or defaults
+     */
     public static StatePropertySet empty() {
         return EMPTY;
     }
 
-    /** Build the same kind of property set as a {@code state_properties} JSON object. */
+    /**
+     * Creates a builder for the same kind of property set as a {@code state_properties} JSON object.
+     *
+     * @return a new, empty builder
+     */
     public static Builder builder() {
         return new Builder();
     }
 
-    /** Parse a block's {@code state_properties} object; invalid declarations fail the whole block. */
+    /**
+     * Parses a block's {@code state_properties} object in declaration order.
+     * Names are lowercase ASCII letters, digits, or underscores.
+     *
+     * <ul>
+     *   <li>{@code boolean}: defaults to {@code false}.
+     *   <li>{@code integer}: an inclusive, non-negative {@code min} to {@code max} range
+     *       ending below {@link Integer#MAX_VALUE}; defaults to {@code min}.
+     *   <li>{@code enum}: a list of unique {@code values} using the same characters as
+     *       property names; defaults to the first value.
+     *   <li>{@code vanilla}: {@code property} names a public static {@link BlockStateProperties}
+     *       field whose Minecraft property name must match the object key. The default is
+     *       the first value in the property's iteration order.
+     * </ul>
+     * Each property has at least two and at most {@link #MAX_VALUES_PER_PROPERTY} values.
+     *
+     * @param json the property declarations keyed by Minecraft property name
+     * @return the validated set of properties and defaults
+     * @throws IllegalArgumentException if a declaration is invalid or the set's combinations
+     *         exceed {@link #MAX_STATES}
+     */
     public static StatePropertySet parse(JsonElement json) {
         if (json == null || !json.isJsonObject()) {
             throw new IllegalArgumentException("state_properties must be an object");
@@ -189,6 +220,11 @@ public final class StatePropertySet {
         return new IllegalArgumentException("state property '" + name + "': " + message);
     }
 
+    /**
+     * Lists the declared properties in insertion order.
+     *
+     * @return an unmodifiable list containing the declared property instances
+     */
     public List<Property<?>> properties() {
         return entries.stream().<Property<?>>map(Entry::property).toList();
     }
@@ -215,17 +251,48 @@ public final class StatePropertySet {
 
         private Builder() {}
 
+        /**
+         * Adds a new boolean property with the given default.
+         *
+         * @param name the Minecraft property name
+         * @param defaultValue the initial value
+         * @return this builder
+         * @throws IllegalArgumentException if the name is invalid or duplicated, or the
+         *         set would exceed its state limit
+         */
         public Builder booleanProperty(String name, boolean defaultValue) {
             requireName(name);
             return add(BooleanProperty.create(name), defaultValue);
         }
 
+        /**
+         * Adds a new integer property with inclusive bounds.
+         *
+         * @param name the Minecraft property name
+         * @param min the non-negative lower bound
+         * @param max the upper bound, greater than {@code min} and below {@link Integer#MAX_VALUE}
+         * @param defaultValue the initial value within the bounds
+         * @return this builder
+         * @throws IllegalArgumentException if the name, bounds, or default are invalid,
+         *         the name is duplicated, or adding the property would exceed a limit
+         */
         public Builder integerProperty(String name, int min, int max, int defaultValue) {
             requireName(name);
             return addEntry(integerEntry(name, min, max, defaultValue));
         }
 
-        /** Add a finite string-valued property, analogous to JSON's {@code enum} type. */
+        /**
+         * Adds a finite string-valued property, analogous to JSON's {@code enum} type.
+         *
+         * @param name the Minecraft property name
+         * @param values the allowed values, each a unique, non-empty string of lowercase
+         *        ASCII letters, digits, or underscores
+         * @param defaultValue one of the allowed values
+         * @return this builder
+         * @throws NullPointerException if the list itself is null
+         * @throws IllegalArgumentException if the name or values are invalid or duplicated,
+         *         the default is not allowed, or adding the property would exceed a limit
+         */
         public Builder stringProperty(String name, List<String> values, String defaultValue) {
             requireName(name);
             Objects.requireNonNull(values, "values");
@@ -238,7 +305,18 @@ public final class StatePropertySet {
             return add(new StringStateProperty(name, values), defaultValue);
         }
 
-        /** Add an existing Minecraft property, retaining its exact instance. */
+        /**
+         * Adds an existing Minecraft property and retains its exact instance.
+         * Each allowed value must have a unique serialized name that resolves back to that value.
+         *
+         * @param <T> the value type
+         * @param property the property to retain
+         * @param defaultValue one of its allowed values
+         * @return this builder
+         * @throws NullPointerException if the property is null
+         * @throws IllegalArgumentException if the name, values, or default are invalid,
+         *         the name is duplicated, or adding the property would exceed a limit
+         */
         public <T extends Comparable<T>> Builder add(Property<T> property, T defaultValue) {
             Objects.requireNonNull(property, "property");
             return addEntry(new Entry<>(property, defaultValue));
@@ -279,6 +357,11 @@ public final class StatePropertySet {
             }
         }
 
+        /**
+         * Captures the current properties and defaults in insertion order.
+         *
+         * @return an immutable snapshot; further additions affect only later snapshots
+         */
         public StatePropertySet build() {
             return entries.isEmpty() ? EMPTY : new StatePropertySet(new ArrayList<>(entries.values()));
         }
