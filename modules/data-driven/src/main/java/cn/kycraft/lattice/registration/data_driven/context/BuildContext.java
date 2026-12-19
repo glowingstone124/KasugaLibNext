@@ -28,14 +28,36 @@ public class BuildContext {
     private final Map<String, Map<String, Object>> metaStore = new LinkedHashMap<>();
     private LocatedDefinition<?> currentDefinition;
 
+    /**
+     * Creates a legacy-mode context with an empty artifact directory.
+     *
+     * @param modId mod hosting registration
+     * @param rootGroup root group that receives registrations
+     */
     public BuildContext(String modId, JsonRegistryGroup rootGroup) {
         this(modId, rootGroup, false, PreparedArtifacts.empty());
     }
 
+    /**
+     * Creates a context with an empty artifact directory.
+     *
+     * @param modId mod hosting registration
+     * @param rootGroup root group that receives registrations
+     * @param strict whether the build uses strict preflight
+     */
     public BuildContext(String modId, JsonRegistryGroup rootGroup, boolean strict) {
         this(modId, rootGroup, strict, PreparedArtifacts.empty());
     }
 
+    /**
+     * Creates a context for applying a prepared build.
+     *
+     * @param modId mod hosting registration
+     * @param rootGroup root group that receives registrations
+     * @param strict whether the build uses strict preflight
+     * @param artifacts the prepared artifact directory
+     * @throws NullPointerException if the artifact directory is null
+     */
     public BuildContext(
             String modId,
             JsonRegistryGroup rootGroup,
@@ -73,6 +95,7 @@ public class BuildContext {
      *
      * @param type the artifact class
      * @param <T> the artifact type
+     * @return the artifact stored for that exact class
      * @throws IllegalArgumentException if the artifact is absent
      */
     public <T> T artifact(Class<T> type) {
@@ -84,37 +107,49 @@ public class BuildContext {
         return Optional.ofNullable(currentDefinition);
     }
 
+    /** @return source identifier for the current definition, or {@code null} outside a definition scope */
     @Nullable
     public String getSourceId() {
         return currentDefinition == null ? null : currentDefinition.source().sourceId();
     }
 
+    /** @return source owner's mod identifier, or {@code null} outside a definition scope */
     @Nullable
     public String getOwnerId() {
         return currentDefinition == null ? null : currentDefinition.source().ownerId();
     }
 
+    /** @return namespaces declared for the current source, or an empty set outside a definition scope */
     public Set<String> getNamespaces() {
         return currentDefinition == null ? Set.of() : currentDefinition.source().namespaces();
     }
 
+    /** @return handler type name for the current definition, or {@code null} outside a definition scope */
     @Nullable
     public String getCurrentHandlerType() {
         return currentDefinition == null ? null : currentDefinition.typeName();
     }
 
+    /** @return logical source path for the current definition, or {@code null} outside a definition scope */
     @Nullable
     public String getCurrentLogicalPath() {
         return currentDefinition == null ? null : currentDefinition.logicalPath().value();
     }
 
+    /** @return JSON pointer to the current definition, or {@code null} outside a definition scope */
     @Nullable
     public String getCurrentJsonPointer() {
         return currentDefinition == null ? null : currentDefinition.jsonPointer();
     }
 
     /**
-     * Runs apply while exposing immutable source and definition provenance to the handler.
+     * Runs an action with the given definition as its provenance and restores the previous
+     * definition even if the action throws. Nested calls restore the enclosing definition.
+     *
+     * @param definition definition to expose during the action
+     * @param action operation to execute in that scope
+     * @param <R> action result type
+     * @return the action's result
      */
     public <R> R withCurrentDefinition(LocatedDefinition<?> definition, Supplier<R> action) {
         LocatedDefinition<?> previous = currentDefinition;
