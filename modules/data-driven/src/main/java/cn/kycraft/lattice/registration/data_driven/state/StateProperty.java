@@ -106,14 +106,31 @@ public final class StateProperty<T extends Comparable<T>> {
         return state.setValue(property, Objects.requireNonNull(value, "value"));
     }
 
-    /** Change the server world, notifying neighbours and clients using Minecraft's flags 3. */
+    /**
+     * Sets the value on the server thread and notifies neighbors and clients using
+     * {@link Block#UPDATE_ALL}.
+     *
+     * @param level the server level
+     * @param pos a position occupied by the owning block
+     * @param value an allowed value of the property
+     * @return whether Minecraft accepted an actual state change
+     * @throws IllegalStateException if called off the server thread or from a property change callback
+     * @throws IllegalArgumentException if the position contains a different block or the value is not allowed
+     */
     public boolean set(ServerLevel level, BlockPos pos, T value) {
         return set(level, pos, value, Block.UPDATE_ALL);
     }
 
     /**
-     * Change the server world with explicit Minecraft update flags. Returns false for a no-op or a
-     * rejected world update; true has the same meaning as {@link Level#setBlock(BlockPos, BlockState, int)}.
+     * Sets the value on the server thread using the supplied Minecraft update flags.
+     *
+     * @param level the server level
+     * @param pos a position occupied by the owning block
+     * @param value an allowed value of the property
+     * @param flags the flags passed to {@link Level#setBlock(BlockPos, BlockState, int)}
+     * @return {@code true} when Minecraft accepts a changed state, or {@code false} for a no-op or rejected update
+     * @throws IllegalStateException if called off the server thread or from a property change callback
+     * @throws IllegalArgumentException if the position contains a different block or the value is not allowed
      */
     public boolean set(ServerLevel level, BlockPos pos, T value, int flags) {
         Objects.requireNonNull(level, "level");
@@ -129,14 +146,25 @@ public final class StateProperty<T extends Comparable<T>> {
         return next != previous && level.setBlock(pos, next, flags);
     }
 
-    /** Listen on the logical server until the returned subscription is closed. */
+    /**
+     * Subscribes to changes on the logical server.
+     *
+     * @param callback the synchronous observer; defer world writes until after it returns
+     * @return the subscription to close when observation is no longer needed
+     */
     public Subscription onChange(Consumer<Change<T>> callback) {
         return onChange(Side.SERVER, callback);
     }
 
     /**
-     * Listen on the selected logical side. A callback is synchronous and read-only: NeoForge does not
-     * permit modifying the level from its state-change hook. Do not write through other APIs either.
+     * Subscribes to value changes on the selected logical side across positions of the owning block.
+     * The block's NeoForge state-change hook dispatches observers synchronously. Read the level
+     * during the callback and defer writes until after it returns. A callback's runtime exception
+     * is logged and dispatch continues to the remaining observers.
+     *
+     * @param side the logical side or sides that dispatch changes
+     * @param callback the observer for changed values
+     * @return the subscription to close when observation is no longer needed
      */
     public Subscription onChange(Side side, Consumer<Change<T>> callback) {
         Objects.requireNonNull(side, "side");
@@ -166,8 +194,15 @@ public final class StateProperty<T extends Comparable<T>> {
     }
 
     /**
-     * Forward the NeoForge block callback here from opted-in custom block classes. Do not invoke it
-     * twice if a superclass already forwards it. Placement and removal are intentionally excluded.
+     * Dispatches same-block value changes from a NeoForge state-change hook.
+     * Forward the hook once per update; {@link DataDrivenBlock} already forwards it.
+     * Dispatch occurs for a live {@link Level} outside snapshot restoration, and only for
+     * properties whose value actually changed.
+     *
+     * @param reader the level reporting the change
+     * @param pos the changed position
+     * @param oldState the previous state
+     * @param newState the replacement state
      */
     public static void notifyChanges(LevelReader reader, BlockPos pos, BlockState oldState, BlockState newState) {
         if (LISTENERS.isEmpty() || oldState == newState || oldState.getBlock() != newState.getBlock()
@@ -201,21 +236,38 @@ public final class StateProperty<T extends Comparable<T>> {
         }
     }
 
+    /** Logical sides on which a property observer receives updates. */
     public enum Side {
-        SERVER, CLIENT, BOTH;
+        /** The logical server. */
+        SERVER,
+        /** The logical client. */
+        CLIENT,
+        /** Either logical side. */
+        BOTH;
 
         private boolean matches(boolean clientSide) {
             return this == BOTH || (clientSide ? this == CLIENT : this == SERVER);
         }
     }
 
-    /** An immutable observation; its level is read-only during the synchronous callback. */
+    /**
+     * An observation of a property transition, with an immutable position.
+     *
+     * @param <T> the property's value type
+     * @param level the level to read during the callback
+     * @param pos the changed position
+     * @param oldState the state before the update
+     * @param newState the state after the update
+     * @param oldValue the property's previous value
+     * @param newValue the property's replacement value
+     */
     public record Change<T extends Comparable<T>>(LevelReader level, BlockPos pos,
             BlockState oldState, BlockState newState, T oldValue, T newValue) {}
 
     /** Closing a subscription is idempotent; the owner is responsible for its lifecycle. */
     @FunctionalInterface
     public interface Subscription extends AutoCloseable {
+        /** Unsubscribes the observer; subsequent calls leave the subscription closed. */
         @Override void close();
     }
 
