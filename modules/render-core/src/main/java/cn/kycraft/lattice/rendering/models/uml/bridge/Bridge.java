@@ -19,18 +19,37 @@ import java.util.Map;
  * typed contexts and supply backend services explicitly to the resource factory.
  * The context/registry methods remain for existing pipeline integrations; they
  * are not the ownership boundary for GPU resources or frame scheduling.
+ *
+ * @param <R> backend renderable resource type
  */
 public interface Bridge<R> extends ModelGeometryAdapter, RenderableFactory<R> {
-    /** Builds a resource from adapted geometry; ownership passes to its context. */
+    /**
+     * Builds a resource from adapted geometry; ownership passes to its context.
+     * @param modelInstance source live model instance
+     * @param vertices sparse vertex replacements keyed by original vertices
+     * @param meshes adapted render meshes
+     * @return the new backend renderable
+     */
     R getBackendRenderable(ModelInstance modelInstance,
                            HashMap<Vertex, Vertex> vertices, Mesh[] meshes);
 
-    /** Legacy context factory; each call must return a fresh, unmounted context. */
+    /**
+     * Creates a fresh, unmounted context for an instance using the legacy integration.
+     * @param modelInstance instance for which to create a context
+     * @return a new backend context
+     */
     BackendContext<?, R, ?, ?> getBackendContext(ModelInstance modelInstance);
 
-    /** Legacy service lookup, initialized by ModelPipeLine.Builder. */
+    /**
+     * Sets the legacy backend registry used by the bridge; normally called by the pipeline builder.
+     * @param backends registered backend services keyed by backend name
+     */
     void setBackends(Map<String, Backend<?, R, ?, ?>> backends);
 
+    /**
+     * Exposes the bridge's configured legacy backend registry.
+     * @return the backend services by backend name
+     */
     Map<String, Backend<?, R, ?, ?>> getBackends();
 
     @Override
@@ -38,6 +57,11 @@ public interface Bridge<R> extends ModelGeometryAdapter, RenderableFactory<R> {
         return apply(instance);
     }
 
+    /**
+     * Adapts the instance's current geometry and passes the result to the backend factory.
+     * @param modelInstance instance providing model geometry and its current skeletal pose
+     * @return the backend resource created for the instance
+     */
     default R apply(ModelInstance modelInstance) {
         Model model = modelInstance.getModel();
         SkeletonInstance skeleton = modelInstance.getSkeletonInstance();
