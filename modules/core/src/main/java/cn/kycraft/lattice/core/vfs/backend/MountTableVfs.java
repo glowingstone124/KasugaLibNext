@@ -388,24 +388,48 @@ public final class MountTableVfs implements VirtualFileSystem {
         return List.copyOf(result);
     }
 
+    /**
+     * Writes bytes to the most specific writable mount.
+     * @param path the destination in the unified namespace
+     * @param content the bytes to write
+     * @throws IOException if the mount cannot accept the write
+     */
     @Override
     public void writeBytes(VfsPath path, byte[] content) throws IOException {
         MountResolution res = requireWritableMount(path);
         res.backend().writeBytes(res.relativePath(), content);
     }
 
+    /**
+     * Opens a write stream on the most specific writable mount. The caller closes it.
+     * @param path the destination in the unified namespace
+     * @return the stream supplied by the backend
+     * @throws IOException if the mount cannot open a write stream
+     */
     @Override
     public OutputStream openWrite(VfsPath path) throws IOException {
         MountResolution res = requireWritableMount(path);
         return res.backend().openWrite(res.relativePath());
     }
 
+    /**
+     * Creates directories in the selected writable backend.
+     * @param dir the directory in the unified namespace
+     * @throws IOException if the mount cannot create the directory
+     */
     @Override
     public void mkdirs(VfsPath dir) throws IOException {
         MountResolution res = requireWritableMount(dir);
         res.backend().mkdirs(res.relativePath());
     }
 
+    /**
+     * Deletes an entry from the selected writable backend. Active mount points and
+     * their ancestor directories are protected from deletion.
+     * @param path the entry to delete
+     * @return whether the backend removed an entry
+     * @throws IOException if the path is protected or the mount cannot delete it
+     */
     @Override
     public boolean delete(VfsPath path) throws IOException {
         Objects.requireNonNull(path, "path");
@@ -416,6 +440,14 @@ public final class MountTableVfs implements VirtualFileSystem {
         return res.backend().delete(res.relativePath());
     }
 
+    /**
+     * Moves an entry between writable paths, preserving active mount points and their
+     * ancestors. Within one backend the operation delegates directly; across backends
+     * it stages a copy followed by deletion in a write transaction.
+     * @param from the source path
+     * @param to the destination path
+     * @throws IOException if either path is protected or the move cannot be applied
+     */
     @Override
     public void move(VfsPath from, VfsPath to) throws IOException {
         Objects.requireNonNull(from, "from");
@@ -434,6 +466,12 @@ public final class MountTableVfs implements VirtualFileSystem {
         }
     }
 
+    /**
+     * Creates a staged transaction that validates writable mount targets before
+     * applying changes. Close the transaction when finished.
+     * @return the new staged transaction
+     * @throws IOException if the mount table is closed
+     */
     @Override
     public VfsWriteTransaction beginTransaction() throws IOException {
         if (closed) {
@@ -442,11 +480,24 @@ public final class MountTableVfs implements VirtualFileSystem {
         return new MountTableTransaction();
     }
 
+    /**
+     * Subscribes to events under a prefix in the unified namespace. Backend events
+     * are forwarded with their mount path prepended.
+     * @param prefix the virtual path prefix to watch
+     * @param listener the recipient of matching changes
+     * @return a subscription to close when watching is finished
+     */
     @Override
     public VfsSubscription watch(VfsPath prefix, VfsWatchListener listener) {
         return dispatcher.register(prefix, listener);
     }
 
+    /**
+     * Polls mounted backends and summarizes changes with their virtual paths.
+     * Watchers receive individual backend events through the existing subscriptions.
+     * @return a combined event, or empty if no changes are reported or the table is closed
+     * @throws IOException if a backend cannot poll
+     */
     @Override
     public Optional<VfsChangeEvent> pollExternalChanges() throws IOException {
         if (closed) {
@@ -470,6 +521,11 @@ public final class MountTableVfs implements VirtualFileSystem {
         ));
     }
 
+    /**
+     * Closes the mount table and releases watches. Backends marked for closure
+     * when unmounted are closed; other backends remain owned by their callers.
+     * @throws IOException if closing a backend fails
+     */
     @Override
     public void close() throws IOException {
         if (closed) {
