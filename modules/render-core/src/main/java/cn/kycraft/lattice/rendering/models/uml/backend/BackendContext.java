@@ -10,13 +10,24 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-/** Cached render resource owned by one backend mount; pose updates are backend-owned. */
+/**
+ * Owns the cached render resource for one mount on its backend's render
+ * thread. The backend controls pose updates and frame submission.
+ *
+ * @param <BridgeType> bridge type for the mounted model
+ * @param <BackendRenderableType> cached resource type
+ * @param <BackendContextType> backend draw input type
+ * @param <BackendTransformType> host transform or draw metadata type
+ */
 public abstract class BackendContext<
         BridgeType extends Bridge<BackendRenderableType>,
         BackendRenderableType,
         BackendContextType,
         BackendTransformType>
         implements RenderContext<BackendRenderableType, BackendContextType, BackendTransformType> {
+    /**
+     * @return the bridge associated with this mount
+     */
     @Getter
     private final BridgeType bridge;
     @Getter
@@ -29,11 +40,27 @@ public abstract class BackendContext<
     @Getter
     private boolean closed;
 
-    /** Compatibility constructor using the bridge's legacy resource factory. */
+    /**
+     * Creates a mount context using the bridge as its resource factory.
+     * The resource is allocated on the first call to {@link #apply()}.
+     *
+     * @param bridge the model bridge and resource factory
+     * @param modelInstance the instance associated with the mount
+     * @throws NullPointerException if either argument is null
+     */
     public BackendContext(BridgeType bridge, ModelInstance modelInstance) {
         this(bridge, modelInstance, bridge);
     }
 
+    /**
+     * Creates a mount context with a backend-supplied resource factory.
+     * The mount starts enabled; resource allocation is deferred to {@link #apply()}.
+     *
+     * @param bridge the model bridge
+     * @param modelInstance the instance associated with the mount
+     * @param factory the factory supplying the cached render resource
+     * @throws NullPointerException if any argument is null
+     */
     public BackendContext(BridgeType bridge, ModelInstance modelInstance,
                           RenderableFactory<? extends BackendRenderableType> factory) {
         this.bridge = Objects.requireNonNull(bridge, "bridge");
@@ -41,11 +68,22 @@ public abstract class BackendContext<
         this.factory = Objects.requireNonNull(factory, "factory");
     }
 
-    /** Returns the allocated resource without invoking a custom factory. */
+    /**
+     * Inspects the cached resource without invoking the factory.
+     *
+     * @return the allocated resource, or {@code null} before successful
+     * allocation or after closure
+     */
     public final @Nullable BackendRenderableType peekRenderable() {
         return cache;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws NullPointerException if the factory returns null; the cache
+     * remains empty and a later call may retry allocation
+     */
     @Override
     public BackendRenderableType apply() {
         if (closed) throw new IllegalStateException("Render context is closed");
@@ -56,6 +94,13 @@ public abstract class BackendContext<
     @Override
     public abstract BackendTransformType beforeRender(BackendContextType context);
 
+    /**
+     * Retires this context, clears the cached reference, and closes the
+     * resource when it implements {@link AutoCloseable}. The mount is
+     * already closed when resource cleanup runs; subsequent calls are no-ops.
+     *
+     * @throws Exception if cleanup of the cached resource fails
+     */
     @Override
     public void close() throws Exception {
         if (closed) return;
