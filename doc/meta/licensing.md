@@ -12,7 +12,7 @@ Lattice 自有代码、资源和文档（含本地 JNI 桥接代码）采用 [MI
 | --- | --- | --- | --- |
 | Box3D（提交 `336263320469e5e9febfe18697ab562488f7e97a`） | MIT License（Copyright (c) 2026 Erin Catto） | 源码位于 `modules/modelling/src/main/native/box3d/`，许可位于 `box3d/LICENSE`；打包进 JAR 的 `META-INF/THIRD_PARTY_NOTICES.md` 与 `META-INF/licenses/box3d-LICENSE.txt` | 保持上游文件不可变（由 `:modules:modelling:verifyBox3DUpstream` 校验），静态链接至 `lattice_box3d` |
 | Caliko `1.3.8` | MIT License（Copyright (c) 2016-2020 Alastair Lansley / Federation University Australia） | `modules/render-core/libs/caliko-1.3.8.jar` 与 `caliko-LICENSE.txt`；打包进 `render-core`、`modelling` 与 `library` JAR 的 `META-INF/licenses/caliko-LICENSE.txt` | 未修改的官方 `1.3.8` core jar（SHA-256 记录于 `modules/render-core/libs/README.md`） |
-| JetBrains Mono 字体 | SIL Open Font License 1.1 | `modules/modelling/src/contentTesting/resources/assets/lattice_demo/font/OFL-JetBrainsMono.txt` | 仅位于 `contentTesting` 源集，不进入发布的生产 JAR |
+| JetBrains Mono 字体 | SIL Open Font License 1.1 | [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/packs/cinematics-client/assets/lattice_demo/font/OFL-JetBrainsMono.txt) | 随可选 cinematics 客户端资源包分发 |
 
 ## `shadowJar` 内嵌与外部运行时依赖边界
 

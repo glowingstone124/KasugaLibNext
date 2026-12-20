@@ -27,7 +27,6 @@ public class ModellingTestCreativeTab {
                 }
                 // data-driven blocks: registered from JSON, so look them up by id
                 acceptBlock(output, FanDataDrivenFactories.BLOCK_ID);
-                acceptBlock(output, IkArmDemoFactories.BLOCK_ID);
                 acceptBlock(output, ResourceLocation.fromNamespaceAndPath("lattice", "fsm_test_block"));
             })
             .setParent(ModellingTestApplication.registry);

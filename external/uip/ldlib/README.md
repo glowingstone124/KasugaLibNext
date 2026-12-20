@@ -50,54 +50,10 @@ Escape clears it and returns to gameplay. For a free cursor, call
 while the world panel remains in place. Application actions that change server
 state still need the application's own networking and validation.
 
-## Interactive demo
-
-```sh
-./gradlew :external:uip:ldlib:runClientWorldDemo
-```
-
-Enter a development world; the demo appears in front of the camera and opens the
-free cursor. The isolated game directory is `run/world-ui-demo` under this module.
-Add `-PlatticeQuickPlayWorld=YourTestWorld` to open a world in that directory directly.
-
-The module's development client also provides:
-
-- `/lattice debug ldlib_ui world`: create the world panel and open its free cursor.
-- `/lattice debug ldlib_ui cursor`: reopen the cursor for the existing panel.
-- `/lattice debug ldlib_ui stop`: remove the world panel.
-- `/lattice debug ldlib_ui`: open the same controls as a regular 2D screen.
-
-The demo uses LDLib2 2.2.44's built-in MODERN stylesheet and can switch to MC/GDP
-without replacing the controls. It includes a button counter, text field, switch,
-draggable scroller, linked progress bar, selector and Chinese text. After a resource
-reload, reopen the demo to obtain updated stylesheets.
-
-## Real-client verification
-
-Use an isolated development world; the smoke edits its local UI and exits:
-
-```sh
-./gradlew :external:uip:ldlib:runClientWorldDemo \
-  -PlatticeQuickPlayWorld=YourTestWorld \
-  -PlatticeLdlibWorldSmoke=true \
-  -PlatticeLdlibCapture=/tmp/ldlib-world-ui.png
-```
-
-This checks projected button/switch/drag interactions, state-preserving theme
-switching, pointer and crosshair Unicode input through the real keyboard entry
-points, gameplay-key suppression, Escape and idempotent cleanup. It writes a
-framebuffer screenshot and checks that the unchanged title retains its glyph
-pixels after theme switching. It also reads the panel's actual RGBA attachment in
-default, hover and focused text-field states, and checks SDF alpha accumulation,
-premultiplied color, blend restoration and all four rounded corners in both paths.
-Capturing restores the previous GL texture binding.
-It writes `world-report.json`; check `passed`, since stopping the
-client after a failed assertion can still produce a successful Gradle exit.
-
-For a 2D comparison, run `:external:uip:ldlib:runClientDemo`; add
-`-PlatticeLdlibCapture=/tmp/ldlib-ui.png` to capture it and exit automatically.
-Demo/smoke classes live in `contentTesting` and are excluded from the published
-mod JAR. LDLib2 supplies its own resources and nested libraries as a dependency.
+The former interactive clients and world-UI smoke launcher were moved to the
+Lattice-Demos source archive. This adapter project only builds the reusable
+integration API and its ordinary tests. The core library has no LDLib2 demo
+startup properties or demo-specific run configurations.
 
 For declarative controls, see the separate [Compose adapter](../ldlib-compose/README.md).
 `LdMenuElement` can move a normally opened server-backed menu to the same world canvas while

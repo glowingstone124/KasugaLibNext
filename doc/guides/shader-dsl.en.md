@@ -40,7 +40,7 @@ import cn.kycraft.lattice.shader.ShaderProgram;
 import cn.kycraft.lattice.shader.v8.V8ShaderCompiler;
 import java.nio.file.Path;
 
-ShaderProgram program = new V8ShaderCompiler().compile(Path.of("examples/shader-dsl/prism-scan.js"));
+ShaderProgram program = new V8ShaderCompiler().compile(Path.of("../Lattice-Demos/../Lattice-Demos/examples/shader-dsl/prism-scan.js"));
 ```
 
 The script's final expression must return a `ShaderProgram`, for example `Shader.fullscreen(...)`. Each compilation gets its own V8 runtime. The default execution timeout is 2,000 ms; `new V8ShaderCompiler(timeoutMillis)` sets a different timeout. This limits runaway execution, not memory use.

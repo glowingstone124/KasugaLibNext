@@ -30,35 +30,6 @@ neoForge {
         minecraftVersion = '1.21.1'
     }
     runs {
-        clientComposeDemo {
-            client()
-            def peer = providers.gradleProperty('latticeComposePeer').getOrElse('host')
-            gameDirectory = file("run/compose-${peer}")
-            programArguments.addAll '--width', '1280', '--height', '900', '--username', "Compose_${peer}"
-            def world = providers.gradleProperty('latticeQuickPlayWorld')
-            if (world.isPresent()) programArguments.addAll '--quickPlaySingleplayer', world.get()
-            def server = providers.gradleProperty('latticeComposeServer')
-            if (server.isPresent()) systemProperty 'lattice.composeDemo.server', server.get()
-            systemProperty 'lattice.composeDemo.timeoutSeconds', providers.gradleProperty('latticeComposeTimeoutSeconds').getOrElse('240')
-            systemProperty 'lattice.composeDemo.dropAdd', providers.gradleProperty('latticeComposeDropAdd').getOrElse('false')
-            systemProperty 'lattice.composeDemo', 'true'
-            systemProperty 'lattice.composeDemo.peer', peer
-            systemProperty 'lattice.composeDemo.world', providers.gradleProperty('latticeComposeWorld').getOrElse('true')
-            def capture = providers.gradleProperty('latticeComposeCapture')
-            if (capture.isPresent()) {
-                systemProperty 'lattice.composeDemo.capture', file(capture.get()).absolutePath
-                systemProperty 'lattice.headless', 'hidden'
-                systemProperty 'java.awt.headless', 'true'
-            }
-            def lan = providers.gradleProperty('latticeComposeLanPort')
-            if (lan.isPresent()) systemProperty 'lattice.composeDemo.lanPort', lan.get()
-            systemProperty 'lattice.composeDemo.paired', lan.isPresent() ? 'true' : providers.gradleProperty('latticeComposePaired').getOrElse('false')
-        }
-        serverComposeDemo {
-            server()
-            gameDirectory = file('run/compose-server')
-            programArgument '--nogui'
-        }
     }
     mods {
         lattice_ldlib2 { sourceSet project(':external:uip:ldlib').sourceSets.main }
@@ -87,17 +58,4 @@ dependencies {
     }
 }
 
-tasks.register('prepareComposeDemo') {
-    def peer = providers.gradleProperty('latticeComposePeer').getOrElse('host')
-    def config = file("run/compose-${peer}/config/fml.toml")
-    doLast {
-        config.parentFile.mkdirs()
-        def text = config.exists() ? config.getText('UTF-8') : ''
-        text = text.replaceAll(/(?m)^\s*earlyWindowControl\s*=.*$/, '')
-        config.setText(text + '\nearlyWindowControl = false\n', 'UTF-8')
-    }
-}
-tasks.matching { it.name in ['runClientComposeDemo', 'prepareClientComposeDemoRun'] }.configureEach {
-    dependsOn 'prepareComposeDemo'
-}
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

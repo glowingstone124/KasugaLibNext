@@ -84,3 +84,11 @@ The [Lattice website repository](https://github.com/KasugaLibGroup/KasugaLibNext
 - [Skeleton physics, IK and diamond closures](doc/explanation/skeleton-dynamics.en.md).
 - [Model loading and rendering](doc/guides/modelling.en.md) / [中文](doc/guides/modelling.md).
 - [Project & version metadata](doc/meta/README.en.md) / [中文](doc/meta/README.md): compatibility matrix, changelog, licensing, limitations and glossary.
+
+### Optional demos
+
+The optional resource packs, data packs and script packages live in
+[Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos). Install them through Minecraft's
+normal `resourcepacks/` and `datapacks/` directories or Lattice's ordinary
+`config/lattice/script-content/` package directory. Core builds do not add demo resources,
+demo source sets or demo-specific launch properties.

@@ -1,5 +1,7 @@
 # Nebula Warp Flight Demo
 
+Build and install `lattice-cinematics-client.zip` and `lattice-cinematics-data.zip` from [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos) before running the demo. Put the client pack in the development client's `resourcepacks/` directory and the data pack in the test world's `datapacks/` directory. Lattice loads both through Minecraft's normal pack mechanisms.
+
 Nebula is a full rendering demo in `contentTesting`: an OBJ starship flies through a volumetric nebula, passing through charging, jump, warp, and exit stages while the camera gradually pulls back from a close-up to a wide shot. It demonstrates how Lattice's post-processing graph, managed MRT, OBJ/MTL loading, GPU resources, shader parameters, and a shared animation clock work together. It is not shipped in the release library JAR.
 
 ## Running and Recording
@@ -18,10 +20,10 @@ Nebula is a full rendering demo in `contentTesting`: an OBJ starship flies throu
 Run from the repository root with JDK 21, Python 3.9 or later, `ffmpeg` with `libx264`, and `ffprobe` on `PATH`. The first launch downloads the development dependencies. Once cached, you can add `--offline`. This command records 6,000 frames at 3840 × 2160 and 60 fps.
 
 ```sh
-python3 scripts/nebula-sim.py --cinematic --fresh-world --record-seconds 100 \
+python3 ../Lattice-Demos/tools/nebula-sim.py --cinematic --fresh-world --record-seconds 100 \
   --width 3840 --height 2160 --fps 60 --film-samples 4 --timeout-seconds 43200 \
-  --captions-zh examples/nebula-sim/homecoming/nebula-homecoming.zh.srt \
-  --captions-en examples/nebula-sim/homecoming/nebula-homecoming.en.srt \
+  --captions-zh ../Lattice-Demos/examples/nebula-sim/homecoming/nebula-homecoming.zh.srt \
+  --captions-en ../Lattice-Demos/examples/nebula-sim/homecoming/nebula-homecoming.en.srt \
   --output build/nebula-homecoming
 ```
 
@@ -39,14 +41,14 @@ One metre corresponds to one Minecraft block in the film. `NebulaCinematic` uses
 
 A maintenance page opens the film, followed by a tug and its dispatcher. Two channel tones at 8.48 s lead into Seven's clearance at 9.12 s. Six synthesized English voices share ten cues, with matching English and Chinese subtitles. A 19 Hz high-pass filter removes near-DC energy. Rolling off the side signal below 77 Hz keeps the deep bass centred. Impulse and warp have separate bass envelopes, with a brief dip just before the jump.
 
-Playback and recording use the [bundled 48 kHz stereo mix](../../modules/modelling/src/contentTesting/resources/assets/lattice_demo/sounds/nebula/homecoming.ogg). The client stops playback on restart or exit. To replace the export soundtrack, pass `--audio-master /path/to/mix.wav` with a mix aligned to time zero that covers the entire recording.
+Playback and recording use the [48 kHz stereo mix in the cinematics client pack](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/packs/cinematics-client/assets/lattice_demo/sounds/nebula/homecoming.ogg). The client stops playback on restart or exit. To replace the export soundtrack, pass `--audio-master /path/to/mix.wav` with a mix aligned to time zero that covers the entire recording.
 
 Use JDK 21 and Python 3. The recorder also needs `ffmpeg` and `ffprobe` on `PATH`. Install `nbtlib==2.0.4` only for the copied-world workflow below.
 
 ```sh
 python3 -m venv build/nebula-venv
 build/nebula-venv/bin/pip install nbtlib==2.0.4
-build/nebula-venv/bin/python scripts/nebula-sim.py --world /absolute/path/to/world
+build/nebula-venv/bin/python ../Lattice-Demos/tools/nebula-sim.py --world /absolute/path/to/world
 ```
 
 Without `--fresh-world`, the script copies the selected save into the isolated client directory, defaulting to `build/nebula-sim/client/saves/nebula-sim`. The default source is `modules/modelling/run/client/saves/New World`. The private integrated server temporarily moves the player above The End. Normal exit restores their position, dimension, orientation, game mode, flight and HUD.
@@ -64,7 +66,7 @@ The demo draws no top-left control panel and keeps the lightning discharge frequ
 Run this command to record 15 seconds of ordinary flight in 4K at 60 fps.
 
 ```sh
-build/nebula-venv/bin/python scripts/nebula-sim.py --record-seconds 15 \
+build/nebula-venv/bin/python ../Lattice-Demos/tools/nebula-sim.py --record-seconds 15 \
   --width 3840 --height 2160 --fps 60 \
   --timeout-seconds 1800 --output build/nebula-4k60
 ```
@@ -73,7 +75,7 @@ The client records 900 frames to `nebula-sim.mp4`. The simulation clock advances
 
 ## Code and Resource Entry Points
 
-The Java demo lives in `modules/modelling/src/contentTesting/java/test/lattice/modelling/demo/nebula/`.
+The Java demo lives in `../Lattice-Demos/sources/java/test-lattice-modelling-demo/nebula/`.
 
 | Class | Responsibility |
 | --- | --- |
@@ -85,7 +87,7 @@ The Java demo lives in `modules/modelling/src/contentTesting/java/test/lattice/m
 | `NebulaFlight` | Starship trajectory, wake, local coordinates, and camera curves |
 | `NebulaRecorder` | Sends fixed-step frames to FFmpeg, saves cinematic stills and reports progress |
 
-Resources are under `modules/modelling/src/contentTesting/resources/assets/lattice_demo/`: `models/constitution_starship.obj` with matching MTL/PNGs, `shaders/core/nebula_starship.{vert,frag}`, `nebula_volume.{json,vsh,fsh}`, and `shaders/include/`. The OBJ, MTL, textures, and geometry shaders are all loaded via Minecraft's `ResourceManager`, supporting resource pack overrides.
+Resources are under the [cinematics client pack in Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/packs/cinematics-client/assets/lattice_demo): `models/constitution_starship.obj` with matching MTL/PNGs, `shaders/core/nebula_starship.{vert,frag}`, `nebula_volume.{json,vsh,fsh}`, and `shaders/include/`. The OBJ, MTL, textures, and geometry shaders are all loaded via Minecraft's `ResourceManager`, supporting ordinary resource-pack overrides.
 
 ## Render Pipeline
 
@@ -146,11 +148,11 @@ Grain advances at 24 samples per second of simulation time. Freezing or revisiti
 | `map_Ke` | Emissive data map |
 | `Ke` / `Pr` | Material emissive color / scalar roughness |
 
-In this demo, `map_Pr` carries a packed data texture. That channel layout is a Nebula shader convention and does not imply that other OBJ renderers interpret it the same way. Texture names come from the MTL. The base color generation prompt is in [imagegen-material-prompt.txt](../../examples/nebula-sim/imagegen-material-prompt.txt), and the remaining data textures are generated by the [asset script](../../scripts/generate-nebula-starship-obj.py).
+In this demo, `map_Pr` carries a packed data texture. That channel layout is a Nebula shader convention and does not imply that other OBJ renderers interpret it the same way. Texture names come from the MTL. The base color generation prompt is in [imagegen-material-prompt.txt](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/examples/nebula-sim/imagegen-material-prompt.txt), and the remaining data textures are generated by the [asset script](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/scripts/generate-nebula-starship-obj.py).
 
-The saucer spans 47% of overall ship length. The nacelles taper from broad shoulders to canted elliptical nozzles. In OBJ coordinates the collector hubs sit at `x=±0.116, y=0.098` and the exhaust origins at `(±0.116, 0.054, -0.560)`. The rotors turn in opposite directions. Charge opens the split covers and extends the pistons. Both the camera and reflective shadow map use the same vertex motion, keeping the hull UVs in the bind pose. The collector refracts the view onto a second winding below the cover. Its moving vanes share the cover's highlight. Rebuild all three meshes and their shared MTL with `python3 scripts/generate-nebula-starship-obj.py`. The generated images stay intact.
+The saucer spans 47% of overall ship length. The nacelles taper from broad shoulders to canted elliptical nozzles. In OBJ coordinates the collector hubs sit at `x=±0.116, y=0.098` and the exhaust origins at `(±0.116, 0.054, -0.560)`. The rotors turn in opposite directions. Charge opens the split covers and extends the pistons. Both the camera and reflective shadow map use the same vertex motion, keeping the hull UVs in the bind pose. The collector refracts the view onto a second winding below the cover. Its moving vanes share the cover's highlight. Rebuild all three meshes and their shared MTL with `python3 ../Lattice-Demos/scripts/generate-nebula-starship-obj.py`. The generated images stay intact.
 
-The [ten 1254 × 1254 sRGB detail sheets](../../modules/modelling/src/contentTesting/resources/assets/lattice_demo/models/) cover the hull, maintenance panels, nacelles, berth, radiators, flight deck, bulkheads, conduits and insulation. `GpuTexture2D.png` accepts an optional anisotropy level. The sRGB sheets request 4× filtering, clamped to the device limit, with a trilinear fallback.
+The [ten 1254 × 1254 sRGB detail sheets in the cinematics client pack](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/packs/cinematics-client/assets/lattice_demo/models/) cover the hull, maintenance panels, nacelles, berth, radiators, flight deck, bulkheads, conduits and insulation. `GpuTexture2D.png` accepts an optional anisotropy level. The sRGB sheets request 4× filtering, clamped to the device limit, with a trilinear fallback.
 
 | Surface | Mapping |
 | --- | --- |
@@ -192,4 +194,4 @@ The camera retains procedural tracking and warp-specific offsets, producing a `W
 
 ## Running on other systems
 
-The [example README](../../examples/nebula-sim/README.md) includes a 960 × 540 preview command. The launcher disables optional renderer mods. The development environment used an Apple M3 Max, Java 21, Minecraft 1.21.1 and NeoForge 21.1.268. Performance and compatibility with external shader packs may vary.
+The [example README](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/examples/nebula-sim/README.md) includes a 960 × 540 preview command. The launcher disables optional renderer mods. The development environment used an Apple M3 Max, Java 21, Minecraft 1.21.1 and NeoForge 21.1.268. Performance and compatibility with external shader packs may vary.

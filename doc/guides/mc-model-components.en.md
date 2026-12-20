@@ -25,7 +25,7 @@ Adds a `lattice` object to existing model JSON files. This object does not repla
 }
 ```
 
-The example above shows placement only; complete editable projects, Java/Bedrock examples, and the JSON Schema live in `examples/model-components/`. Unknown fields inside the extension are preserved by the plugin. When the extension is absent, the legacy model loading path is used; unknown versions are preserved verbatim and blocked from editing in the plugin, and the game loader raises a version error.
+The example above shows placement only; complete editable projects, Java/Bedrock examples, and the JSON Schema live in [`examples/model-components/`](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/examples/model-components). Unknown fields inside the extension are preserved by the plugin. When the extension is absent, the legacy model loading path is used; unknown versions are preserved verbatim and blocked from editing in the plugin, and the game loader raises a version error.
 
 ## Bones and References
 

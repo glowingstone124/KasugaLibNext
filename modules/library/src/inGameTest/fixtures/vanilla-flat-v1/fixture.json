@@ -6,13 +6,6 @@
   "minecraftVersion": "1.21.1",
   "dataVersion": 3955,
   "dimensions": [
-    "lattice_demo:cobalt_blue",
-    "lattice_demo:cobalt_blue_ocean",
-    "lattice_demo:create_model_gallery",
-    "lattice_demo:dustlight_film",
-    "lattice_demo:gravity_film",
-    "lattice_demo:homecoming_film",
-    "lattice_demo:tidal_film",
     "minecraft:overworld",
     "minecraft:the_end",
     "minecraft:the_nether"

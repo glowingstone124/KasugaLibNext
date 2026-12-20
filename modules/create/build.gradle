@@ -186,30 +186,6 @@ neoForge {
         // applies to all the run configs above
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'
-            if (providers.gradleProperty('latticeTestMinecraftPreview').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.testMinecraftPreview', 'true'
-            }
-            if (providers.gradleProperty('latticeMinecraftPreviewInteractive').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.minecraftPreview.interactive', 'true'
-            }
-            if (providers.gradleProperty('latticeCreateGallery').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.createGallery.auto', 'true'
-            }
-            if (providers.gradleProperty('latticeTestCreateGallery').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.testCreateGallery', 'true'
-            }
-            systemProperty 'lattice.createMountDemo', providers.gradleProperty('latticeCreateMountDemo').getOrElse('false')
-            systemProperty 'lattice.testCreateMounts', providers.gradleProperty('latticeTestCreateMounts').getOrElse('false')
-            systemProperty 'lattice.testContraptionLod', providers.gradleProperty('latticeTestContraptionLod').getOrElse('false')
-            systemProperty 'lattice.testContraptionLod.voxy', providers.gradleProperty('latticeTestContraptionLodVoxy').getOrElse('false')
-            systemProperty 'lattice.testSableScene', providers.gradleProperty('latticeTestSableScene').getOrElse('false')
-            systemProperty 'lattice.captureWeatherDemo', providers.gradleProperty('latticeCaptureWeatherDemo').getOrElse('false')
-            def weatherCaptureDir = providers.gradleProperty('latticeWeatherCaptureDir')
-            if (weatherCaptureDir.isPresent()) systemProperty 'lattice.weatherCaptureDir', file(weatherCaptureDir.get()).absolutePath
-            def previewSchematic = providers.gradleProperty('latticePreviewSchematic')
-            if (previewSchematic.isPresent()) systemProperty 'lattice.minecraftPreview.schematic', file(previewSchematic.get()).absolutePath
-            def previewOutput = providers.gradleProperty('latticeMinecraftPreviewOutput')
-            if (previewOutput.isPresent()) systemProperty 'lattice.minecraftPreview.output', rootProject.file(previewOutput.get()).absolutePath
 
             logLevel = org.slf4j.event.Level.DEBUG
         }
