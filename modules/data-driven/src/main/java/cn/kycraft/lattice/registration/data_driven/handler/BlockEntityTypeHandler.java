@@ -32,12 +32,24 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /**
+     * Returns the pipeline key for block-entity definitions.
+     * @return {@code block_entities}
+     */
     @Override
     public String getTypeName() { return "block_entities"; }
 
+    /**
+     * Returns the phase used for definitions embedded in other registry entries.
+     * @return {@link TypeHandler#PHASE_EMBEDDED}
+     */
     @Override
     public int getPhase() { return PHASE_EMBEDDED; }
 
+    /**
+     * Reports the strict-pipeline hooks supported by this handler.
+     * @return immutable set containing strict preflight and registry-claim reporting
+     */
     @Override
     public Set<HandlerCapability> capabilities() {
         return Set.of(
@@ -46,17 +58,36 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
         );
     }
 
+    /**
+     * Reports that the handler validates parent definitions and factories during strict preflight.
+     * @return {@code true}
+     */
     @Override
     public boolean strictValidationImplemented() {
         return true;
     }
 
+    /**
+     * Returns the parent definition type to scan for embedded entries.
+     * @return {@code blocks}
+     */
     @Override
     public String getParentTypeName() { return "blocks"; }
 
+    /**
+     * Returns the field that holds the embedded block-entity definition.
+     * @return {@code block_entity}
+     */
     @Override
     public String getEmbeddedKeyName() { return "block_entity"; }
 
+    /**
+     * Copies the embedded object, annotates it with the host block ID, and transfers a primitive
+     * host {@code state_machine} value to {@code params.state_machine} on the copy.
+     * @param blockJson host block definition
+     * @return a singleton list containing the copied definition, or {@code null} when absent
+     * @throws NullPointerException if an embedded entry has no host ID
+     */
     @Override
     public List<JsonObject> extractEmbedded(JsonObject blockJson) {
         EmbeddedInput input = DataJson.GSON.fromJson(blockJson, EmbeddedInput.class);
@@ -72,6 +103,12 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
         return List.of(be);
     }
 
+    /**
+     * Decodes the factory name, host identity, and parameters from the embedded definition.
+     * @param json embedded object after extraction
+     * @return parsed definition
+     * @throws NullPointerException if the factory name or host identity is absent
+     */
     @Override
     public BlockEntityDef parse(JsonObject json) {
         BlockEntityDef definition = DataJson.GSON.fromJson(json, BlockEntityDef.class);
@@ -95,6 +132,14 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
         return EffectiveId.ofLegacy(modId, definition.parentBlockId());
     }
 
+    /**
+     * Keys the entry by its host block. Strict mode preserves explicitly qualified IDs;
+     * legacy mode maps an explicit {@code minecraft} namespace to the owning mod.
+     * @param modId owning mod's namespace for implicit IDs
+     * @param definition parsed embedded definition
+     * @param strict whether to use strict identity normalization
+     * @return normalized host block ID
+     */
     @Override
     public String resolveIdentity(String modId, BlockEntityDef definition, boolean strict) {
         return strict
@@ -102,6 +147,12 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
                 : resolveIdentity(modId, definition);
     }
 
+    /**
+     * Records strict preflight diagnostics for an invalid qualified host ID, a missing host block
+     * definition, or an unavailable block-entity factory.
+     * @param definition parsed definition to validate
+     * @param context diagnostic sink and lookup context
+     */
     @Override
     public void validate(BlockEntityDef definition, ValidationContext context) {
         String parent = definition.parentBlockId();
@@ -127,6 +178,13 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
         }
     }
 
+    /**
+     * Reports a block-entity type registry claim in the host block's namespace, with {@code _be}
+     * appended to the host path.
+     * @param definition parsed embedded definition
+     * @param context context used to normalize the host ID and attribute the claim
+     * @return singleton claim, or an empty list when the normalized host ID is invalid
+     */
     @Override
     public List<RegistryClaim> claims(BlockEntityDef definition, ValidationContext context) {
         ResourceLocation parent = ResourceLocation.tryParse(
@@ -140,6 +198,14 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
         return List.of(context.claim("minecraft:block_entity_type", id));
     }
 
+    /**
+     * Creates the block-entity registration through the configured factory, attaches it to the
+     * host registration, and indexes it under the host ID. Missing hosts or factories are logged
+     * and skipped. Factory or registration failures propagate in strict mode and are logged otherwise.
+     * @param definition parsed embedded definition
+     * @param baseContext registration context holding the host block
+     * @throws ClassCastException if the context is not a {@link RegBuildContext}
+     */
     @Override
     public void apply(BlockEntityDef definition, BuildContext baseContext) {
         RegBuildContext context = (RegBuildContext) baseContext;
