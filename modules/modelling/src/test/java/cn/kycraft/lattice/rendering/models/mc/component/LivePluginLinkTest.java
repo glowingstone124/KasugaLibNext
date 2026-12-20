@@ -227,7 +227,7 @@ class LivePluginLinkTest {
     @Test
     void unreachablePluginReportsConnectFailureOnceAndKeepsRetrying() throws Exception {
         int port;
-        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             port = socket.getLocalPort();
         }
         List<String> chats = new CopyOnWriteArrayList<>();
@@ -506,7 +506,7 @@ class LivePluginLinkTest {
                 "{\"ok\":true}");
 
         private FakePlugin() throws IOException {
-            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             executor = Executors.newCachedThreadPool(runnable -> {
                 Thread thread = new Thread(runnable, "fake-plugin-http");
                 thread.setDaemon(true);
