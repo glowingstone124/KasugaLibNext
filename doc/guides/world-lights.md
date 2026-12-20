@@ -55,7 +55,7 @@ EffectHandle<WorldLight> halo = WorldLights.spawn(level,
 
 脚本场景使用 `type: "spot"`、`innerAngle` 和 `outerAngle`。Blockbench 的 `lattice.lights` 使用 `type: "spot"`、`inner_angle` 和 `outer_angle`，朝向由 Locator 和骨骼提供。函数遮罩通过 Java API 设置。
 
-用 `scripts/run-headless-client.sh -PlatticeFilm=spotlight -PlatticeRendererMods=false -PlatticeClientDirectory=run/spotlight` 录制[演示影片](film-capture.md)。
+用 `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)` 录制[演示影片](film-capture.md)。
 
 ![两盏追光灯、花形投影和环形体积光](images/world-lights/aperture.jpg)
 
@@ -71,7 +71,7 @@ EffectHandle<WorldLight> halo = WorldLights.spawn(level,
 
 模型从两侧投影，零厚度的单面也能挡光。每个采样点使用贴图和顶点的 alpha。透明区域透光，不透明区域遮光，半透明区域按 `1 − alpha` 透光。裁剪材质使用自己的 alpha 阈值。同一条光路最多计算最近两层半透明表面的透射率乘积，另存最近的不透明表面，所以玻璃后面的实墙仍能挡光。阴影会同时影响表面直射光和雾中的散射。
 
-下图的聚光灯没有设置遮罩。图案来自一张旋转的 `.bbmodel` 单面，灯从背面照射。用 `scripts/run-headless-client.sh -PlatticeFilm=rose -PlatticeRendererMods=false -PlatticeClientDirectory=run/rose` 录制。
+下图的聚光灯没有设置遮罩。图案来自一张旋转的 `.bbmodel` 单面，灯从背面照射。用 `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)` 录制。
 
 ![玫瑰窗的实心边框和两种透光率的花瓣](images/world-lights/rose.jpg)
 

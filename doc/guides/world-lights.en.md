@@ -55,7 +55,7 @@ EffectHandle<WorldLight> halo = WorldLights.spawn(level,
 
 Scene scripts accept `type: "spot"`, `innerAngle` and `outerAngle`. Blockbench `lattice.lights` uses `type: "spot"`, `inner_angle` and `outer_angle` with orientation from the Locator and bone. Define custom masks in Java.
 
-Run `scripts/run-headless-client.sh -PlatticeFilm=spotlight -PlatticeRendererMods=false -PlatticeClientDirectory=run/spotlight` to [record the demo](film-capture.en.md).
+Run `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)` to [record the demo](film-capture.en.md).
 
 ![Two tracking beams, a projected flower and a ring of scattering medium](images/world-lights/aperture.jpg)
 
@@ -71,7 +71,7 @@ Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"
 
 A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect both direct light and volumetric scattering.
 
-The image below uses an unmasked spot behind one rotating `.bbmodel` face. Record it with `scripts/run-headless-client.sh -PlatticeFilm=rose -PlatticeRendererMods=false -PlatticeClientDirectory=run/rose`.
+The image below uses an unmasked spot behind one rotating `.bbmodel` face. Record it with `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)`.
 
 ![Opaque frame with alternating clear and translucent petals](images/world-lights/rose.jpg)
 

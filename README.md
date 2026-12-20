@@ -87,4 +87,8 @@ The [Lattice website repository](https://github.com/KasugaLibGroup/KasugaLibNext
 
 ### Optional demos
 
-Download or build the optional resource packs in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos). To run the Java cinematic controllers from this source checkout, clone the demos next to it and pass `-PlatticeDemosDir=../Lattice-Demos` to the development client. Standard builds leave these assets out.
+The optional resource packs, data packs and script packages live in
+[Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos). Install them through Minecraft's
+normal `resourcepacks/` and `datapacks/` directories or Lattice's ordinary
+`config/lattice/script-content/` package directory. Core builds do not add demo resources,
+demo source sets or demo-specific launch properties.

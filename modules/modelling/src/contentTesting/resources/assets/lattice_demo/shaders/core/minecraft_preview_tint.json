@@ -1,5 +1,0 @@
-{
-  "vertex": "lattice_demo:minecraft_preview_tint",
-  "fragment": "lattice_demo:minecraft_preview_tint",
-  "samplers": [{"name": "ModelColor"}, {"name": "ModelDepth"}]
-}

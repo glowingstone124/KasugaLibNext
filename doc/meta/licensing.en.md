@@ -12,7 +12,7 @@ The repository includes explicit third-party license and notice files for:
 | --- | --- | --- | --- |
 | Box3D (commit `336263320469e5e9febfe18697ab562488f7e97a`) | MIT License (`Copyright (c) 2026 Erin Catto`) | Sources under `modules/modelling/src/main/native/box3d/`, license in `box3d/LICENSE`; packaged into `META-INF/THIRD_PARTY_NOTICES.md` and `META-INF/licenses/box3d-LICENSE.txt` | Upstream directory is kept immutable (`:modules:modelling:verifyBox3DUpstream`) and statically linked into `lattice_box3d` |
 | Caliko `1.3.8` | MIT License (`Copyright (c) 2016-2020 Alastair Lansley / Federation University Australia`) | `modules/render-core/libs/caliko-1.3.8.jar` and `caliko-LICENSE.txt`; packaged into `META-INF/licenses/caliko-LICENSE.txt` in `render-core`, `modelling`, and `library` JARs | Unmodified official `1.3.8` core JAR (SHA-256 recorded in `modules/render-core/libs/README.md`) |
-| JetBrains Mono font | SIL Open Font License 1.1 | `modules/modelling/src/contentTesting/resources/assets/lattice_demo/font/OFL-JetBrainsMono.txt` | Resides in `contentTesting` only; excluded from production JARs |
+| JetBrains Mono font | SIL Open Font License 1.1 | [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/packs/cinematics-client/assets/lattice_demo/font/OFL-JetBrainsMono.txt) | Distributed with the optional cinematics client resource pack |
 
 ## `shadowJar` Embedding vs. External Runtime Dependencies
 

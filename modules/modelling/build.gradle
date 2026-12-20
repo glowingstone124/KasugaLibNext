@@ -121,23 +121,6 @@ tasks.named('processContentTestingResources', ProcessResources) {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
 
-// Pure simulation checks exercise the development demo without starting Minecraft.
-// Rendering demos opt in to content from a separate checkout. Release and normal tests stay offline.
-def latticeDemosDir = providers.gradleProperty('latticeDemosDir')
-if (latticeDemosDir.isPresent()) {
-    File demos = rootProject.file(latticeDemosDir.get())
-    File clientPack = new File(demos, 'packs/cinematics-client')
-    File dataPack = new File(demos, 'packs/cinematics-data')
-    if (!new File(clientPack, 'pack.mcmeta').isFile() || !new File(dataPack, 'pack.mcmeta').isFile()) {
-        throw new GradleException("latticeDemosDir must point to a Lattice-Demos checkout: ${demos}")
-    }
-    tasks.named('processContentTestingResources', ProcessResources) {
-        from(clientPack) { include 'assets/**' }
-        from(dataPack) { include 'data/**' }
-    }
-}
-
-
 sourceSets.test.compileClasspath += sourceSets.contentTesting.output
 sourceSets.test.runtimeClasspath += sourceSets.contentTesting.output
 
@@ -235,8 +218,6 @@ neoForge {
         // applies to all the run configs above
         configureEach {
             systemProperty 'forge.logging.markers', 'REGISTRIES'
-            if (providers.gradleProperty('latticeQjDemo').getOrElse('false').toBoolean())
-                systemProperty 'lattice.qjDemo', 'true'
             if (providers.gradleProperty('latticeTestModelEmitters').isPresent())
                 systemProperty 'lattice.testModelEmitters', providers.gradleProperty('latticeTestModelEmitters').get()
             if (providers.gradleProperty('latticeTestModelDepthBias').isPresent())
@@ -245,51 +226,10 @@ neoForge {
                 systemProperty 'lattice.testHalfVolume', providers.gradleProperty('latticeTestHalfVolume').get()
             if (providers.gradleProperty('latticeTestWorldLights').isPresent())
                 systemProperty 'lattice.testWorldLights', providers.gradleProperty('latticeTestWorldLights').get()
-            def film = providers.gradleProperty('latticeFilm')
-            if (film.isPresent()) {
-                systemProperty 'lattice.film', film.get()
-                systemProperty 'lattice.film.preview', providers.gradleProperty('latticeFilmPreview').getOrElse('false')
-                systemProperty 'lattice.film.ffmpeg', providers.gradleProperty('latticeFilmFfmpeg').getOrElse('ffmpeg')
-                systemProperty 'lattice.film.quit', providers.gradleProperty('latticeFilmQuit').getOrElse('true')
-                systemProperty 'lattice.film.world', providers.gradleProperty('latticeFilmWorld').getOrElse('film-stage')
-                def shaderpack = providers.gradleProperty('latticeFilmShaderpack')
-                if (shaderpack.isPresent()) systemProperty 'lattice.film.shaderpack', shaderpack.get()
-            }
             if (providers.gradleProperty('latticeTestModelLifecycle').isPresent())
                 systemProperty 'lattice.testModelLifecycle', providers.gradleProperty('latticeTestModelLifecycle').get()
             if (providers.gradleProperty('latticeTestModelLiveSync').isPresent())
                 systemProperty 'lattice.testModelLiveSync', providers.gradleProperty('latticeTestModelLiveSync').get()
-
-            if (providers.gradleProperty('latticeNebulaAuto').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.nebula.auto', 'true'
-            }
-            if (providers.gradleProperty('latticeNebulaCinematic').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.nebula.cinematic', 'true'
-            }
-            if (providers.gradleProperty('latticeNebulaFreshWorld').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.nebula.freshWorld', 'true'
-            }
-            if (providers.gradleProperty('latticeCobaltAuto').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.cobalt.auto', 'true'
-            }
-            if (providers.gradleProperty('latticePhysicsAuto').getOrElse('false').toBoolean()) {
-                systemProperty 'lattice.physics.auto', 'true'
-            }
-            if (providers.gradleProperty('latticeNebulaRecordFrames').isPresent()) {
-                systemProperty 'lattice.nebula.auto', 'true'
-                if (providers.gradleProperty('latticeQuickPlayWorld').getOrElse('') == 'nebula-sim') {
-                    systemProperty 'lattice.nebula.copiedWorld', 'true'
-                }
-                systemProperty 'lattice.nebula.output', rootProject.file(
-                        providers.gradleProperty('latticeNebulaOutput').getOrElse('build/nebula-sim')).absolutePath
-                systemProperty 'lattice.nebula.recordFrames', providers.gradleProperty('latticeNebulaRecordFrames').get()
-                systemProperty 'lattice.nebula.captureWidth', providers.gradleProperty('latticeNebulaCaptureWidth').getOrElse('0')
-                systemProperty 'lattice.nebula.captureHeight', providers.gradleProperty('latticeNebulaCaptureHeight').getOrElse('0')
-                systemProperty 'lattice.nebula.firstFrame', providers.gradleProperty('latticeNebulaFirstFrame').getOrElse('0')
-                systemProperty 'lattice.nebula.captureFps', providers.gradleProperty('latticeNebulaCaptureFps').getOrElse('30')
-                systemProperty 'lattice.nebula.filmSamples', providers.gradleProperty('latticeNebulaFilmSamples').getOrElse('1')
-                systemProperty 'lattice.nebula.timeoutSeconds', providers.gradleProperty('latticeNebulaTimeoutSeconds').getOrElse('600')
-            }
 
             if (latticeTestModel.isPresent()) {
                 systemProperty 'lattice.testModel', latticeTestModel.get()
@@ -306,16 +246,6 @@ neoForge {
             }
             def worldUiInputSmoke = providers.gradleProperty('latticeTestWorldUiInput')
             if (worldUiInputSmoke.isPresent()) systemProperty 'lattice.testWorldUiInput', worldUiInputSmoke.get()
-            def minecraftPreviewSmoke = providers.gradleProperty('latticeTestMinecraftPreview')
-            if (minecraftPreviewSmoke.isPresent()) systemProperty 'lattice.testMinecraftPreview', minecraftPreviewSmoke.get()
-            def worldDisplaySmoke = providers.gradleProperty('latticeTestWorldDisplay')
-            if (worldDisplaySmoke.isPresent()) systemProperty 'lattice.testWorldDisplay', worldDisplaySmoke.get()
-            def worldDisplayOutput = providers.gradleProperty('latticeWorldDisplayOutput')
-            if (worldDisplayOutput.isPresent()) systemProperty 'lattice.worldDisplay.output', rootProject.file(worldDisplayOutput.get()).absolutePath
-            def minecraftPreviewInteractive = providers.gradleProperty('latticeMinecraftPreviewInteractive')
-            if (minecraftPreviewInteractive.isPresent()) systemProperty 'lattice.minecraftPreview.interactive', minecraftPreviewInteractive.get()
-            def minecraftPreviewOutput = providers.gradleProperty('latticeMinecraftPreviewOutput')
-            if (minecraftPreviewOutput.isPresent()) systemProperty 'lattice.minecraftPreview.output', rootProject.file(minecraftPreviewOutput.get()).absolutePath
             def cameraPerformance = providers.gradleProperty('latticeTestCameraPerformance')
             if (cameraPerformance.isPresent()) systemProperty 'lattice.testCameraPerformance', cameraPerformance.get()
             if (providers.gradleProperty('latticeTestCameraFps').isPresent())
@@ -330,16 +260,6 @@ neoForge {
             if (cameraFilter.isPresent()) systemProperty 'lattice.testCameraFilter', cameraFilter.get()
             def anchorEquipment = providers.gradleProperty('latticeTestAnchorEquipment')
             if (anchorEquipment.isPresent()) systemProperty 'lattice.testAnchorEquipment', anchorEquipment.get()
-            def wardrobeDemo = providers.gradleProperty('latticeWardrobeDemo')
-            if (wardrobeDemo.isPresent()) systemProperty 'lattice.wardrobeDemo', wardrobeDemo.get()
-            def wardrobeCapture = providers.gradleProperty('latticeWardrobeCapture')
-            if (wardrobeCapture.isPresent()) systemProperty 'lattice.wardrobeCapture', wardrobeCapture.get()
-            def wardrobeShaderPack = providers.gradleProperty('latticeWardrobeShaderPack')
-            if (wardrobeShaderPack.isPresent()) systemProperty 'lattice.wardrobeShaderPack', rootProject.file(wardrobeShaderPack.get()).absolutePath
-            def wardrobeShaderSmoke = providers.gradleProperty('latticeWardrobeShaderSmoke')
-            if (wardrobeShaderSmoke.isPresent()) systemProperty 'lattice.wardrobeShaderSmoke', wardrobeShaderSmoke.get()
-            def wardrobeShaderPreview = providers.gradleProperty('latticeWardrobeShaderPreview')
-            if (wardrobeShaderPreview.isPresent()) systemProperty 'lattice.wardrobeShaderPreview', wardrobeShaderPreview.get()
             def cloudSmoke = providers.gradleProperty('latticeTestCloud')
             if (cloudSmoke.isPresent()) systemProperty 'lattice.testCloud', cloudSmoke.get()
             def skyCloudSmoke = providers.gradleProperty('latticeTestSkyCloud')
@@ -361,15 +281,6 @@ neoForge {
                 systemProperty 'lattice.testV8Shader', v8ShaderSmoke.get()
                 systemProperty 'lattice.testV8Shader.script', rootProject.file(
                         'modules/shader-v8/src/test/resources/shaders/screen-tint.js').absolutePath
-            }
-            if (providers.gradleProperty('latticeShaderShowcase').map { it.toBoolean() }.getOrElse(false)) {
-                systemProperty 'lattice.shaderShowcase', 'true'
-                systemProperty 'lattice.shaderShowcase.script', rootProject.file('examples/shader-dsl/prism-scan.js').absolutePath
-                systemProperty 'lattice.shaderShowcase.output', rootProject.file(
-                        providers.gradleProperty('latticeShowcaseOutput').getOrElse('build/shader-showcase')).absolutePath
-                systemProperty 'lattice.shaderShowcase.frames', providers.gradleProperty('latticeShowcaseFrames').getOrElse('720')
-                systemProperty 'lattice.shaderShowcase.fps', providers.gradleProperty('latticeShowcaseFps').getOrElse('30')
-                systemProperty 'lattice.shaderShowcase.ffmpeg', providers.gradleProperty('latticeShowcaseFfmpeg').getOrElse('ffmpeg')
             }
             def dualCameraCapture = providers.gradleProperty('latticeDebugDualCameraCaptureFrames')
             if (dualCameraCapture.isPresent()) systemProperty 'lattice.debugDualCamera.captureFrames', dualCameraCapture.get()
@@ -398,10 +309,6 @@ neoForge {
             def cloudCapture = providers.gradleProperty('latticeCloudCapture')
             if (cloudCapture.isPresent()) {
                 systemProperty 'lattice.debugCloudCapture', cloudCapture.get()
-            }
-            def modelCaptureFrame = providers.gradleProperty('latticeModelCaptureFrame')
-            if (modelCaptureFrame.isPresent()) {
-                systemProperty 'lattice.captureModelFrame', modelCaptureFrame.get()
             }
             systemProperty 'lattice.testBlockShapes',
                     providers.gradleProperty('latticeTestBlockShapes').getOrElse('false')
@@ -488,8 +395,7 @@ configurations {
 
 dependencies {
     contentTestingImplementation project(':modules:shader-v8')
-    if (providers.gradleProperty('latticeTestV8Shader').map { it.toBoolean() }.getOrElse(false)
-            || providers.gradleProperty('latticeShaderShowcase').map { it.toBoolean() }.getOrElse(false)) {
+    if (providers.gradleProperty('latticeTestV8Shader').map { it.toBoolean() }.getOrElse(false)) {
         additionalRuntimeClasspath project(':modules:shader-v8')
         additionalRuntimeClasspath rootProject.javetV8Native
     }

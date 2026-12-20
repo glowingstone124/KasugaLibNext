@@ -62,51 +62,6 @@ neoForge {
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
-        clientDemo {
-            client()
-            gameDirectory = file('run/ui-demo')
-            programArguments.addAll '--width', '1280', '--height', '900'
-            systemProperty 'lattice.ldlibDemo', 'true'
-            def capture = providers.gradleProperty('latticeLdlibCapture')
-            if (capture.isPresent()) {
-                systemProperty 'lattice.ldlibDemo.capture', file(capture.get()).absolutePath
-                systemProperty 'lattice.headless', 'hidden'
-                systemProperty 'java.awt.headless', 'true'
-            }
-        }
-
-        clientWorldDemo {
-            client()
-            gameDirectory = file('run/world-ui-demo')
-            programArguments.addAll '--width', '1280', '--height', '900'
-            systemProperty 'lattice.ldlibDemo.world', 'true'
-            def quickPlayWorld = providers.gradleProperty('latticeQuickPlayWorld')
-            if (quickPlayWorld.isPresent()) programArguments.addAll '--quickPlaySingleplayer', quickPlayWorld.get()
-            def capture = providers.gradleProperty('latticeLdlibCapture')
-            if (capture.isPresent()) {
-                systemProperty 'lattice.ldlibDemo.capture', file(capture.get()).absolutePath
-                systemProperty 'lattice.headless', 'hidden'
-                systemProperty 'java.awt.headless', 'true'
-            }
-            def smoke = providers.gradleProperty('latticeLdlibWorldSmoke')
-            if (smoke.isPresent()) systemProperty 'lattice.ldlibWorldSmoke', smoke.get()
-        }
-
-        clientModelDemo {
-            client()
-            gameDirectory = file('run/model-demo')
-            programArguments.addAll '--width', '1280', '--height', '900'
-            systemProperty 'lattice.modelDemo.toolkit', providers.gradleProperty('latticeModelToolkit').getOrElse('ldlib')
-            def world = providers.gradleProperty('latticeQuickPlayWorld')
-            if (world.isPresent()) programArguments.addAll '--quickPlaySingleplayer', world.get()
-            def capture = providers.gradleProperty('latticeModelCapture')
-            if (capture.isPresent()) {
-                systemProperty 'lattice.modelDemo.capture', file(capture.get()).absolutePath
-                systemProperty 'lattice.headless', 'hidden'
-                systemProperty 'java.awt.headless', 'true'
-            }
-        }
-
         server {
             server()
             programArgument '--nogui'
@@ -145,24 +100,6 @@ neoForge {
 
 configurations {
     runtimeClasspath.extendsFrom localRuntime
-}
-
-// The early splash owns a separate GL context before the hidden-window mixins can run.
-tasks.register('prepareUiDemoClient') {
-    def configs = [file('run/ui-demo/config/fml.toml'), file('run/world-ui-demo/config/fml.toml'), file('run/model-demo/config/fml.toml')]
-    doLast {
-        configs.each { config ->
-            config.parentFile.mkdirs()
-            def text = config.exists() ? config.getText('UTF-8') : ''
-            if (text =~ /(?m)^\s*earlyWindowControl\s*=/) {
-                text = text.replaceAll(/(?m)^\s*earlyWindowControl\s*=.*$/, 'earlyWindowControl = false')
-            } else text += '\nearlyWindowControl = false\n'
-            config.setText(text, 'UTF-8')
-        }
-    }
-}
-tasks.matching { it.name in ['runClientDemo', 'prepareClientDemoRun', 'runClientWorldDemo', 'prepareClientWorldDemoRun', 'runClientModelDemo', 'prepareClientModelDemoRun'] }.configureEach {
-    dependsOn 'prepareUiDemoClient'
 }
 
 dependencies {

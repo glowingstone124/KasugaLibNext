@@ -40,7 +40,7 @@ import cn.kycraft.lattice.shader.ShaderProgram;
 import cn.kycraft.lattice.shader.v8.V8ShaderCompiler;
 import java.nio.file.Path;
 
-ShaderProgram program = new V8ShaderCompiler().compile(Path.of("examples/shader-dsl/prism-scan.js"));
+ShaderProgram program = new V8ShaderCompiler().compile(Path.of("../Lattice-Demos/../Lattice-Demos/examples/shader-dsl/prism-scan.js"));
 ```
 
 脚本的最后一个表达式应返回 `ShaderProgram`，例如 `Shader.fullscreen(...)`。每次编译都会创建独立的 V8 运行时，默认执行超时为 2,000 毫秒，可用 `new V8ShaderCompiler(timeoutMillis)` 调整。超时机制用于中止失控的脚本，不限制内存用量。
