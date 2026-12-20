@@ -49,10 +49,18 @@ public final class PostProcessGraph {
         this.prepare = Objects.requireNonNull(prepare, "prepare");
     }
 
+    /**
+     * Returns the graph identifier used for registration and managed target IDs.
+     * @return the graph identifier
+     */
     public ResourceLocation id() {
         return id;
     }
 
+    /**
+     * Returns the logical managed target declarations by graph target, in declaration order.
+     * @return an immutable map of the original target descriptors
+     */
     public Map<PostProcessGraphTarget, PostProcessTargetDescriptor> targets() {
         return targets;
     }
@@ -90,6 +98,11 @@ public final class PostProcessGraph {
         }
     }
 
+    /**
+     * Starts a graph definition with no managed targets or passes and an always-run preparation hook.
+     * @param id graph identifier used to scope managed targets
+     * @return a new graph builder
+     */
     public static Builder builder(ResourceLocation id) {
         return new Builder(id);
     }
@@ -108,6 +121,9 @@ public final class PostProcessGraph {
         );
     }
 
+    /**
+     * Collects target and pass declarations and validates dependencies when building the graph.
+     */
     public static final class Builder {
         private final ResourceLocation id;
         private final Map<PostProcessGraphTarget, PostProcessTargetDescriptor> targets = new LinkedHashMap<>();
@@ -118,6 +134,12 @@ public final class PostProcessGraph {
             this.id = Objects.requireNonNull(id, "id");
         }
 
+        /**
+         * Declares a managed target with the logical ID from its descriptor.
+         * @param descriptor size, format, and logical ID of the target
+         * @return this builder
+         * @throws IllegalArgumentException if the logical target ID is already declared
+         */
         public Builder target(PostProcessTargetDescriptor descriptor) {
             Objects.requireNonNull(descriptor, "descriptor");
             PostProcessGraphTarget target = PostProcessGraphTarget.managed(descriptor.id());
@@ -127,6 +149,12 @@ public final class PostProcessGraph {
             return this;
         }
 
+        /**
+         * Adds a pass declaration. Its target and pass references are resolved at build time.
+         * @param descriptor pass declaration, including its reads, writes, and ordering constraints
+         * @return this builder
+         * @throws IllegalArgumentException if the pass ID is already declared
+         */
         public Builder pass(PostProcessGraphPassDescriptor descriptor) {
             Objects.requireNonNull(descriptor, "descriptor");
             if (passes.putIfAbsent(descriptor.id(), descriptor) != null) {
@@ -135,11 +163,25 @@ public final class PostProcessGraph {
             return this;
         }
 
+        /**
+         * Replaces the callback invoked at the start of each graph execution. A callback returning
+         * {@code false} skips managed target acquisition and all passes for that frame.
+         * @param value callback to run with the render context and fresh frame data
+         * @return this builder
+         */
         public Builder prepare(PostProcessGraphPrepare value) {
             prepare = Objects.requireNonNull(value, "prepare");
             return this;
         }
 
+        /**
+         * Creates an immutable graph snapshot. Explicit dependencies and managed target writers
+         * run before their dependents. Among ready passes, lower priorities run first, then
+         * passes are ordered by identifier. Access to the main target does not infer dependencies.
+         * @return the validated graph
+         * @throws IllegalArgumentException if a referenced pass or managed target is missing, a managed
+         *         target has multiple writers or is read without a writer, or pass dependencies form a cycle
+         */
         public PostProcessGraph build() {
             validateTargets();
             return new PostProcessGraph(id, targets, sortPasses(), prepare);
