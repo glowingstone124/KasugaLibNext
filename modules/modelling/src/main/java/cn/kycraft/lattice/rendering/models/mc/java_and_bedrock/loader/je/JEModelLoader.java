@@ -26,6 +26,11 @@ import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.function.BiFunction;
 
+/**
+ * Converts Java Edition model JSON into quad-based Lattice models, resolving parent
+ * resources and caching merged data and output models for one resource generation.
+ * Use each loader instance serially.
+ */
 public class JEModelLoader extends Loader<JsonObject, ResourceLocation, String> {
 
     private final Set<ResourceLocation> loadingStack = new HashSet<>();
@@ -35,10 +40,19 @@ public class JEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
     private SourceManager<JsonObject> modelSourceManager;
     private static final Logger LOGGER = LoggerFactory.getLogger("JEPipeline");
 
+    /**
+     * Sets the JSON resource source used to resolve model parents. This assignment preserves
+     * entries already cached for the current resource generation.
+     * @param manager model JSON source, or {@code null} to leave parent loading unconfigured
+     */
     public void setModelSourceManager(SourceManager<JsonObject> manager) {
         this.modelSourceManager = manager;
     }
 
+    /**
+     * Sets the source used to resolve model parents through the structural loader interface.
+     * @param sourceManager source that supplies JSON model objects for resource IDs
+     */
     @Override
     public void setSourceManager(SourceManager<?> sourceManager) {
         @SuppressWarnings("unchecked")
@@ -46,6 +60,10 @@ public class JEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
         this.modelSourceManager = casted;
     }
 
+    /**
+     * Creates a loader with the built-in root, texture, element and directional processors.
+     * @param name name passed to the structural loader
+     */
     public JEModelLoader(String name) {
         super(name);
         registerProcessor("root", new JEModelLayer());
@@ -54,6 +72,14 @@ public class JEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
         registerProcessor("directional_layer", new JEDirectionalLayerProcessor());
     }
 
+    /**
+     * Builds the current model and places it in the output map under its file identifier.
+     * When model components are present, their skeleton and per-vertex bindings are used;
+     * vertices without an explicit bone use the root.
+     * @param resultMap destination for the converted model
+     * @throws IllegalStateException if the current model file identifier is missing
+     * @throws IllegalArgumentException if an explicit binding refers to a missing bone
+     */
     @Override
     public void build(HashMap<ResourceLocation, Model> resultMap) {
         SkeletonBuilder skeletonBuilder = getBones();
@@ -123,6 +149,16 @@ public class JEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
         resultMap.put(identifier, model);
     }
 
+    /**
+     * Resolves the parent chain, merges inherited model data, and caches the loaded output
+     * for this resource generation. A cached result is returned in a separate map containing
+     * the same model objects.
+     * @param source model file resource identifier and generation-cache key
+     * @param input parsed Java Edition model JSON
+     * @return map of this model and any recursively resolved parent models
+     * @throws IllegalStateException if the parent chain cycles, a required parent cannot be loaded,
+     *         no root processor is registered, or the build has no identifier
+     */
     @Override
     public HashMap<ResourceLocation, Model> load(ResourceLocation source, JsonObject input) {
 
@@ -214,16 +250,30 @@ public class JEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
         materialSetBuilder().clear();
     }
 
+    /**
+     * Checks whether the input is a JSON object before processing.
+     * @param input candidate model input
+     * @return whether the input is a Gson JSON object
+     */
     @Override
     public boolean isValidInput(Object input) {
         return input instanceof JsonObject;
     }
 
+    /**
+     * Textures are resolved by the model texture layer; this hook supplies no separate texture.
+     * @param textureIdentifier requested texture key
+     * @return {@code null}
+     */
     @Override
     public Texture loadTexture(Object textureIdentifier) {
         return null;
     }
 
+    /**
+     * Clears per-model builder state while retaining the resource-generation caches.
+     * Use {@link #beginResourceReload()} when resource contents are replaced.
+     */
     @Override
     public void clear() {
         super.clear();
