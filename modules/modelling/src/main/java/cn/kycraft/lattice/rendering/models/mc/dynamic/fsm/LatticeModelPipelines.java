@@ -6,6 +6,7 @@ import cn.kycraft.lattice.rendering.models.mc.typo.KsgPmxLoader;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstance;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelPipeLine;
 import cn.kycraft.lattice.rendering.models.uml.math.Transform;
+import cn.kycraft.lattice.rendering.models.uml.structure.data.ModelInstanceData;
 import cn.kycraft.lattice.rendering.models.mc.api.McModelAssemblies;
 import cn.kycraft.lattice.rendering.models.mc.api.ModelLightingDefaults;
 import cn.kycraft.lattice.rendering.models.mc.source.model.ModelResourceReadiness;
@@ -60,6 +61,23 @@ public final class LatticeModelPipelines {
     @Nullable
     public static ModelInstance createAndBind(ResourceLocation modelLoc, ResourceLocation instanceLoc,
                                               @Nullable String modelName, Transform rootTransform) {
+        return createAndBind(modelLoc, instanceLoc, modelName, rootTransform, null);
+    }
+
+    /**
+     * Binds a model with per-owner settings applied before its components and backend are initialized.
+     *
+     * @param modelLoc model resource location
+     * @param instanceLoc unique owner identifier; reuse keeps the original instance data
+     * @param modelName internal entry for an MMD model, otherwise null
+     * @param rootTransform initial model placement, or null for the default pose
+     * @param instanceData optional settings for a newly created instance
+     * @return the bound instance, or null while the model is unavailable
+     */
+    @Nullable
+    public static ModelInstance createAndBind(ResourceLocation modelLoc, ResourceLocation instanceLoc,
+                                              @Nullable String modelName, @Nullable Transform rootTransform,
+                                              @Nullable ModelInstanceData instanceData) {
         // New mounts wait for the complete resource generation (textures applied + models published).
         if (!ModelResourceReadiness.isReady()) {
             return null;
@@ -81,7 +99,7 @@ public final class LatticeModelPipelines {
             }
             return existing;
         }
-        ModelInstance instance = pipeline.createInstance(loc, instanceLoc, rootTransform, null, null);
+        ModelInstance instance = pipeline.createInstance(loc, instanceLoc, rootTransform, instanceData, null);
         if (instance == null) {
             // Silent before: the model resource is either not loaded yet or the loader rejected it.
             if (warned.add("unpublished:" + loc + "@" + instanceLoc)) {

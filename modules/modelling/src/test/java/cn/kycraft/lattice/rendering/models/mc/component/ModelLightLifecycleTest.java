@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import cn.kycraft.lattice.rendering.lighting.LightFrame;
 import cn.kycraft.lattice.rendering.models.mc.dynamic.ModelLightRuntime;
+import cn.kycraft.lattice.rendering.models.mc.dynamic.ModelParticleRuntime;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstance;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstanceFixture;
 import cn.kycraft.lattice.rendering.models.uml.math.Transform;
@@ -24,12 +25,50 @@ class ModelLightLifecycleTest {
          "rotation":[0,0,90],"color":"#ff8000","width":32,"height":16,"range":128,"intensity":12}]}
         """;
 
-    @Test void modelOwnsLightModuleAndBoneMotionChangesTheSameAnchorFrame() {
-        ModelComponents components = ModelComponents.parse(JsonParser.parseString(DATA));
+    private static Model model(ModelComponents components) {
         Skeleton skeleton = components.createSkeleton();
         components.apply(skeleton);
-        Model model = new Model(new Vertex[0], new Mesh[0], skeleton.getBones(), skeleton,
+        return new Model(new Vertex[0], new Mesh[0], skeleton.getBones(), skeleton,
                 ModelInstanceFixture.minimal().getModel().getMaterialSet(), MeshMode.QUADS, new ModelComponentsData(components), null);
+    }
+
+    @Test void previewsKeepAnchorsButOnlyWorldInstancesInstallEffectsAtTheOrigin() {
+        JsonObject data = JsonParser.parseString(DATA).getAsJsonObject();
+        data.getAsJsonArray("emitters").add(JsonParser.parseString("""
+                {"id":"exhaust","bone":"bone","particle":{}}
+                """));
+        ModelComponents components = ModelComponents.parse(data);
+        Model model = model(components);
+        try (ModelInstance preview = new ModelInstance(model, null, ModelComponentsHolder.PREVIEW, null, null, null);
+             ModelInstance world = new ModelInstance(model, null, null, null, null, null)) {
+            preview.tick(0);
+            assertNotNull(ModelLightRuntime.frame(preview.getSkeletonInstance(), components.lights().getFirst()));
+            assertNull(ModelLightRuntime.module(preview));
+            assertNull(ModelParticleRuntime.module(preview));
+            assertNotNull(ModelLightRuntime.module(world));
+            assertNotNull(ModelParticleRuntime.module(world));
+        }
+    }
+
+    @Test void daylightDimmingIsOptInAndRequiresAFraction() {
+        JsonObject data = JsonParser.parseString(DATA).getAsJsonObject();
+        JsonObject lamp = data.getAsJsonArray("lights").get(0).getAsJsonObject();
+        assertEquals(1f, ModelComponents.parse(data).lights().getFirst().daylightFactor());
+        for (float factor : new float[]{0f, .002f, 1f}) {
+            lamp.addProperty("daylight_factor", factor);
+            ModelComponents.LightDefinition light = ModelComponents.parse(data).lights().getFirst();
+            assertEquals(factor, light.daylightFactor());
+            assertEquals(12f, light.source().intensity());
+        }
+        for (String value : new String[]{"null", "false", "-0.1", "1.1", "1e100", "[0]", "\"0\""}) {
+            lamp.add("daylight_factor", JsonParser.parseString(value));
+            assertThrows(IllegalArgumentException.class, () -> ModelComponents.parse(data), value);
+        }
+    }
+
+    @Test void modelOwnsLightModuleAndBoneMotionChangesTheSameAnchorFrame() {
+        ModelComponents components = ModelComponents.parse(JsonParser.parseString(DATA));
+        Model model = model(components);
         ModelLightRuntime.LightModule module;
         try (ModelInstance instance = new ModelInstance(model, null, null, null, null, null)) {
             module = ModelLightRuntime.module(instance);

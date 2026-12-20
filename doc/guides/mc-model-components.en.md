@@ -157,7 +157,11 @@ For a `spot`, `base_radius` gives the aperture radius in pixels. Set `"beam_prof
 
 Spots and volumes accept `rain_density` (0–100 per block). The renderer interpolates linearly from `density` to `rain_density` using the world's rain strength. For example, `"density": 0.0006, "rain_density": 0.00195` makes the shaft more visible in rain. Omitting `rain_density` uses `density` in all weather.
 
-Model instances automatically install the light module, sample bone transforms after the existing post-physics attachment update, and reuse `WorldLights`. Lights follow the model's root position and bone animation; unloading, resource reload, destruction, and world changes clean up their effect handles. Legacy models without `lights` keep their existing path. See [World-Space Lights](world-lights.en.md) for surface lighting and volumetric range, occlusion, and limitations.
+Set `daylight_factor` (0–1, default 1) to the fraction of light intensity retained in full sun. For example, `"daylight_factor": 0.002` keeps a strong beam at 0.2% intensity outdoors at noon. The runtime adjusts intensity with weather, time of day and skylight at the light's world position. At night or inside a tunnel with zero skylight, the light returns to its authored `intensity`. Emissive lens materials stay independent of this setting.
+
+Inventory, held and dropped items use `McModelHandle.ofPreview` to render geometry and bones while reserving lights and particle emitters for world models.
+
+World model instances automatically install the light module, sample bone transforms after the existing post-physics attachment update, and reuse `WorldLights`. Lights follow the model's root position and bone animation; unloading, resource reload, destruction, and world changes clean up their effect handles. Legacy models without `lights` keep their existing path. See [World-Space Lights](world-lights.en.md) for surface lighting and volumetric range, occlusion, and limitations.
 
 ## Particle Emitters
 
