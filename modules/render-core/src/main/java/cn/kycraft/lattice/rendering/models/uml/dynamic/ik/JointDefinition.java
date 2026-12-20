@@ -24,9 +24,9 @@ public record JointDefinition(
         Vector3f axis,
         /** 单位：无量纲单位向量。hinge 的零角方向，与 axis 正交。 */
         Vector3f referenceDirection,
-        /** 单位：hinge 为 radian、prismatic 为 block，其他类型必须为 0；不得 NaN/Infinity。 */
+        /** 单位：hinge 为 radian、prismatic 为 block，LEGACY_HINGE 同样为 radian，其他类型使用 0；必须有限。 */
         float min,
-        /** 单位：hinge 为 radian、prismatic 为 block，其他类型必须为 0；不得小于 min。 */
+        /** 单位：hinge 为 radian、prismatic 为 block，LEGACY_HINGE 同样为 radian，其他类型使用 0；不得小于 min。 */
         float max,
         /** 单位：每项 radian。LEGACY_EULER 必须三项；LEGACY_HINGE/LEGACY_ROTOR 可附带旧 Euler 限制。 */
         float[] legacyEulerMin,
@@ -34,9 +34,9 @@ public record JointDefinition(
         float[] legacyEulerMax,
         /** 单位：ROTOR/SWING_TWIST/LEGACY_ROTOR 为 radian，其余类型必须为 0；有效范围 0..π。 */
         float coneAngle,
-        /** 单位：radian。仅 SWING_TWIST/LEGACY_ROTOR 可设，与 twistMax 成对；null 表示无下界。 */
+        /** 单位：radian。仅 SWING_TWIST/LEGACY_ROTOR 可设，与 twistMax 成对；两者均为 null 时使用无显式扭转界限。 */
         Float twistMin,
-        /** 单位：radian。仅 SWING_TWIST/LEGACY_ROTOR 可设，与 twistMin 成对；null 表示无上界。 */
+        /** 单位：radian。仅 SWING_TWIST/LEGACY_ROTOR 可设，与 twistMin 成对；两者均为 null 时使用无显式扭转界限。 */
         Float twistMax,
         /** Optional explicit six-axis authorization, relative to BIND. */
         JointDofLimits dof) {
@@ -127,7 +127,13 @@ public record JointDefinition(
         }
     }
 
-    /** Definition-only expansion; explicit channels override the type preset. */
+    /**
+     * Compiles this definition into a bone-local axis layout. Explicit channels take precedence
+     * over the preset and contribute unlocked X/Y/Z axes in rotation-then-translation order.
+     * Each direction is transformed by the joint frame orientation.
+     *
+     * @return resolved layout, including the cone-twist or legacy classification for those presets
+     */
     public ResolvedJointDof resolveDof() {
         if (dof != null) {
             List<ResolvedAxis> axes = new ArrayList<>(3);
@@ -189,26 +195,31 @@ public record JointDefinition(
         throw new IllegalArgumentException("axis must match a signed joint-frame X/Y/Z axis");
     }
 
+    /** @return a copy of the joint-frame orientation in bone space */
     @Override
     public Quaternionf frameOrientation() {
         return new Quaternionf(frameOrientation);
     }
 
+    /** @return a copy of the preset axis in joint-frame coordinates, or {@code null} when absent */
     @Override
     public Vector3f axis() {
         return axis == null ? null : new Vector3f(axis);
     }
 
+    /** @return a copy of the preset reference direction, or {@code null} when absent */
     @Override
     public Vector3f referenceDirection() {
         return referenceDirection == null ? null : new Vector3f(referenceDirection);
     }
 
+    /** @return a copy of the legacy per-axis lower bounds in radians, or {@code null} when absent */
     @Override
     public float[] legacyEulerMin() {
         return legacyEulerMin == null ? null : legacyEulerMin.clone();
     }
 
+    /** @return a copy of the legacy per-axis upper bounds in radians, or {@code null} when absent */
     @Override
     public float[] legacyEulerMax() {
         return legacyEulerMax == null ? null : legacyEulerMax.clone();
