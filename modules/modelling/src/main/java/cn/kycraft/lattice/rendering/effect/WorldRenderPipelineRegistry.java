@@ -22,6 +22,19 @@ public final class WorldRenderPipelineRegistry {
 
     private WorldRenderPipelineRegistry() {}
 
+    /**
+     * Compiles the descriptor and installs a pipeline at its configured NeoForge stage.
+     * The registration ID is shared across stages and owners; the duplicate policy
+     * controls whether an existing entry for that ID can be replaced.
+     *
+     * @param owner resource ID that identifies the registering caller
+     * @param descriptor pipeline ID, phase or stage, priority, and rendering configuration
+     * @param duplicatePolicy policy for an already registered ID
+     * @param pipeline callback invoked for the configured world render stage
+     * @return the handle used to inspect or close this registration
+     * @throws NullPointerException if an argument is null
+     * @throws IllegalStateException if the ID is already registered and the policy rejects duplicates
+     */
     public static PipelineRegistration register(
             ResourceLocation owner,
             RenderPipelineDescriptor descriptor,
@@ -47,10 +60,22 @@ public final class WorldRenderPipelineRegistry {
         };
     }
 
+    /**
+     * Checks for a live registration with this ID at any stage.
+     *
+     * @param id pipeline ID to look up
+     * @return whether the registry contains an entry for the ID
+     * @throws NullPointerException if the ID is null
+     */
     public static boolean isRegistered(ResourceLocation id) {
         return PIPELINES.isRegistered(id);
     }
 
+    /**
+     * Counts the live registrations across all world render stages.
+     *
+     * @return the number of registered pipelines
+     */
     public static int size() {
         return PIPELINES.size();
     }
@@ -77,7 +102,13 @@ public final class WorldRenderPipelineRegistry {
         return pipelines;
     }
 
-    /** Read-only diagnostics snapshot for all registered pipelines. */
+    /**
+     * Takes an unmodifiable diagnostic snapshot of all registrations. Entries are sorted
+     * by stage name, then semantic phase (post-processing first, after-level last), then
+     * ascending priority and pipeline ID text.
+     *
+     * @return the list of registered pipeline snapshots
+     */
     public static List<RegisteredPipeline> pipelines() {
         return PIPELINES.entries().stream()
                 .map(entry -> new RegisteredPipeline(
@@ -98,14 +129,37 @@ public final class WorldRenderPipelineRegistry {
         return 1;
     }
 
+    /**
+     * Diagnostic snapshot of one registry entry. The snapshot can outlive its registration.
+     *
+     * @param owner caller that owns the entry
+     * @param descriptor user-facing pipeline description
+     * @param compiledPipeline compiled state for this descriptor
+     * @param pipeline registered world-render callback
+     */
     public record RegisteredPipeline(
             ResourceLocation owner,
             RenderPipelineDescriptor descriptor,
             CompiledRenderPipeline compiledPipeline,
             WorldRenderPipeline pipeline
     ) {
+        /**
+         * Returns the ID declared by the pipeline descriptor.
+         *
+         * @return the pipeline's registry key
+         */
         public ResourceLocation id() { return descriptor.id(); }
+        /**
+         * Returns the NeoForge stage selected by the descriptor.
+         *
+         * @return the pipeline's world render stage
+         */
         public RenderLevelStageEvent.Stage stage() { return descriptor.stage(); }
+        /**
+         * Returns the ordering priority within the same stage and semantic phase.
+         *
+         * @return the priority, with lower values listed first
+         */
         public int priority() { return descriptor.priority(); }
     }
 
