@@ -21,22 +21,31 @@ import java.util.Map;
  *
  * <p>当前只接受 schema {@value #FORMAT_VERSION}。快照不参与网络同步，也不编码资源 revision；
  * 需要持久化时由宿主把本值写进自己的数据格式。</p>
+ *
+ * @param formatVersion schema version, equal to {@value #FORMAT_VERSION}
+ * @param persistentTargets persistent inputs keyed by original target ID
+ * @param persistentChainOverrides persistent overrides keyed by effective chain ID
+ * @param chainEnabled enabled state keyed by effective chain ID; restoring requires
+ *                     exactly the chain IDs of the destination rig
+ * @param lastCommittedCorrections latest written local corrections keyed by driver role
  */
 public record IkRuntimeSnapshot(
-        /** 单位：无。快照 schema 版本；当前只接受 {@value #FORMAT_VERSION}。 */
         int formatVersion,
-        /** 单位：block/quaternion。按原始 target ID 保存 persistent 输入，不含 frame 输入。 */
         Map<String, IkTargetInput> persistentTargets,
-        /** 单位：block/quaternion。按有效 chain ID 保存链级 persistent override。 */
         Map<String, IkTargetInput> persistentChainOverrides,
-        /** 单位：无。按有效 chain ID 保存 enable；生成时必含该 rig 的全部 chain。 */
         Map<String, Boolean> chainEnabled,
-        /** 单位：block/quaternion。按 role 保存最近已提交的局部 IK correction。 */
         Map<String, IkPose> lastCommittedCorrections) {
 
     /** 单位：无。当前唯一支持的快照 schema 版本。 */
     public static final int FORMAT_VERSION = 1;
 
+    /**
+     * Takes ordered, read-only copies of the maps in their input iteration order.
+     * The destination runtime checks rig compatibility on restore.
+     *
+     * @throws IllegalArgumentException if the version is unsupported or a map is
+     *         null or contains a null or blank key or a null value
+     */
     public IkRuntimeSnapshot {
         if (formatVersion != FORMAT_VERSION) {
             throw new IllegalArgumentException("unsupported snapshot formatVersion: " + formatVersion);

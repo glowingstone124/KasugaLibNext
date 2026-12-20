@@ -1,17 +1,24 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.ik;
 
 /**
- * 求解空间中的运行时目标输入。pose 为 block/radian，mask 与 weights 必须是已解析的值；
- * 由定义构造外部输入时用 {@link #fromTarget(IkPose, TargetDefinition)} 复用定义默认值。
+ * Runtime goal in solver coordinates. To evaluate a task, the mask and
+ * weights together must select at least one positively weighted channel.
+ *
+ * @param pose target position in blocks and orientation as a unit quaternion
+ * @param mask the resolved task channels
+ * @param weights resolved finite, nonnegative channel weights
  */
 public record IkTargetInput(
-        /** 单位：position block、orientation 单位 quaternion。求解空间 pose，不含 Bone。 */
         IkPose pose,
-        /** 单位：无。本输入的通道 mask；与 weights 一起至少激活一个正权重分量。 */
         IkTaskMask mask,
-        /** 单位：无量纲。本输入的通道权重，必须有限非负。 */
         IkTaskWeights weights) {
 
+    /**
+     * Stores the resolved target components. The runtime checks channel
+     * activation and provider support when accepting a task.
+     *
+     * @throws IllegalArgumentException if any component is null
+     */
     public IkTargetInput {
         if (pose == null) {
             throw new IllegalArgumentException("target input pose must not be null");
@@ -25,8 +32,12 @@ public record IkTargetInput(
     }
 
     /**
-     * 单位：block/radian。用 definition 中解析后的 mask/weights 补齐运行时输入；
-     * 目标本身仍由调用方给出求解空间 pose。
+     * Pairs a caller-supplied solver pose with a target definition's mask and weights.
+     *
+     * @param pose solver-space pose for the current goal
+     * @param target definition supplying the resolved mask and weights
+     * @return the runtime input with the given pose and definition channels
+     * @throws IllegalArgumentException if the pose or definition is null
      */
     public static IkTargetInput fromTarget(IkPose pose, TargetDefinition target) {
         if (target == null) {
