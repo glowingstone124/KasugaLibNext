@@ -88,7 +88,7 @@ final class LivePreviewServer {
             }
         }
         if (target == null) {
-            int radius = Math.clamp(payload.radius(), 1, MAX_REMOVE_RADIUS);
+            int radius = clampRemoveRadius(payload.radius());
             target = nearestPreview(level, player, radius);
         }
         if (target == null) {
@@ -107,8 +107,8 @@ final class LivePreviewServer {
             return;
         }
         int radius = payload.radius();
-        if (radius < 1 || radius > MAX_CLEAR_RADIUS) {
-            reject(player, "清除半径必须在 1–" + MAX_CLEAR_RADIUS + " 之间");
+        if (!validClearRadius(radius)) {
+            reject(player, clearRadiusMessage());
             return;
         }
         ServerLevel level = player.serverLevel();
@@ -139,16 +139,41 @@ final class LivePreviewServer {
 
     static boolean allowed(ServerPlayer player) {
         MinecraftServer server = player.getServer();
-        if (!LocalPreviewGate.isLocalSingleplayerServer(server)) {
-            reject(player, LocalPreviewGate.MULTIPLAYER_DISABLED_MESSAGE);
-            return false;
-        }
-        if (!LocalPreviewGate.canEditPreview(
-                true, player.isCreative(), server.getWorldData().isAllowCommands())) {
-            reject(player, LocalPreviewGate.EDIT_PERMISSION_MESSAGE);
+        String rejection = permissionRejection(
+                LocalPreviewGate.isLocalSingleplayerServer(server),
+                player.isCreative(),
+                server != null && server.getWorldData().isAllowCommands());
+        if (rejection != null) {
+            reject(player, rejection);
             return false;
         }
         return true;
+    }
+
+    static @Nullable String permissionRejection(
+            boolean localSingleplayerServer,
+            boolean creative,
+            boolean allowCommands
+    ) {
+        if (!localSingleplayerServer) {
+            return LocalPreviewGate.MULTIPLAYER_DISABLED_MESSAGE;
+        }
+        if (!LocalPreviewGate.canEditPreview(true, creative, allowCommands)) {
+            return LocalPreviewGate.EDIT_PERMISSION_MESSAGE;
+        }
+        return null;
+    }
+
+    static int clampRemoveRadius(int radius) {
+        return Math.clamp(radius, 1, MAX_REMOVE_RADIUS);
+    }
+
+    static boolean validClearRadius(int radius) {
+        return radius >= 1 && radius <= MAX_CLEAR_RADIUS;
+    }
+
+    static String clearRadiusMessage() {
+        return "清除半径必须在 1–" + MAX_CLEAR_RADIUS + " 之间";
     }
 
     private static @Nullable BlockPos nearestPreview(ServerLevel level, ServerPlayer player, int radius) {
@@ -185,7 +210,7 @@ final class LivePreviewServer {
         return level.getBlockState(pos).canBeReplaced();
     }
 
-    private static boolean validModelId(ResourceLocation model) {
+    static boolean validModelId(ResourceLocation model) {
         String path = model.getPath();
         if (!(path.endsWith(".bbmodel") || path.endsWith(".json"))) {
             return false;
@@ -193,7 +218,7 @@ final class LivePreviewServer {
         return !path.contains("..") && !path.startsWith("/");
     }
 
-    private static String inferSource(ResourceLocation model, String displayName) {
+    static String inferSource(ResourceLocation model, String displayName) {
         if (model.equals(LivePreviewBlockEntity.DEFAULT_MODEL) && "preview".equals(displayName)) {
             return "default";
         }
@@ -204,7 +229,7 @@ final class LivePreviewServer {
         return "manual";
     }
 
-    private static String displayNameFor(ResourceLocation model) {
+    static String displayNameFor(ResourceLocation model) {
         String path = model.getPath();
         int slash = path.lastIndexOf('/');
         String name = slash >= 0 ? path.substring(slash + 1) : path;

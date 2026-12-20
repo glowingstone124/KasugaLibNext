@@ -1,9 +1,16 @@
 package cn.kycraft.lattice.rendering.models.mc.preview;
 
+import cn.kycraft.lattice.rendering.models.mc.component.LiveModelSync;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
+import com.mojang.brigadier.tree.CommandNode;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.resources.ResourceLocation;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +18,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -117,6 +125,37 @@ class LivePreviewSupportTest {
         LivePreviewIndex.clear();
         assertTrue(LivePreviewIndex.projectNames().isEmpty());
         assertTrue(LivePreviewIndex.resourceIds().isEmpty());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void clientPreviewCommandPlaceArgumentAcceptsFullResourceId() throws Exception {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        RegisterClientCommandsEvent event = new RegisterClientCommandsEvent(dispatcher, null);
+        LivePreviewCommands.register(event);
+        LiveModelSync.registerCommands(event);
+        CommandNode<CommandSourceStack> preview = dispatcher.getRoot().getChild("lattice_preview");
+        assertNotNull(preview);
+        CommandNode<CommandSourceStack> place = preview.getChild("place");
+        assertNotNull(place);
+        CommandNode<CommandSourceStack> model = place.getChild("model");
+        assertNotNull(model);
+        ArgumentCommandNode<CommandSourceStack, String> argument =
+                (ArgumentCommandNode<CommandSourceStack, String>) (ArgumentCommandNode<?, ?>) model;
+        StringReader unquoted = new StringReader("lattice_live:models/dfh2_cab.bbmodel");
+        assertEquals("lattice_live:models/dfh2_cab.bbmodel", argument.getType().parse(unquoted));
+        assertEquals(unquoted.getTotalLength(), unquoted.getCursor());
+
+        CommandNode<CommandSourceStack> models = dispatcher.getRoot().getChild("lattice_models");
+        assertNotNull(models);
+        CommandNode<CommandSourceStack> live = models.getChild("live");
+        assertNotNull(live);
+        CommandNode<CommandSourceStack> start = live.getChild("start");
+        assertNotNull(start);
+        assertNotNull(start.getChild("port"));
+        assertNotNull(live.getChild("stop"));
+        assertNotNull(live.getChild("status"));
+        assertEquals(LiveModelSync.DEFAULT_PORT, 48721);
     }
 
     @Test

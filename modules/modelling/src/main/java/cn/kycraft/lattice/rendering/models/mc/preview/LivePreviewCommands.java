@@ -56,7 +56,7 @@ public final class LivePreviewCommands {
                 .requires(source -> LocalPreviewGate.isLocalSingleplayer())
                 .then(Commands.literal("place")
                         .executes(context -> place(context.getSource(), null))
-                        .then(Commands.argument("model", StringArgumentType.word())
+                        .then(Commands.argument("model", StringArgumentType.greedyString())
                                 .suggests((context, builder) ->
                                         SharedSuggestionProvider.suggest(LivePreviewIndex.projectNames(), builder))
                                 .executes(context -> place(context.getSource(),
@@ -83,17 +83,27 @@ public final class LivePreviewCommands {
      * @return true when the command was refused and must not be sent
      */
     public static boolean guardClientCommand(String command) {
-        String rejection = LocalPreviewGate.commandRejection(command);
+        Minecraft mc = Minecraft.getInstance();
+        return guardClientCommand(command, LocalPreviewGate.isLocalSingleplayer(), rejection -> {
+            Component message = Component.literal(rejection).withStyle(ChatFormatting.RED);
+            if (mc.player != null) {
+                mc.player.displayClientMessage(message, false);
+            } else if (mc.gui != null) {
+                mc.gui.getChat().addMessage(message);
+            }
+        });
+    }
+
+    static boolean guardClientCommand(
+            String command,
+            boolean localSingleplayer,
+            java.util.function.Consumer<String> refusalSink
+    ) {
+        String rejection = LocalPreviewGate.commandRejection(command, localSingleplayer);
         if (rejection == null) {
             return false;
         }
-        Minecraft mc = Minecraft.getInstance();
-        Component message = Component.literal(rejection).withStyle(ChatFormatting.RED);
-        if (mc.player != null) {
-            mc.player.displayClientMessage(message, false);
-        } else if (mc.gui != null) {
-            mc.gui.getChat().addMessage(message);
-        }
+        refusalSink.accept(rejection);
         return true;
     }
 

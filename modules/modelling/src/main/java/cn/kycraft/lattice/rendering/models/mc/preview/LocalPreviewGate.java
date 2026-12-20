@@ -160,8 +160,20 @@ public final class LocalPreviewGate {
      *         otherwise {@code null}
      */
     public static @Nullable String commandRejection(String input) {
+        return commandRejection(input, isLocalSingleplayer());
+    }
+
+    /**
+     * Pure command guard decision for the given gate result.
+     *
+     * @param input raw chat input
+     * @param localSingleplayer whether the client is in a private local singleplayer world
+     * @return a refusal message when the input targets a gated root outside local singleplayer,
+     *         otherwise {@code null}
+     */
+    public static @Nullable String commandRejection(String input, boolean localSingleplayer) {
         String root = guardedRoot(input);
-        if (root == null || isLocalSingleplayer()) {
+        if (root == null || localSingleplayer) {
             return null;
         }
         return "lattice_models".equals(root)

@@ -276,6 +276,59 @@ class LivePluginLinkTest {
     }
 
     @Test
+    void rapidStopStartWaitsForOldWorkerAndDoesNotClearNewConnection() throws Exception {
+        FakePlugin plugin = startPlugin();
+        AtomicInteger connects = new AtomicInteger();
+        plugin.connectResponder = (exchange, body) -> {
+            int index = connects.incrementAndGet();
+            respondJson(exchange, 200,
+                    "{\"ok\":true,\"protocol\":1,\"pluginId\":\"bb\",\"connectionId\":\"conn-" + index
+                            + "\",\"active\":true,\"pollTimeoutMs\":30}");
+        };
+        plugin.eventsResponder = (exchange, body) -> {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                respondJson(exchange, 200, "{\"ok\":true,\"events\":[]}");
+            } catch (IOException ignored) {
+                exchange.close();
+            }
+        };
+        plugin.statusResponder = (exchange, body) -> respondJson(exchange, 200, "{\"ok\":true,\"active\":true}");
+
+        LivePluginLink link = newLink(plugin.port(), () -> new LivePluginLink.StatusReport(true, true, null, 0L, null),
+                listener(new CopyOnWriteArrayList<>(), new CopyOnWriteArrayList<>()), FAST_BACKOFF);
+        link.start();
+        assertTrue(await(() -> "conn-1".equals(link.connectionId())
+                && link.state() == LivePluginLink.State.CONNECTED_ACTIVE, 3_000));
+
+        link.stop();
+        link.start();
+        assertTrue(await(() -> "conn-2".equals(link.connectionId())
+                && link.state() == LivePluginLink.State.CONNECTED_ACTIVE, 3_000));
+
+        sleep(150);
+        assertEquals("conn-2", link.connectionId(), "old worker must not clear the new connection id");
+        assertEquals(LivePluginLink.State.CONNECTED_ACTIVE, link.state());
+        assertTrue(link.active());
+        assertTrue(await(() -> plugin.disconnectRequests.size() == 1, 1_500));
+        assertEquals("conn-1", plugin.disconnectRequests.getFirst().get("connectionId").getAsString());
+        assertFalse(plugin.disconnectRequests.stream()
+                .anyMatch(request -> "conn-2".equals(request.get("connectionId").getAsString())),
+                "old worker must not disconnect the new connection");
+
+        link.stop();
+        assertTrue(link.awaitTerminated(2_000L));
+        assertTrue(await(() -> plugin.disconnectRequests.size() == 2, 1_500));
+        assertEquals(1, plugin.disconnectRequests.stream()
+                .filter(request -> "conn-2".equals(request.get("connectionId").getAsString()))
+                .count());
+    }
+
+    @Test
     void stopBeforeConnectDoesNotSendDisconnect() throws Exception {
         FakePlugin plugin = startPlugin();
         plugin.connectResponder = (exchange, body) -> {

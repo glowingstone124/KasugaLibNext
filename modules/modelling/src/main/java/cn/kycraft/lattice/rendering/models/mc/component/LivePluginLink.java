@@ -277,12 +277,39 @@ public final class LivePluginLink {
 
     /**
      * Starts the daemon worker and begins connecting. Calling start on an already running link
-     * does nothing.
+     * does nothing. If a previous worker from a {@link #stop()} call is still finishing its
+     * best-effort disconnect, this method waits for it to terminate before resetting state and
+     * starting a new worker.
+     *
+     * @throws IllegalStateException if a previous worker does not terminate in time or the wait
+     *                               is interrupted
      */
     public void start() {
+        Thread previous;
         synchronized (lifecycleLock) {
             if (running) {
                 return;
+            }
+            previous = worker;
+        }
+        if (previous != null && previous.isAlive()) {
+            if (previous == Thread.currentThread()) {
+                throw new IllegalStateException("不能从正在运行的连接工作线程重新启动连接");
+            }
+            try {
+                previous.join(5_000L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("等待上一条 Blockbench 连接终止时被中断", interrupted);
+            }
+        }
+        synchronized (lifecycleLock) {
+            if (running) {
+                return;
+            }
+            Thread alive = worker;
+            if (alive != null && alive != Thread.currentThread() && alive.isAlive()) {
+                throw new IllegalStateException("上一条 Blockbench 连接尚未终止");
             }
             running = true;
             lastError = null;
@@ -505,21 +532,27 @@ public final class LivePluginLink {
                 sleepBackoff(backoffIndex++);
             }
         } finally {
-            String finalConnection = connectionId;
-            connectionId = null;
+            Thread current = Thread.currentThread();
+            String finalConnection = null;
+            boolean ownsWorker;
+            synchronized (lifecycleLock) {
+                ownsWorker = worker == current;
+                if (ownsWorker) {
+                    finalConnection = connectionId;
+                    connectionId = null;
+                    active = false;
+                    state = State.DISABLED;
+                    worker = null;
+                }
+            }
             // Clear interrupt so the best-effort disconnect request can run.
             Thread.interrupted();
             if (finalConnection != null) {
                 sendDisconnectBestEffort(finalConnection, "stop");
             }
-            active = false;
-            state = State.DISABLED;
-            synchronized (lifecycleLock) {
-                if (worker == Thread.currentThread()) {
-                    worker = null;
-                }
+            if (ownsWorker) {
+                notifyState();
             }
-            notifyState();
         }
     }
 

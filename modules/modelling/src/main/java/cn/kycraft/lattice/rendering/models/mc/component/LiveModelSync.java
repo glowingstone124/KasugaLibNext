@@ -50,6 +50,10 @@ public final class LiveModelSync {
     private static final Logger LOGGER = LogUtils.getLogger();
     /** Default port used when {@code /lattice_models live start} omits the port argument. */
     public static final int DEFAULT_PORT = LivePluginLink.DEFAULT_PORT;
+    /** Notice shown when leaving a world while automatic sync was active. */
+    static final String LOGOUT_STOP_MESSAGE = "已离开世界，自动同步已停止";
+    /** Notice shown when sync is stopped because the client is not in a private local singleplayer world. */
+    static final String MULTIPLAYER_STOP_MESSAGE = "多人模式下已禁用 Lattice 同步，自动同步已停止";
 
     // Shared with the Blockbench plugin; the Lattice cutover changes both ends together.
     static final VfsPath LIVE_MOUNT_POINT = VfsPath.of("live/lattice_live");
@@ -104,7 +108,10 @@ public final class LiveModelSync {
      * @return {@code gameDirectory/resourcepacks/lattice_live}
      */
     public static Path directory() {
-        return Minecraft.getInstance().gameDirectory.toPath().resolve("resourcepacks/lattice_live");
+        return Minecraft.getInstance().gameDirectory.toPath()
+                .toAbsolutePath()
+                .normalize()
+                .resolve("resourcepacks/lattice_live");
     }
 
     static DirectoryVfs openLiveVfs(Path root) throws IOException {
@@ -541,7 +548,7 @@ public final class LiveModelSync {
         if (state == null) return;
         if (!LocalPreviewGate.isLocalSingleplayer()) {
             stop();
-            message("多人模式下已禁用 Lattice 同步，自动同步已停止");
+            message(MULTIPLAYER_STOP_MESSAGE);
             return;
         }
         long now = System.nanoTime() / 1_000_000L;
@@ -601,16 +608,42 @@ public final class LiveModelSync {
     }
 
     /**
-     * Stops sync and clears the preview index when the client leaves a world.
+     * Stops sync, drops pending messages from the world being left, and clears the preview index
+     * when the client leaves a world. Active sync shows a neutral stop notice; multiplayer
+     * refusals are reported on login or tick outside a private local singleplayer world.
      *
      * @param event client logout event
      */
     @SubscribeEvent
     public static void onLoggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        String notice = handleLogout(state != null);
         if (state != null) {
             stop();
         }
+        deliverTransientMessage(notice);
         LivePreviewIndex.clear();
+    }
+
+    /**
+     * Drops queued messages from the previous world and returns the logout notice, if any.
+     *
+     * @param syncWasEnabled whether automatic sync was active before logout
+     * @return neutral stop notice when sync was active, otherwise {@code null}
+     */
+    static @Nullable String handleLogout(boolean syncWasEnabled) {
+        clearPendingMessages();
+        return syncWasEnabled ? LOGOUT_STOP_MESSAGE : null;
+    }
+
+    /**
+     * Returns the refusal notice when a login lands outside a private local singleplayer world.
+     *
+     * @param syncWasEnabled whether automatic sync was active before login
+     * @param localSingleplayer whether the new world passes {@link LocalPreviewGate}
+     * @return multiplayer stop notice when sync must be stopped, otherwise {@code null}
+     */
+    static @Nullable String loginStopMessage(boolean syncWasEnabled, boolean localSingleplayer) {
+        return syncWasEnabled && !localSingleplayer ? MULTIPLAYER_STOP_MESSAGE : null;
     }
 
     /**
@@ -620,8 +653,10 @@ public final class LiveModelSync {
      */
     @SubscribeEvent
     public static void onLoggedIn(ClientPlayerNetworkEvent.LoggingIn event) {
-        if (state != null && !LocalPreviewGate.isLocalSingleplayer()) {
+        String notice = loginStopMessage(state != null, LocalPreviewGate.isLocalSingleplayer());
+        if (notice != null) {
             stop();
+            message(notice);
         }
     }
 
@@ -647,6 +682,13 @@ public final class LiveModelSync {
             mc.player.displayClientMessage(Component.literal(text), false);
             return;
         }
+        queuePendingMessage(text);
+        if (!mc.isSameThread()) {
+            mc.execute(LiveModelSync::flushPendingMessages);
+        }
+    }
+
+    static void queuePendingMessage(String text) {
         synchronized (MESSAGE_LOCK) {
             PENDING_MESSAGES.add(text);
             while (PENDING_MESSAGES.size() > MAX_PENDING_MESSAGES) {
@@ -655,8 +697,27 @@ public final class LiveModelSync {
                 iterator.remove();
             }
         }
-        if (!mc.isSameThread()) {
-            mc.execute(LiveModelSync::flushPendingMessages);
+    }
+
+    static void clearPendingMessages() {
+        synchronized (MESSAGE_LOCK) {
+            PENDING_MESSAGES.clear();
+        }
+    }
+
+    static List<String> pendingMessagesSnapshot() {
+        synchronized (MESSAGE_LOCK) {
+            return List.copyOf(PENDING_MESSAGES);
+        }
+    }
+
+    private static void deliverTransientMessage(@Nullable String text) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.player != null && mc.isSameThread()) {
+            mc.player.displayClientMessage(Component.literal(text), false);
         }
     }
 

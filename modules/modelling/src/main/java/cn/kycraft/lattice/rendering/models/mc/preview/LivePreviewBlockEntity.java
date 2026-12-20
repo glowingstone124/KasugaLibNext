@@ -208,11 +208,22 @@ public class LivePreviewBlockEntity extends BlockEntity implements ProxySessionH
         if (level == null) {
             return;
         }
-        if (level.isClientSide) {
+        handleBindingChanged(level.isClientSide);
+    }
+
+    /**
+     * Applies a model binding change to the client visual session or to the server block state.
+     *
+     * @param clientSide whether the change belongs to a client level
+     */
+    void handleBindingChanged(boolean clientSide) {
+        if (clientSide) {
             closeProxySession();
         } else {
             setChanged();
-            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_ALL);
+            if (level != null) {
+                level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_ALL);
+            }
         }
     }
 
@@ -255,7 +266,7 @@ public class LivePreviewBlockEntity extends BlockEntity implements ProxySessionH
         yawOffset = nextYaw;
         source = nextSource;
         if (changed && level != null && level.isClientSide) {
-            closeProxySession();
+            handleBindingChanged(true);
         }
     }
 
