@@ -62,6 +62,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.List;
 
+/**
+ * Loads PMX and PMD models from an MMD ZIP archive into the Minecraft model and
+ * texture systems. Each load uses mutable working state; use an instance serially.
+ */
 public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipResource, KsgPmxContext> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -77,10 +81,17 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
     private final HashMap<ZipResource, Texture> loadedTextureMap;
     private final Map<PbrTextureVariantKey, Texture> loadedPbrTextureVariants;
 
+    /**
+     * Client texture fallbacks for failed decoding and untextured materials, respectively.
+     */
     public final MCTexture MISSING, MISSING_TRANSPARENCY;
 
     private final Map<ResourceLocation, Map<String, ResourceLocation>> loadedModelMap;
 
+    /**
+     * Creates a loader with missing-image and transparent atlas fallbacks.
+     * @param name name passed to the base PMX loader
+     */
     public KsgPmxLoader(String name) {
         super(name);
         loadingFile = null;
@@ -183,6 +194,13 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return variant;
     }
 
+    /**
+     * Selects a fallback for a PMX texture-table slot. Negative indices denote transparent
+     * untextured material; invalid or unresolved slots select the missing atlas sprite.
+     * @param index PMX material texture index
+     * @param list indexed texture entries for the current model
+     * @return fallback sprite identifier, or {@code null} if the slot has a resolved texture key
+     */
     public ResourceLocation getDefaultTextureIdentifier(int index, List<?> list) {
         if (index < 0) return RenderState.DEFAULT_TRANSPARENCY;
         if (index >= list.size()) return MissingTextureAtlasSprite.getLocation();
@@ -191,6 +209,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return p.getFirst() == null ? MissingTextureAtlasSprite.getLocation() : null;
     }
 
+    /**
+     * Resolves a normalized ZIP entry path relative to the current model directory first,
+     * then relative to the root of the current archive.
+     * @param texturePath texture reference from the model
+     * @return matching ZIP resource, or {@code null} if the archive does not contain it
+     */
     @Override
     public ZipResource getTextureIdentifier(String texturePath) {
         Objects.requireNonNull(loadingFile);
@@ -209,6 +233,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return direct;
     }
 
+    /**
+     * Decodes the archive texture, caches it and appends it to the model's indexed texture
+     * list. TGA can use STB when ImageIO returns no image.
+     * @param s ZIP texture entry
+     * @return decoded or cached texture, or {@link #MISSING} after a decode failure
+     */
     public Texture getTexture(ZipResource s) {
         try {
             // Include the archive: separate outfits often contain the same model.pmx and texture names.
@@ -359,6 +389,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
     @Override
     public void beforeLoader(StreamLoader loader, ByteBuffer buffer, SerialContext<KsgPmxContext> context) {}
 
+    /**
+     * Opens the active model's bytes at offset zero, preserving the entry byte order,
+     * or supplies a converted PMX buffer for a PMD entry.
+     * @param input archive passed to the loader; the active entry is selected by {@link #load(ResourceLocation, ZipHelper)}
+     * @return readable model buffer
+     */
     @Override
     public ByteBuffer getAsByteBuffer(ZipHelper input) {
         Objects.requireNonNull(loadingFile);
@@ -372,6 +408,11 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return buffer;
     }
 
+    /**
+     * Checks the expected archive wrapper type before model loading.
+     * @param input candidate loader input
+     * @return whether the input is a {@link ZipHelper}
+     */
     @Override
     public boolean isValidInput(Object input) {
         return input instanceof ZipHelper;
@@ -382,6 +423,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return super.getSource(type, sourceManagerName, sourceName);
     }
 
+    /**
+     * Resolves a texture during the texture pass or looks up a previously decoded texture.
+     * During the texture pass a null key reserves a missing-texture slot in the model table.
+     * @param textureIdentifier ZIP resource key, or {@code null} for an unresolved resource
+     * @return loaded or cached texture, or {@code null} for a null key or uncached lookup
+     */
     @Override
     public Texture loadTexture(Object textureIdentifier) {
         if (isTextureLoading()) {
@@ -400,6 +447,13 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return loadedTextureMap.get(textureIdentifier);
     }
 
+    /**
+     * Builds the model identifier below the archive path, using the lowercased ZIP entry.
+     * For an invalid entry path it retries with a numeric filename ending in {@code .pmx}.
+     * @param fileLoc archive resource location
+     * @param resource model entry in the archive
+     * @return model identifier, or {@code null} if neither path is valid
+     */
     public ResourceLocation getLocation(ResourceLocation fileLoc, ZipResource resource) {
         String filePath = fileLoc.getPath();
         String convertNameAsDir = filePath.endsWith(".pmx.zip")
@@ -419,6 +473,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return loc;
     }
 
+    /**
+     * Looks up the identifier recorded for an archive entry after loading.
+     * @param fileLoc exact archive resource location
+     * @param name ZIP entry name, matched case-insensitively
+     * @return recorded model identifier, or {@code null} if none is mapped
+     */
     public ResourceLocation getLocByFileAndName(ResourceLocation fileLoc, String name) {
         String lowerName;
         for (ResourceLocation loc : loadedModelMap.keySet()) {
@@ -432,6 +492,13 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return null;
     }
 
+    /**
+     * Loads every PMX or PMD entry in the archive and records model identifiers for later
+     * lookup. Temporary textures and material-building state are cleared when loading exits.
+     * @param s archive resource location
+     * @param input ZIP archive to scan
+     * @return models keyed by their resource identifiers; empty when no MMD entry exists
+     */
     @Override
     public Map<ResourceLocation, Model> load(ResourceLocation s, ZipHelper input) {
         loadedTextures.clear();
