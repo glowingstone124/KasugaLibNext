@@ -18,7 +18,11 @@ public class JsonTreeIntegration {
     @Inject
     private RegisterContextRegistry registry;
 
-    /** Installs lazy JSON-tree loading after application-context handlers are registered. */
+    /**
+     * Registers a common-side callback that loads each mod's JSON tree lazily on registry dispatch.
+     * A provider installed for the mod supplies the tree in place of the mod-JAR scan.
+     * The callback adds a child only when the selected loader supplies a registration root.
+     */
     @PostConstruct
     public void init() {
         // Build the per-mod JSON tree lazily on first registry dispatch, after all

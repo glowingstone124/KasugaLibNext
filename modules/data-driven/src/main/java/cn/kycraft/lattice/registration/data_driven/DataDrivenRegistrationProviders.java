@@ -20,6 +20,7 @@ public final class DataDrivenRegistrationProviders {
      * @param hostModId id of the host mod
      * @param provider provider that builds the host's registration root
      * @return an attachment that removes this installation when closed
+     * @throws NullPointerException if {@code provider} is null
      * @throws IllegalArgumentException if {@code hostModId} is null or blank
      * @throws IllegalStateException if the host already has an active provider
      */
@@ -35,7 +36,7 @@ public final class DataDrivenRegistrationProviders {
     }
 
     /**
-     * Looks up the provider currently installed for a host mod.
+     * Looks up the provider currently installed for the exact host mod ID.
      *
      * @param hostModId id of the host mod
      * @return the provider, or an empty optional when the host has no installation
@@ -70,6 +71,7 @@ public final class DataDrivenRegistrationProviders {
             this.provider = provider;
         }
 
+        /** Removes this installation if it is still active. */
         @Override
         public void close() {
             PROVIDERS.remove(hostModId, this);
