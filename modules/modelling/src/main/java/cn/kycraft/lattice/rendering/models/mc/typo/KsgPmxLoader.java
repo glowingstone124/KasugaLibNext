@@ -120,6 +120,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         loadedModelMap = new HashMap<>();
     }
 
+    /**
+     * Builds a material and its sprite from the current PMX material slot. Decoded source
+     * images can produce a PBR atlas variant using registered conversion rules.
+     * @param builder material and sprite accumulator for the active model
+     * @param material source material supplying texture index, color and render flags
+     */
     @Override
     public void buildMaterial(MaterialSetBuilder builder, PmxMaterial material) {
         boolean useInternalToon = material.usingInternalTexture;
@@ -330,6 +336,14 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
                 + Hashing.sha256().hashString(key, StandardCharsets.UTF_8));
     }
 
+    /**
+     * Builds a vertex at the active scale and scales any SDEF center and offsets on the
+     * source vertex in place. Use within the loader's vertex-conversion pass.
+     * @param first source vertex supplying position and binding
+     * @param vertex non-empty source vertex collection
+     * @return model vertex retaining the source PMX data
+     * @throws IllegalArgumentException if the collection is empty or the source vertex is null
+     */
     @Override
     public Vertex getVertex(PmxVertex first, Collection<PmxVertex> vertex) {
         if (vertex.isEmpty() || first == null) {
@@ -344,16 +358,34 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return new Vertex(position, first);
     }
 
+    /**
+     * Wraps three converted vertices as a triangle with one material slot and source-face metadata.
+     * @param v1 first vertex
+     * @param v2 second vertex
+     * @param v3 third vertex
+     * @param mesh PMX face metadata
+     * @return triangle mesh in the supplied vertex order
+     */
     @Override
     public Mesh getMesh(Vertex v1, Vertex v2, Vertex v3, PmxMesh mesh) {
         return new Mesh(new Vertex[]{v1, v2, v3}, new Vector3f(), new Transform(), new Material[1], mesh);
     }
 
+    /**
+     * Builds a model bone with its local PMX name and the transform calculated from the source skeleton.
+     * @param bones indexed source skeleton used for transform resolution
+     * @param bone source bone to convert
+     * @return model bone retaining PMX metadata
+     */
     @Override
     public Bone getBone(List<PmxBone> bones, PmxBone bone) {
         return new Bone(bone.localBoneName, super.calculateBoneTransform(bones, bone), bone);
     }
 
+    /**
+     * Scales the source bone position and any vector-valued tail offset in place.
+     * @param bone source bone; index-valued tail references are retained
+     */
     @Override
     public void scaleBone(PmxBone bone) {
         bone.position.mul(activeModelScale());
@@ -362,16 +394,32 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         }
     }
 
+    /**
+     * Applies the active model scale component by component to a morph displacement.
+     * @param value mutable displacement vector
+     * @return the supplied vector after scaling
+     */
     @Override
     protected Vector3f scaleMmdTranslation(Vector3f value) {
         return value.mul(activeModelScale());
     }
 
+    /**
+     * Returns header-only model metadata.
+     * @param header parsed PMX header
+     * @return supplied header
+     */
     @Override
     public @Nullable ModelData getModelData(PmxHeader header) {
         return header;
     }
 
+    /**
+     * Builds metadata from the parsed header and tail, recording the model scale and loaded bone count.
+     * @param header parsed PMX header
+     * @param tail PMX sections following the bone data
+     * @return MMD metadata for the converted model
+     */
     @Override
     public @Nullable ModelData getModelData(PmxHeader header, PmxTail tail) {
         return new MmdModelData(header, tail, activeModelScale(), getBones().size());
@@ -383,9 +431,20 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
                 : loadingFile.getModelScale();
     }
 
+    /**
+     * Leaves the input buffer and serialization context unchanged at the start of the loader chain.
+     * @param buffer current model byte buffer
+     * @param context active model serialization context
+     */
     @Override
     public void beforeAllLoaders(ByteBuffer buffer, SerialContext<KsgPmxContext> context) {}
 
+    /**
+     * Leaves the input buffer and serialization context unchanged before an individual decoder.
+     * @param loader upcoming decoder
+     * @param buffer current model byte buffer
+     * @param context active model serialization context
+     */
     @Override
     public void beforeLoader(StreamLoader loader, ByteBuffer buffer, SerialContext<KsgPmxContext> context) {}
 
