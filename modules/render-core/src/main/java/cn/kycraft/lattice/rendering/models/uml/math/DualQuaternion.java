@@ -10,6 +10,10 @@ import org.joml.Vector3f;
 import java.util.Collection;
 import java.util.Objects;
 
+/**
+ * Mutable rotation and translation representation used by dual-quaternion skinning.
+ * Operators update the receiver; use the copy constructor for independent components.
+ */
 @Getter
 @Setter
 public class DualQuaternion {
@@ -21,16 +25,30 @@ public class DualQuaternion {
         this.dual = new Quaternionf();
     }
 
+    /**
+     * Stores the supplied component references directly.
+     * @param real the real quaternion component
+     * @param dual the dual quaternion component
+     */
     public DualQuaternion(Quaternionf real, Quaternionf dual) {
         this.real = real;
         this.dual = dual;
     }
 
+    /**
+     * Builds the dual component from a rotation and translation.
+     * @param real the unit rotation quaternion, retained by reference
+     * @param translation the translation to encode
+     */
     public DualQuaternion(Quaternionf real, Vector3f translation) {
         this.real = real;
         calculateDual(translation);
     }
 
+    /**
+     * Extracts and normalizes the rotation and reads the translation from a matrix.
+     * @param m the source transform matrix, read without modification
+     */
     public DualQuaternion(Matrix4f m) {
         Quaternionf r = new Quaternionf();
         m.getUnnormalizedRotation(r);
@@ -41,6 +59,10 @@ public class DualQuaternion {
         calculateDual(t);
     }
 
+    /**
+     * Copies both quaternion components.
+     * @param other the source dual quaternion
+     */
     public DualQuaternion(DualQuaternion other) {
         this.real = new Quaternionf(other.real);
         this.dual = new Quaternionf(other.dual);
@@ -82,6 +104,11 @@ public class DualQuaternion {
         return this;
     }
 
+    /**
+     * Normalizes the real component and makes the dual component orthogonal to it.
+     * A real norm below {@code 1e-6} resets the value to identity rotation and zero dual component.
+     * @return this dual quaternion
+     */
     public DualQuaternion nomalize() {
         float norm = (float) Math.sqrt(
                 real.x() * real.x() +
@@ -111,6 +138,11 @@ public class DualQuaternion {
         return this;
     }
 
+    /**
+     * Applies rotation and translation in place using the current components.
+     * @param point the point to transform
+     * @return the same point after transformation
+     */
     public Vector3f transformPoint(Vector3f point) {
         Quaternionf pQuat = new Quaternionf(point.x(), point.y(), point.z(), 0);
         Quaternionf rotated = new Quaternionf(real).mul(pQuat).mul(new Quaternionf(real).conjugate());
@@ -124,6 +156,10 @@ public class DualQuaternion {
         return point;
     }
 
+    /**
+     * Converts the current components into a matrix.
+     * @return a newly allocated rotation and translation matrix
+     */
     public Matrix4f toMatrix() {
         Matrix4f matrix4f = new Matrix4f();
         matrix4f.set(this.real);
@@ -137,11 +173,22 @@ public class DualQuaternion {
         return matrix4f;
     }
 
+    /**
+     * Copies the rotation into the current real component and recomputes the dual component.
+     * @param real the unit rotation to copy
+     * @param translation the translation to encode
+     */
     public void set(Quaternionf real, Vector3f translation) {
         this.real.set(real);
         calculateDual(translation);
     }
 
+    /**
+     * Blends weighted components, aligns their signs to the first nonzero-weight
+     * rotation, and normalizes the sum. Inputs are read without modification.
+     * @param quaternions the influences and their raw weights; zero weights are skipped
+     * @return the new blended transform, or identity when the accumulated real norm is below {@code 1e-6}
+     */
     public static DualQuaternion blend(Collection<Pair<DualQuaternion, Float>> quaternions) {
         DualQuaternion blended = new DualQuaternion();
         blended.real.set(0, 0, 0, 0);
