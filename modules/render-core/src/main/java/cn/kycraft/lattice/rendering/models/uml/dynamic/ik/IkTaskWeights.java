@@ -1,17 +1,22 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.ik;
 
 /**
- * 目标通道权重。权重只影响优化目标，不能把激活通道的大残差被另一个小残差抵消后报成功。
- * 构造后不可变。
+ * Dimensionless weights for the position and orientation portions of an IK task.
+ * Weights affect optimization; success uses the active residual tolerances.
+ *
+ * @param position weight of the enabled translation channels
+ * @param orientation weight of the enabled rotation-log channels
  */
 public record IkTaskWeights(
-        /** 单位：无量纲。position 权重，必须有限非负。 */
         float position,
-        /** 单位：无量纲。orientation 权重，必须有限非负。 */
         float orientation) {
 
+    /**
+     * Creates weights for the two channel groups. Zero disables a group.
+     *
+     * @throws IllegalArgumentException if either weight is negative or non-finite
+     */
     public IkTaskWeights {
-        /** 单位：无量纲；两项必须有限非负，record 构造后不可变。 */
         if (!Float.isFinite(position) || position < 0f
                 || !Float.isFinite(orientation) || orientation < 0f) {
             throw new IllegalArgumentException("task weights must be finite and non-negative");
@@ -19,7 +24,11 @@ public record IkTaskWeights(
     }
 
     /**
-     * 单位：无。POSE 默认为 (1, 1)；POSITION/LEGACY_DIRECTION 默认为 (1, 0)。
+     * Returns the defaults for the given target mode.
+     *
+     * @param mode the target mode
+     * @return weights (1, 1) for pose targets and (1, 0) for other modes
+     * @throws IllegalArgumentException if the mode is null
      */
     public static IkTaskWeights forMode(TargetMode mode) {
         if (mode == null) {
