@@ -12,7 +12,9 @@ import java.util.Objects;
 
 /**
  * Mutable rotation and translation representation used by dual-quaternion skinning.
- * Operators update the receiver; use the copy constructor for independent components.
+ * Operators update the receiver. Component getters expose live mutable
+ * quaternions, and component setters replace them by reference. Use the copy
+ * constructor for independent components.
  */
 @Getter
 @Setter
@@ -20,6 +22,9 @@ public class DualQuaternion {
 
     private Quaternionf real, dual;
 
+    /**
+     * Creates a transform with identity rotation and zero translation.
+     */
     public DualQuaternion() {
         this.real = new Quaternionf().identity();
         this.dual = new Quaternionf();
@@ -76,18 +81,34 @@ public class DualQuaternion {
         ).mul(real);
     }
 
+    /**
+     * Adds both components to this value without normalizing the result.
+     * @param other the components to add
+     * @return this dual quaternion
+     */
     public DualQuaternion add(DualQuaternion other) {
         this.real.add(other.real);
         this.dual.add(other.dual);
         return this;
     }
 
+    /**
+     * Scales both components in place without normalizing the result.
+     * @param scalar the component multiplier
+     * @return this dual quaternion
+     */
     public DualQuaternion mul(float scalar) {
         this.real.mul(scalar);
         this.dual.mul(scalar);
         return this;
     }
 
+    /**
+     * Postmultiplies this value by another dual quaternion. For normalized rigid
+     * transforms, the right-hand transform is applied to a point first.
+     * @param other the right-hand operand
+     * @return this dual quaternion
+     */
     public DualQuaternion mul(DualQuaternion other) {
         Quaternionf newReal = new Quaternionf(this.real).mul(other.real);
         Quaternionf term1 = new Quaternionf(this.real).mul(other.dual);
@@ -98,6 +119,10 @@ public class DualQuaternion {
         return this;
     }
 
+    /**
+     * Conjugates the real and dual quaternion components in place.
+     * @return this dual quaternion
+     */
     public DualQuaternion conjugate() {
         this.real.conjugate();
         this.dual.conjugate();
