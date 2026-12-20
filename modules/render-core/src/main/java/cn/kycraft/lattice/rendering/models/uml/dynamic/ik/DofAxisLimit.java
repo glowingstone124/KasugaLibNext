@@ -1,7 +1,21 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.ik;
 
-/** Immutable axis limit, in radians for rotation and blocks for translation. */
+/**
+ * Authorization and bounds for one joint-frame axis. Rotation bounds use
+ * radians and translation bounds use blocks.
+ *
+ * @param state whether the solver may vary the axis and whether bounds apply
+ * @param min inclusive lower bound for a limited axis, or zero otherwise
+ * @param max inclusive upper bound for a limited axis, or zero otherwise
+ */
 public record DofAxisLimit(DofState state, float min, float max) {
+    /**
+     * Creates an axis constraint with finite bounds. A limited interval
+     * contains zero and has a lower bound strictly below its upper bound.
+     * Free and locked states use zero for both stored bounds.
+     *
+     * @throws IllegalArgumentException if the state or bounds are invalid
+     */
     public DofAxisLimit {
         if (state == null) {
             throw new IllegalArgumentException("DOF state must not be null");
