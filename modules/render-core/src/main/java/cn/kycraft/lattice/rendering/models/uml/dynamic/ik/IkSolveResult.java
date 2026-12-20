@@ -7,26 +7,35 @@ import java.util.OptionalDouble;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.codec.IkDiagnostic;
 
 /**
- * 一条链一次 evaluate 的最终结果。残差针对实际提交/复用姿态和本次目标重新计算；optional 为空
- * 只用于 DISABLED/NO_TARGET/UNSUPPORTED 等无任务状态，不用 NaN 伪装缺失。
- * iterationsUsed 是 adapter 外层 pass，workUnitsReserved 是预算预留，两者不混用。
+ * Outcome for one chain or diamond in an IK evaluation. When measured,
+ * residuals describe the actual applied or retained pose for the current goal.
+ *
+ * @param positionResidualBlocks position error in blocks, or empty if unavailable
+ * @param orientationResidualRadians orientation error in radians, or empty if unavailable
+ * @param iterationsUsed outer solver passes actually performed
+ * @param workUnitsReserved solver work units reserved against the evaluation budget
+ * @param status final solve status
+ * @param poseDisposition how the evaluation handled the host pose
+ * @param diagnostics immutable list of diagnostic details
  */
 public record IkSolveResult(
-        /** 单位：block。位置残差；存在时有限且非负。 */
         OptionalDouble positionResidualBlocks,
-        /** 单位：radian。朝向残差；存在时有限且非负。 */
         OptionalDouble orientationResidualRadians,
-        /** 单位：次。adapter 实际外层 pass。 */
         int iterationsUsed,
-        /** 单位：work unit。本次累计保守预留。 */
         int workUnitsReserved,
-        /** 单位：无。最终状态；SATISFIED 必须在实际姿态上通过激活容差。 */
         IkSolveStatus status,
-        /** 单位：无。本次 evaluate 对宿主姿态的处理方式。 */
         IkPoseDisposition poseDisposition,
-        /** 单位：无。不可变诊断列表。 */
         List<IkDiagnostic> diagnostics) {
 
+    /**
+     * Validates the residuals and counters and snapshots the diagnostics.
+     *
+     * @throws IllegalArgumentException if a residual optional is null, a supplied
+     *         residual is negative or non-finite, a counter is negative, or a
+     *         disabled, missing, unsupported, or invalid task carries a residual
+     * @throws NullPointerException if status, pose disposition, or the diagnostics
+     *         list or one of its entries is null
+     */
     public IkSolveResult {
         Objects.requireNonNull(status, "status");
         Objects.requireNonNull(poseDisposition, "poseDisposition");
@@ -49,7 +58,14 @@ public record IkSolveResult(
         }
     }
 
-    /** 单位：无。无任务状态的空残差结果。 */
+    /**
+     * Creates an outcome with no measured residuals and zero work counters.
+     *
+     * @param status status to report
+     * @param disposition how the host pose was handled
+     * @param diagnostics diagnostic details to snapshot
+     * @return the outcome with both residuals empty and both counters zero
+     */
     public static IkSolveResult noTask(IkSolveStatus status, IkPoseDisposition disposition,
             List<IkDiagnostic> diagnostics) {
         return new IkSolveResult(OptionalDouble.empty(), OptionalDouble.empty(), 0, 0,

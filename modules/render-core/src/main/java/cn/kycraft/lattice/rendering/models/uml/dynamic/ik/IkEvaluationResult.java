@@ -5,13 +5,19 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * 一次 evaluate 的只读结果集合：按有效 chain ID 保存 {@link IkSolveResult}。
- * 不包含资源 revision；结果为不可变副本。
+ * Immutable lookup of results from one IK evaluation.
+ *
+ * @param results results keyed by effective chain or diamond identifier
  */
 public record IkEvaluationResult(
-        /** 单位：无。有效 chain ID → 结果；不可变副本。 */
         Map<String, IkSolveResult> results) {
 
+    /**
+     * Takes an immutable copy of the results.
+     *
+     * @throws NullPointerException if the map is null
+     * @throws IllegalArgumentException if a key or result is null
+     */
     public IkEvaluationResult {
         Objects.requireNonNull(results, "results");
         for (Map.Entry<String, IkSolveResult> entry : results.entrySet()) {
@@ -25,7 +31,12 @@ public record IkEvaluationResult(
         results = Map.copyOf(results);
     }
 
-    /** 单位：无。按有效 chain ID 查找结果。 */
+    /**
+     * Looks up the completed evaluation result for an effective identifier.
+     *
+     * @param chainId effective chain or diamond identifier
+     * @return the result, or empty for null or an unknown identifier
+     */
     public Optional<IkSolveResult> result(String chainId) {
         return chainId == null ? Optional.empty() : Optional.ofNullable(results.get(chainId));
     }
