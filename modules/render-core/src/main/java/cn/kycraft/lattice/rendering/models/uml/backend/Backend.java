@@ -10,13 +10,23 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Default thread-owned mount registry; drawing and host context creation are extension points. */
+/**
+ * Default thread-owned mount registry; drawing and host context creation are extension points.
+ *
+ * @param <T> bridge type for mounted models
+ * @param <R> backend renderable resource type
+ * @param <Q> host frame data type
+ * @param <E> host transform type produced by a render context
+ */
 public abstract class Backend<T extends Bridge<R>, R, Q, E>
         implements RenderBackend<T, BackendContext<T, R, Q, E>, Q> {
     private final Map<Object, BackendContext<T, R, Q, E>> renderingObjects = new HashMap<>();
     private final Map<Object, BackendContext<T, R, Q, E>> registryView = Collections.unmodifiableMap(renderingObjects);
     private boolean closed;
 
+    /**
+     * @return the live read-only view of the mount registry on the owning thread
+     */
     @Override
     public Map<Object, BackendContext<T, R, Q, E>> getRenderingObjects() {
         return registryView;
@@ -32,6 +42,15 @@ public abstract class Backend<T extends Bridge<R>, R, Q, E>
         return (BackendContext<T, R, Q, E>) bridge.getBackendContext(instance);
     }
 
+    /**
+     * Prepares and publishes a renderable mount. A non-renderable instance removes the key.
+     * If retiring the old context fails after replacement, the new context remains registered.
+     *
+     * @param key caller-owned mount identifier
+     * @param bridge bridge for the requested model
+     * @param instance model instance to mount
+     * @throws IllegalStateException if the backend is closed or context release fails
+     */
     @Override
     public void add(Object key, T bridge, ModelInstance instance) {
         checkOpen();
@@ -81,6 +100,11 @@ public abstract class Backend<T extends Bridge<R>, R, Q, E>
     /** Called after replacement/removal even if resource release fails; the registry is already updated. */
     protected void onContextReleased(BackendContext<T, R, Q, E> context) {}
 
+    /**
+     * Draws a snapshot of the current contexts, skipping disabled or closed ones.
+     * @param renderContext host data for this draw submission
+     * @throws IllegalStateException if the backend is closed
+     */
     @Override
     public void renderAllObjects(Q renderContext) {
         checkOpen();
