@@ -216,11 +216,22 @@ public final class MountTableVfs implements VirtualFileSystem {
         return sourceId;
     }
 
+    /**
+     * Reports whether every mounted backend is read-only. An empty table is read-only.
+     *
+     * @return whether the table has no writable mounts
+     */
     @Override
     public boolean isReadOnly() {
         return mounts.values().stream().allMatch(e -> e.backend.isReadOnly());
     }
 
+    /**
+     * Checks the selected backend, then recognizes the virtual root and ancestors of mounts.
+     *
+     * @param path the path in the unified namespace
+     * @return whether the path exists as a backend entry or a synthetic directory
+     */
     @Override
     public boolean exists(VfsPath path) {
         Objects.requireNonNull(path, "path");
@@ -231,6 +242,15 @@ public final class MountTableVfs implements VirtualFileSystem {
         return isVirtualAncestorDirectory(path);
     }
 
+    /**
+     * Reads metadata from the most specific backend and remaps its path to the unified
+     * namespace. If no backend entry exists, returns metadata for a synthetic directory
+     * or a missing entry.
+     *
+     * @param path the path in the unified namespace
+     * @return metadata using the requested virtual path
+     * @throws IOException if the backend cannot read metadata
+     */
     @Override
     public VfsNodeStat stat(VfsPath path) throws IOException {
         Objects.requireNonNull(path, "path");
@@ -254,6 +274,14 @@ public final class MountTableVfs implements VirtualFileSystem {
         return VfsNodeStat.missing(path);
     }
 
+    /**
+     * Queries the selected backend for metadata with a hash. An absent backend or
+     * missing entry is resolved by {@link #stat(VfsPath)}.
+     *
+     * @param path the path in the unified namespace
+     * @return remapped metadata, including a hash when supplied by the backend
+     * @throws IOException if the backend cannot read or hash the entry
+     */
     @Override
     public VfsNodeStat statWithHash(VfsPath path) throws IOException {
         Optional<MountResolution> resolution = resolveMount(path);
@@ -264,6 +292,16 @@ public final class MountTableVfs implements VirtualFileSystem {
         return new VfsNodeStat(path, snapshot.kind(), snapshot.size(), snapshot.lastModifiedMillis(), snapshot.sha256());
     }
 
+    /**
+     * Opens the existing entry in the selected backend for reading. Close the returned
+     * stream after use.
+     *
+     * @param path the path in the unified namespace
+     * @return the backend's input stream
+     * @throws VfsException if the path is a synthetic directory without a backend entry
+     * @throws NoSuchFileException if the path has no entry or synthetic directory
+     * @throws IOException if the backend cannot open the entry
+     */
     @Override
     public InputStream openRead(VfsPath path) throws IOException {
         Objects.requireNonNull(path, "path");
@@ -277,6 +315,15 @@ public final class MountTableVfs implements VirtualFileSystem {
         throw new NoSuchFileException(path.toString());
     }
 
+    /**
+     * Combines immediate backend children with names leading to descendant mounts.
+     *
+     * @param dir the directory in the unified namespace
+     * @return an immutable, sorted list of distinct child names
+     * @throws NoSuchFileException if the path is neither the root, a backend directory,
+     *         nor an ancestor of any mount
+     * @throws IOException if the backend cannot list its children
+     */
     @Override
     public List<String> list(VfsPath dir) throws IOException {
         Objects.requireNonNull(dir, "dir");
@@ -307,6 +354,15 @@ public final class MountTableVfs implements VirtualFileSystem {
         return List.copyOf(children);
     }
 
+    /**
+     * Walks relevant backends and returns their visible paths. Entries shadowed by
+     * a more specific mount are omitted even if the more specific backend has no
+     * entry at the same path.
+     *
+     * @param prefix the subtree in the unified namespace
+     * @return an immutable, sorted list of distinct visible paths
+     * @throws IOException if a backend cannot walk its subtree
+     */
     @Override
     public List<VfsPath> walk(VfsPath prefix) throws IOException {
         Objects.requireNonNull(prefix, "prefix");
