@@ -23,6 +23,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class MountTableVfs implements VirtualFileSystem {
 
+    /**
+     * Describes how a virtual path is routed into the selected backend.
+     *
+     * @param mountPoint the backend's location in the unified namespace
+     * @param backend the mounted file system
+     * @param relativePath the path inside that file system, or its root for the mount point itself
+     */
     public record MountResolution(VfsPath mountPoint, VirtualFileSystem backend, VfsPath relativePath) {
     }
 
@@ -32,14 +39,39 @@ public final class MountTableVfs implements VirtualFileSystem {
     private final ThreadLocal<List<VfsChangeEvent.EntryChange>> transactionChanges = new ThreadLocal<>();
     private volatile boolean closed = false;
 
+    /**
+     * Creates an empty mount table with a virtual root directory.
+     *
+     * @param sourceId the identifier reported by this file system and its watch events
+     */
     public MountTableVfs(String sourceId) {
         this.sourceId = Objects.requireNonNull(sourceId, "sourceId");
     }
 
+    /**
+     * Mounts a backend while leaving its ownership with the caller.
+     *
+     * @param mountPoint the path to map to the backend's root
+     * @param backend the file system to mount
+     * @return a subscription that unmounts this binding when closed
+     * @throws IllegalStateException if the table is closed or the mount point is occupied
+     * @throws IllegalArgumentException if the backend is this table
+     */
     public VfsSubscription mount(VfsPath mountPoint, VirtualFileSystem backend) {
         return mount(mountPoint, backend, false);
     }
 
+    /**
+     * Mounts a backend and forwards its watch events with the mount path prepended.
+     * Nested mount points take precedence over their ancestors.
+     *
+     * @param mountPoint the path to map to the backend's root
+     * @param backend the file system to mount
+     * @param closeBackendOnUnmount whether removal also attempts to close the backend
+     * @return a subscription that unmounts this binding when closed
+     * @throws IllegalStateException if the table is closed or the mount point is occupied
+     * @throws IllegalArgumentException if the backend is this table
+     */
     public VfsSubscription mount(VfsPath mountPoint, VirtualFileSystem backend, boolean closeBackendOnUnmount) {
         Objects.requireNonNull(mountPoint, "mountPoint");
         Objects.requireNonNull(backend, "backend");
@@ -81,6 +113,13 @@ public final class MountTableVfs implements VirtualFileSystem {
         return new MountHandle(entry);
     }
 
+    /**
+     * Removes the exact mount point, stops forwarding its events, and honors its close policy.
+     * Any mounts at descendant paths remain active.
+     *
+     * @param mountPoint the mount point to remove
+     * @return whether a binding was removed
+     */
     public boolean unmount(VfsPath mountPoint) {
         Objects.requireNonNull(mountPoint, "mountPoint");
         MountEntry removed = mounts.remove(mountPoint.asString());
@@ -116,6 +155,12 @@ public final class MountTableVfs implements VirtualFileSystem {
         return true;
     }
 
+    /**
+     * Returns an immutable snapshot of the observed mount bindings. The values are the
+     * original backend objects.
+     *
+     * @return mount points and their associated backends
+     */
     public Map<VfsPath, VirtualFileSystem> mounts() {
         Map<VfsPath, VirtualFileSystem> snapshot = new TreeMap<>();
         for (MountEntry entry : mounts.values()) {
@@ -124,6 +169,13 @@ public final class MountTableVfs implements VirtualFileSystem {
         return Map.copyOf(snapshot);
     }
 
+    /**
+     * Finds the most specific mount point at or above the supplied path. Routing is
+     * independent of whether the relative path exists in the selected backend.
+     *
+     * @param path the path in the unified namespace
+     * @return the matching binding and backend-relative path, or empty if none matches
+     */
     public Optional<MountResolution> resolveMount(VfsPath path) {
         Objects.requireNonNull(path, "path");
         String candidate = path.asString();
