@@ -13,6 +13,19 @@ import net.minecraft.resources.ResourceLocation;
 public final class PostProcessPipelineRegistry {
     private PostProcessPipelineRegistry() {}
 
+    /**
+     * Registers a client pass with the world render pipeline. Each invocation uses
+     * the current view's target pool and restores the main target even if the pass throws.
+     *
+     * @param owner resource ID identifying the caller that owns this registration
+     * @param descriptor descriptor selecting the post-process phase
+     * @param duplicatePolicy whether to reject or replace an existing registration
+     * @param pass work to execute with the current view's post-process context
+     * @return the owned handle for the registered pipeline
+     * @throws NullPointerException if any argument is null
+     * @throws IllegalArgumentException if the descriptor does not select the post-process phase
+     * @throws IllegalStateException if the ID is already registered and the policy rejects duplicates
+     */
     public static PipelineRegistration register(
             ResourceLocation owner,
             RenderPipelineDescriptor descriptor,
