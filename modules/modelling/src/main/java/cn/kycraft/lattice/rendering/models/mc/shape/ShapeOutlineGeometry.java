@@ -19,6 +19,11 @@ public final class ShapeOutlineGeometry {
     private ShapeOutlineGeometry() {
     }
 
+    /**
+     * Converts the final exterior and hole boundaries into block-local line segments.
+     * @param shape shape whose resolved boundary is used
+     * @return an immutable list of segments in blocks, empty for an empty shape
+     */
     public static List<Segment> local(Shape shape) {
         Objects.requireNonNull(shape, "shape");
         List<Segment> result = new ArrayList<>(shape.boundaryEdges().size());
@@ -31,6 +36,12 @@ public final class ShapeOutlineGeometry {
         return List.copyOf(result);
     }
 
+    /**
+     * Offsets the local segments by the supplied block origin using double precision.
+     * @param shape shape whose resolved boundary is used
+     * @param origin world block position corresponding to the local origin
+     * @return an immutable list of segments in world block coordinates
+     */
     public static List<Segment> at(Shape shape, BlockPos origin) {
         Objects.requireNonNull(origin, "origin");
         List<Segment> local = local(shape);
@@ -48,6 +59,16 @@ public final class ShapeOutlineGeometry {
         return List.copyOf(result);
     }
 
+    /**
+     * A line segment expressed in blocks. Coordinates are block-local for {@link #local(Shape)}
+     * and world coordinates for {@link #at(Shape, BlockPos)}.
+     * @param startX start X coordinate
+     * @param startY start Y coordinate
+     * @param startZ start Z coordinate
+     * @param endX end X coordinate
+     * @param endY end Y coordinate
+     * @param endZ end Z coordinate
+     */
     public record Segment(
             double startX,
             double startY,

@@ -5,6 +5,13 @@ package cn.kycraft.lattice.geometry;
  *
  * <p>Endpoint order is canonicalized so the same edge has one value regardless of which face
  * produced it.</p>
+ *
+ * @param startX canonical lower endpoint X in blocks
+ * @param startY canonical lower endpoint Y in blocks
+ * @param startZ canonical lower endpoint Z in blocks
+ * @param endX canonical upper endpoint X in blocks
+ * @param endY canonical upper endpoint Y in blocks
+ * @param endZ canonical upper endpoint Z in blocks
  */
 public record BoundaryEdge(
         float startX,
@@ -53,6 +60,12 @@ public record BoundaryEdge(
         }
     }
 
+    /**
+     * Creates a nonzero axis-aligned edge from two block-local points, in either order.
+     * @param start first input endpoint
+     * @param end second input endpoint
+     * @throws GeometryException if the endpoints do not differ on exactly one axis
+     */
     public BoundaryEdge(Point start, Point end) {
         this(start.x(), start.y(), start.z(), end.x(), end.y(), end.z());
     }
