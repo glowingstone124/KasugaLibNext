@@ -4,6 +4,7 @@ import cn.kycraft.lattice.rendering.effect.EffectHandle;
 import cn.kycraft.lattice.rendering.effect.builtin.light.WorldLight;
 import cn.kycraft.lattice.rendering.effect.builtin.light.WorldLights;
 import cn.kycraft.lattice.rendering.lighting.LightFrame;
+import cn.kycraft.lattice.rendering.lighting.LightSource;
 import cn.kycraft.lattice.rendering.models.mc.component.ModelComponents;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstance;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.SkeletonInstance;
@@ -14,6 +15,9 @@ import cn.kycraft.lattice.rendering.models.uml.math.Transform;
 import cn.kycraft.lattice.rendering.models.uml.structure.Model;
 import cn.kycraft.lattice.rendering.output.mc.MinecraftWorldViews;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LightLayer;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4d;
 import org.joml.Vector3d;
 
@@ -83,18 +87,39 @@ public final class ModelLightRuntime {
 
     /**
      * Samples a definition using the skeleton's currently published anchor pose. This can be
-     * used independently of the world effect pipeline for authoring previews.
+     * used independently of the world effect pipeline for authoring previews. It preserves
+     * authored intensity; the mounted module applies local daylight at the transformed locator.
      *
      * @param skeleton skeleton supplying the pose and world origin
      * @param definition light settings in anchor-local coordinates
      * @return a world light frame, or {@code null} when the anchor is unavailable or non-finite
      */
     public static LightFrame frame(SkeletonInstance skeleton, ModelComponents.LightDefinition definition) {
+        return frame(skeleton, definition, null);
+    }
+
+    private static LightFrame frame(SkeletonInstance skeleton, ModelComponents.LightDefinition definition,
+                                    @Nullable ClientLevel level) {
         Vector3d origin = skeleton.getWorldOrigin();
         Transform local = skeleton.anchorTransformRelative(definition.anchorName(), origin);
         if (local == null || !local.transform().isFinite()) return null;
-        return new LightFrame(definition.source(), new Matrix4d().translation(origin)
-                .mul(new Matrix4d(local.transform())));
+        Matrix4d transform = new Matrix4d().translation(origin).mul(new Matrix4d(local.transform()));
+        LightSource source = definition.source();
+        if (level != null && definition.daylightFactor() < 1f && level.dimensionType().hasSkyLight()) {
+            Vector3d position = transform.transformPosition(new Vector3d(source.x(), source.y(), source.z()));
+            int skyLight = level.getBrightness(LightLayer.SKY, BlockPos.containing(position.x, position.y, position.z));
+            float scale = daylightScale(definition.daylightFactor(), level.getSkyDarken(1f), skyLight);
+            if (scale < 1f) source = source.toBuilder().intensity(source.intensity() * scale).build();
+        }
+        return new LightFrame(source, transform);
+    }
+
+    static float daylightScale(float daylightFactor, float skyBrightness, int skyLight) {
+        // Vanilla's sky brightness includes a 0.2 night floor. Sky light alone stays at 15 outdoors at night.
+        float sun = Math.clamp((skyBrightness - .2f) / .8f, 0f, 1f);
+        float exposure = sun * (skyLight / 15f);
+        // Keep strong emitters subdued even under overcast skies, fading back in near dusk or in cover.
+        return daylightFactor + (1f - daylightFactor) * (float) Math.pow(1f - exposure, 6);
     }
 
     /** Owns the runtime light handles for one model instance. */
@@ -133,11 +158,11 @@ public final class ModelLightRuntime {
             if (closed || level == null) return;
             for (int index = 0; index < definitions.size(); index++) {
                 ModelComponents.LightDefinition definition = definitions.get(index);
-                LightFrame frame = definition.enabled() ? frame(loop.getInstance().getSkeletonInstance(), definition) : null;
+                LightFrame frame = definition.enabled() ? frame(loop.getInstance().getSkeletonInstance(), definition, level) : null;
                 if (frame == null) { remove(index); continue; }
                 EffectHandle<WorldLight> handle = handles.get(index);
                 if (handle == null || !handle.isActive()) {
-                    handle = WorldLights.spawn(level, definition.source());
+                    handle = WorldLights.spawn(level, frame.source());
                     handles.set(index, handle);
                 }
                 handle.effect().frame(frame);

@@ -160,7 +160,10 @@ Blockbench 的“Lattice：放置光源”创建原生 Locator。光源保存在
 
 聚光灯和体积光可设置 `rain_density`（每方块 0–100）。渲染器按世界降雨强度从 `density` 线性过渡到 `rain_density`。例如 `"density": 0.0006, "rain_density": 0.00195` 让雨夜的光柱更明显。省略 `rain_density` 时，各种天气均使用 `density`。
 
-模型实例自动安装光源模块，在现有 post-physics 附着点更新后采样骨骼变换，复用 `WorldLights`。
+用 `daylight_factor`（0–1，默认 1）设置晴天露天时保留的光源强度比例。例如，`"daylight_factor": 0.002` 让强光束在正午保留 0.2% 的强度。运行时根据天气、时刻和光源所在方块的天光调节强度；入夜或进入无天光的隧道后恢复到 `intensity`。灯面自发光材质独立于这一设置。
+
+物品栏、手持和掉落物渲染使用 `McModelHandle.ofPreview`，保留模型和骨骼，只在世界模型上创建光源和粒子发射器。
+世界模型实例自动安装光源模块，在现有 post-physics 附着点更新后采样骨骼变换，复用 `WorldLights`。
 光源随模型根位置和骨骼动画运动；卸载、资源重载、销毁及世界切换清理其 effect handle。
 无 `lights` 的旧模型保持原路径。表面光照和体积光的范围、遮挡与限制见 [世界空间光源](world-lights.md)。
 

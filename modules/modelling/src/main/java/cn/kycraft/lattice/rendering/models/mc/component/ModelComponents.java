@@ -123,6 +123,10 @@ public final class ModelComponents {
                 }
                 builder.rainDensity(number(light, "rain_density", 0, 0, 100));
             }
+            if (light.has("daylight_factor") && (!(light.get("daylight_factor") instanceof JsonPrimitive factor)
+                    || !factor.isNumber())) {
+                throw error("lights." + id + ".daylight_factor: expected a number");
+            }
             String color = string(light, "color", "#ffffff");
             if (!color.matches("#[0-9a-fA-F]{6}")) throw error("lights." + id + ".color");
             int rgb = Integer.parseInt(color.substring(1), 16);
@@ -135,7 +139,8 @@ public final class ModelComponents {
                     .surfaceLighting(!light.has("surface_lighting") || light.get("surface_lighting").getAsBoolean())
                     .medium(number(light, "density", .08f, 0, 100), number(light, "anisotropy", 0, -.9f, .9f));
             lights.add(new LightDefinition(id, bone, vector(light, "position", new Vector3f()),
-                    vector(light, "rotation", new Vector3f()), !light.has("enabled") || light.get("enabled").getAsBoolean(), builder.build()));
+                    vector(light, "rotation", new Vector3f()), !light.has("enabled") || light.get("enabled").getAsBoolean(),
+                    builder.build(), number(light, "daylight_factor", 1, 0, 1)));
         }
     }
     /**
@@ -177,11 +182,25 @@ public final class ModelComponents {
      * @param rotation local ZYX Euler angles in degrees
      * @param enabled whether instances initially emit this light
      * @param source emission settings with range and dimensions expressed in blocks
+     * @param daylightFactor fraction of intensity retained in full daylight, from 0 to 1
      */
     public record LightDefinition(String id, String boneId, Vector3f position, Vector3f rotation,
-                                  boolean enabled, LightSource source) {
-        /** Creates the definition and copies its mutable position and rotation. */
-        public LightDefinition { position = new Vector3f(position); rotation = new Vector3f(rotation); }
+                                  boolean enabled, LightSource source, float daylightFactor) {
+        /** Creates a locator whose intensity is independent of daylight. */
+        public LightDefinition(String id, String boneId, Vector3f position, Vector3f rotation,
+                               boolean enabled, LightSource source) {
+            this(id, boneId, position, rotation, enabled, source, 1f);
+        }
+
+        /**
+         * Copies the locator pose and validates its daylight response.
+         * @throws IllegalArgumentException if the factor is non-finite or outside [0, 1]
+         */
+        public LightDefinition {
+            if (!(daylightFactor >= 0 && daylightFactor <= 1)) throw error("lights." + id + ".daylight_factor");
+            position = new Vector3f(position);
+            rotation = new Vector3f(rotation);
+        }
         /** @return an independent copy of the locator offset */
         @Override public Vector3f position() { return new Vector3f(position); }
         /** @return an independent copy of the locator rotation */
