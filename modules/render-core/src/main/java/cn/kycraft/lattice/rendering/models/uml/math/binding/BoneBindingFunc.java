@@ -17,12 +17,28 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/** Transforms one model vertex from a list of evaluated bone influences. */
 public interface BoneBindingFunc {
 
+    /**
+     * Applies this binding rule to the source vertex.
+     *
+     * @param vertex the source vertex in bind-pose model coordinates
+     * @param context ordered bone influences for the vertex; callers may reuse
+     *                this list after the call, so consume it as read-only input
+     * @return the vertex for the evaluated pose, possibly the original vertex
+     */
     Vertex apply(Vertex vertex, List<BoneContext> context);
 
+    /** Returns the source vertex as-is, independent of its bone influences. */
     BoneBindingFunc IDENTITY = (vertex, context) -> vertex;
 
+    /**
+     * Blends positions and mesh normals linearly using the supplied weights.
+     * Each influence first applies the inverse bind transform and then the
+     * evaluated pose; accumulated normals are normalized. An empty influence
+     * list returns the source vertex.
+     */
     BoneBindingFunc BDEF = (vertex, context) -> {
         if (context.isEmpty()) {
             return IDENTITY.apply(vertex, context);
@@ -51,6 +67,12 @@ public interface BoneBindingFunc {
         return new Vertex(vertex, posFinal, normalFinals);
     };
 
+    /**
+     * Applies PMX spherical deformation using the first two influences and the
+     * vertex's SDEF centers. Uses {@link #BDEF} when fewer than two influences
+     * are supplied, SDEF data is absent, or the sum of the two weights cannot
+     * be normalized.
+     */
     BoneBindingFunc SDEF = (vertex, context) -> {
         if (context.size() < 2) {
             return BDEF.apply(vertex, context);
@@ -103,6 +125,11 @@ public interface BoneBindingFunc {
         return new Vertex(vertex, posFinal, normalFinals);
     };
 
+    /**
+     * Blends the influences' bind-to-posed transforms as dual quaternions and
+     * applies the result to positions and normals. An empty influence list
+     * returns the source vertex.
+     */
     BoneBindingFunc QDEF = (vertex, context) -> {
         if (context.isEmpty()) {
             return IDENTITY.apply(vertex, context);
