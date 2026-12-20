@@ -35,13 +35,26 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.*;
 import java.util.function.BiFunction;
 
+/**
+ * Converts Bedrock geometry JSON into quad-based Lattice models, with skeletons,
+ * locators and material layers. Use each loader instance serially during model loading.
+ */
 public class BEModelLoader extends Loader<JsonObject, ResourceLocation, String> {
 
     private final HashMap<ResourceLocation, Model> loadedModels;
 
+    /**
+     * Namespace configured when this loader was created.
+     * @return loader namespace
+     */
     @Getter
     private final String nameSpace;
 
+    /**
+     * Creates a loader with the built-in geometry, bone, cube, locator and texture processors.
+     * @param name name passed to the structural loader
+     * @param nameSpace namespace exposed by the loader
+     */
     public BEModelLoader(String name, String nameSpace) {
         super(name);
         this.nameSpace = nameSpace;
@@ -57,6 +70,12 @@ public class BEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
     }
 
 
+    /**
+     * With a null output map, builds and stages a model from the current loader context.
+     * With a non-null map, copies the staged models into it and clears the staging map.
+     * @param resultMap destination for completed models, or {@code null} to stage the current model
+     * @throws IllegalStateException if staging a model without a file identifier in the loader context
+     */
     @Override
     public void build(HashMap<ResourceLocation, Model> resultMap) {
         if (resultMap != null) {
@@ -135,17 +154,35 @@ public class BEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
         return rl;
     }
 
+    /**
+     * Loads geometry from a JSON object and uses the model file's resource location as
+     * the registration key, independently of the identifier inside the JSON.
+     * @param loc model file resource location
+     * @param input parsed Bedrock model object
+     * @return loaded models keyed by the model file location
+     */
     @Override
     public HashMap<ResourceLocation, Model> load(ResourceLocation loc, JsonObject input) {
         getContext().setData("identifier", loc);
         return super.load(loc, input);
     }
 
+    /**
+     * Checks whether the loader accepts the supplied input type.
+     * @param input candidate input
+     * @return whether the input is a Gson JSON object
+     */
     @Override
     public boolean isValidInput(Object input) {
         return input instanceof JsonObject;
     }
 
+    /**
+     * Texture layers resolve model textures during structural loading; there is no separate
+     * texture result from this hook.
+     * @param textureIdentifier texture key supplied by the caller
+     * @return {@code null}
+     */
     @Override
     public Texture loadTexture(Object textureIdentifier) {
         return null;
