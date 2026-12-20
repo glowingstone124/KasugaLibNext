@@ -1,14 +1,20 @@
 # Nebula 曲速飞行 demo
 
-运行前从 [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos) 构建并安装 `lattice-cinematics-client.zip` 和 `lattice-cinematics-data.zip`。客户端资源包放入开发客户端的 `resourcepacks/` 目录，数据包放入测试世界的 `datapacks/` 目录。Lattice 通过 Minecraft 的正常资源包和数据包机制加载这些内容。
+## 安装素材与舞台
 
-Nebula 是 `contentTesting` 中的完整渲染示例：OBJ 星舰穿过体积星云，经过蓄能、跃迁、曲速和脱出，镜头从近景逐渐拉到远景。它演示 Lattice 后处理图、受管 MRT、OBJ/MTL 加载、GPU 资源、shader 参数和共享动画时钟的组合方式，不随正式库 jar 发布。
+从 [Lattice-Demos 的 Nebula 说明](https://github.com/LatticeTeam/Lattice-Demos/blob/work/demos-migration-progress/examples/nebula-sim/README.md) 获取打包步骤。在 Lattice-Demos 仓库根目录运行：
 
-## 运行与录制
+```sh
+python3 scripts/package-packs.py cinematics-client cinematics-data
+```
 
-### Homecoming：七号艇归舰
+把 `dist/lattice-cinematics-client.zip` 放入客户端的 `resourcepacks/` 并在游戏中启用。把 `dist/lattice-cinematics-data.zip` 放入测试存档的 `datapacks/`。两个包提供模型、贴图、声音、着色器和舞台维度。
 
-《Homecoming》全长 100 秒。用单人开发世界中的 `/lattice_nebula cinematic` 播放或重播，`/lattice_nebula` 返回普通飞行。电影模式按固定时间线控制曲速。所有镜头由同一个 Minecraft 客户端场景渲染。空间站、企业号和七号艇共用深度、星云光场与时钟。镜头切换时保留飞行轨迹，背景为星空与云层。
+下文是原版 Nebula 演出与渲染管线的设计记录。完整的飞行、Homecoming 播放和录制依赖归档中的 Java 控制器；安装这两个包目前不会启用这些入口。
+
+## Homecoming：七号艇归舰
+
+原版《Homecoming》全长 100 秒。空间站、企业号和七号艇在同一个 Minecraft 场景中共用深度、星云光场与时钟。镜头切换时保留飞行轨迹。
 
 | 时间（秒） | 画面 |
 | --- | --- |
@@ -19,65 +25,15 @@ Nebula 是 `contentTesting` 中的完整渲染示例：OBJ 星舰穿过体积星
 | 73–90 | 74.9 秒点亮琥珀色脉冲推进器，75.4 秒起航。77.6 秒展现港区全景，83.7 秒从侧下方跟拍，87.4 秒切回舰尾斜侧。 |
 | 90–100 | 舰尾越过港区前沿约 1.33 千米时蓄能。90.375 至 92.625 秒近看尾鳍展开，随后回到侧后方。93.3 秒起跳时舰体沿纵轴拉伸，垂直视场从 28° 扩至 68°，伴随短促震动。视场回到 40° 时相机继续向前，逐渐落后于船体，航迹一直保留至末帧。 |
 
-在仓库根目录运行。使用 JDK 21、Python 3.9 或更新版本，并将支持 `libx264` 的 `ffmpeg` 和 `ffprobe` 加入 `PATH`。首次运行需要联网下载开发环境，后续可用 `--offline`。录制使用独立的 Minecraft 客户端和临时世界。以下命令录制 6,000 帧 4K60 画面。
-
-```sh
-python3 ../Lattice-Demos/tools/nebula-sim.py --cinematic --fresh-world --record-seconds 100 \
-  --width 3840 --height 2160 --fps 60 --film-samples 4 --timeout-seconds 43200 \
-  --captions-zh ../Lattice-Demos/examples/nebula-sim/homecoming/nebula-homecoming.zh.srt \
-  --captions-en ../Lattice-Demos/examples/nebula-sim/homecoming/nebula-homecoming.en.srt \
-  --output build/nebula-homecoming
-```
-
-`--fresh-world` 在输出目录建立独立平坦世界。`nebula-sim.mp4` 是客户端录制的无声画面。`Nebula-Homecoming.mp4` 包含相同的视频流、英语立体声 AAC 和两条默认关闭的可选字幕。完整录制另存 24 张编码前的原始 PNG，包含 31.5 秒的双推进舱、35 秒的碟面掠过、50.8 秒的偏导盘和 67.5 秒的机库内景。
-
-控制台和 `progress.json` 显示录制帧数、速度和预计剩余录制时间。加 `--progress-window` 可打开独立进度窗。等到 `Complete` 再取片，此时脚本已完成音轨合成和文件校验。失败时查看输出目录的 `render.log` 和 `ffmpeg.log`。
-
-补录最后十秒时使用 `--picture-only --first-frame 5400 --record-seconds 10 --fps 60`，去掉音轨与字幕参数。录制器只推进前 5,400 帧的仿真。固定步长决定播放帧率，实际渲染速度可以低于播放速度。
-
-电影中每米对应一个 Minecraft 方块。`NebulaCinematic` 在末地以 `(0, 513.62, 576)` 为泊位锚点，使用双精度世界坐标计算舰船、站体和相机的位置，在提交 GPU 前换算成相对坐标。资产通过世界渲染回调绘制，不占用方块或实体。普通飞行的 `NebulaDemo.WORLD_SCALE` 为 32。
-
 ### 港区通讯与混音
 
 开场先听到维修广播，再听见四号拖船与调度员的通话。8.48 秒的两声换频提示引出 9.12 秒的七号艇放行指令。全片使用六个合成英语音色，中英字幕各十条。19 Hz 高通滤除接近直流的成分，立体声差分信号在 77 Hz 以下逐渐衰减，让重低音集中在中央。脉冲点火和曲速各有独立的低频起伏。跃迁前短暂压低环境声与乐队，保留起跳的冲击。
 
-游戏和录制脚本默认使用 cinematics 客户端资源包中的 [48 kHz 立体声混音](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/packs/cinematics-client/assets/lattice_demo/sounds/nebula/homecoming.ogg)。退出或重播会停止前一次播放。可通过 `--audio-master /path/to/mix.wav` 替换导出音轨。自备混音需要从第零秒开始对齐并覆盖完整录制时长。
-
-### 普通飞行模式
-
-需要 JDK 21 和 Python 3。录制需要 PATH 中的 `ffmpeg` 和 `ffprobe`。仅复制存档时需要安装 `nbtlib==2.0.4`。
-
-```sh
-python3 -m venv build/nebula-venv
-build/nebula-venv/bin/pip install nbtlib==2.0.4
-build/nebula-venv/bin/python ../Lattice-Demos/tools/nebula-sim.py --world /absolute/path/to/world
-```
-
-省略 `--fresh-world` 时，脚本将源存档复制到隔离客户端目录，默认是 `build/nebula-sim/client/saves/nebula-sim`。默认源存档为 `modules/modelling/run/client/saves/New World`。演示仅在未开放 LAN 的单人集成服务器启动。玩家临时进入末地高空，正常停止或退出世界时恢复原位置、维度、视角、游戏模式、飞行和 HUD 状态。
-
-| 操作 | 行为 |
-| --- | --- |
-| `/lattice_nebula` | 启动或重启展示 |
-| `/lattice_nebula warp` / 空格 | 允许手动触发的巡航阶段进入曲速蓄能 |
-| 鼠标右键拖动 | 调整跟随镜头方位 |
-| `/lattice_nebula stop` / Esc | 停止并恢复玩家状态 |
-| F3+T | 通过资源重载链重建 shader、模型和纹理 |
-
-画面不绘制左上角面板，放电频率默认保持 `0.25 Hz`。镜头在 10.5–15 秒间拉远；远景使用场景时间，不随 15 秒曲速周期回绕。
-
-以下命令以 4K60 录制 15 秒普通飞行。
-
-```sh
-build/nebula-venv/bin/python ../Lattice-Demos/tools/nebula-sim.py --record-seconds 15 \
-  --width 3840 --height 2160 --fps 60 \
-  --timeout-seconds 1800 --output build/nebula-4k60
-```
-
-客户端将 900 帧画面写入 `nebula-sim.mp4`。每帧推进 `1/60` 秒仿真时间。`report.json` 记录显卡、画面尺寸、帧率、起始帧和实际录制帧数。
+原版使用客户端资源包中的 [48 kHz 立体声混音](https://github.com/LatticeTeam/Lattice-Demos/blob/work/demos-migration-progress/packs/cinematics-client/assets/lattice_demo/sounds/nebula/homecoming.ogg)。
 
 ## 代码与资源入口
 
-Java 示例位于 `../Lattice-Demos/sources/java/test-lattice-modelling-demo/nebula/`。
+原版 Java 实现存放在 [Lattice-Demos 的源码归档](https://github.com/LatticeTeam/Lattice-Demos/tree/work/demos-migration-progress/sources/java/test-lattice-modelling-demo/nebula)。以下是归档实现的职责分工。
 
 | 类 | 职责 |
 | --- | --- |
@@ -89,7 +45,7 @@ Java 示例位于 `../Lattice-Demos/sources/java/test-lattice-modelling-demo/neb
 | `NebulaFlight` | 星舰轨迹、尾流、局部坐标和镜头业务曲线 |
 | `NebulaRecorder` | 将固定步长采集的画面送入 FFmpeg，保存电影关键帧并报告进度 |
 
-资源在 [Lattice-Demos 的 cinematics 客户端包](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/packs/cinematics-client/assets/lattice_demo)：`models/constitution_starship.obj`、配套 MTL/PNG，`shaders/core/nebula_starship.{vert,frag}`、`nebula_volume.{json,vsh,fsh}` 和 `shaders/include/`。OBJ、MTL、贴图和几何 shader 均从 Minecraft `ResourceManager` 读取，支持普通资源包覆盖。
+资源在 [Lattice-Demos 的 cinematics 客户端包](https://github.com/LatticeTeam/Lattice-Demos/tree/work/demos-migration-progress/packs/cinematics-client/assets/lattice_demo)：`models/constitution_starship.obj`、配套 MTL/PNG，`shaders/core/nebula_starship.{vert,frag}`、`nebula_volume.{json,vsh,fsh}` 和 `shaders/include/`。OBJ、MTL、贴图和几何 shader 均从 Minecraft `ResourceManager` 读取，支持普通资源包覆盖。
 
 ## 渲染管线
 
@@ -140,11 +96,11 @@ flowchart LR
 | `map_Ke` | 自发光数据图 |
 | `Ke` / `Pr` | 材质自发光颜色 / 标量粗糙度 |
 
-`map_Pr` 在本 demo 中承载打包数据图。通道解释属于 Nebula shader 约定，不能推断其他 OBJ renderer 自动采用同样语义。贴图名称由 MTL 提供。底色生成提示词见 [imagegen-material-prompt.txt](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/examples/nebula-sim/imagegen-material-prompt.txt)，其余数据图由 [资产脚本](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/scripts/generate-nebula-starship-obj.py) 生成。
+`map_Pr` 在本 demo 中承载打包数据图。通道解释属于 Nebula shader 约定，不能推断其他 OBJ renderer 自动采用同样语义。贴图名称由 MTL 提供。底色生成提示词见 [imagegen-material-prompt.txt](https://github.com/LatticeTeam/Lattice-Demos/blob/main/examples/nebula-sim/imagegen-material-prompt.txt)，其余数据图由 [资产脚本](https://github.com/LatticeTeam/Lattice-Demos/blob/main/scripts/generate-nebula-starship-obj.py) 生成。
 
 主碟直径约占全舰长度的 47%。推进舱的前肩宽于尾段。以 OBJ 局部坐标计，收集器中心位于 `x=±0.116, y=0.098`，下倾的椭圆喷口中心为 `(±0.116, 0.054, -0.560)`。顶点着色器让两侧叶片反向旋转，充能时打开分体尾鳍并带动作动杆。相机和反射阴影图使用相同的变形，金属蒙皮的 UV 沿用静止坐标。前端玻璃按视线折射到内层绕组，与转动的叶片共享曲面高光。运行 `python3 ../Lattice-Demos/scripts/generate-nebula-starship-obj.py` 可重建两艘船、轨道站的网格和共用 MTL，保留已有图像。
 
-电影使用 [cinematics 客户端包中的十张 1254 × 1254 sRGB 分区贴图](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/packs/cinematics-client/assets/lattice_demo/models/)，覆盖船壳、维修面板、推进舱、港区模块、散热器、飞行甲板和管线等表面。公共 `GpuTexture2D.png` 支持按需请求各向异性过滤。这里的 sRGB 图请求 4 倍，取硬件支持上限，无扩展时回退到三线性过滤。
+电影使用 [cinematics 客户端包中的十张 1254 × 1254 sRGB 分区贴图](https://github.com/LatticeTeam/Lattice-Demos/tree/work/demos-migration-progress/packs/cinematics-client/assets/lattice_demo/models/)，覆盖船壳、维修面板、推进舱、港区模块、散热器、飞行甲板和管线等表面。公共 `GpuTexture2D.png` 支持按需请求各向异性过滤。这里的 sRGB 图请求 4 倍，取硬件支持上限，无扩展时回退到三线性过滤。
 
 | 分区 | 映射方式 |
 | --- | --- |
@@ -195,7 +151,3 @@ flowchart LR
 阶段镜头使用 `CameraAnimationClip.Track`、`Keyframe` 与公共 `Easing.quinticHermite`，共享节点速度和加速度。收尾光学变化使用跟随场景 timeline 的 `CameraAnimationPlayer`，将基准 66° 镜头展开到 74°；采样不会推进时钟。该自定义 Hermite easing 供 Java 构造，当前没有对应的自定义参数 JSON codec。
 
 镜头保留程序化跟随与曲速业务位移，最终产出 `WorldCameraView`。几何和体积共同使用其 `forward`、`inverseView`、`projection`，保持 yaw/pitch/roll、FOV 与局部坐标一致，不需要额外渲染一份 Minecraft 世界。
-
-## 运行环境
-
-[示例 README](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/examples/nebula-sim/README.md) 提供 960 × 540 的预览命令。启动脚本关闭可选渲染模组。开发环境为 Apple M3 Max、Java 21、Minecraft 1.21.1 和 NeoForge 21.1.268。其他 GPU 和外部光影包的兼容性与性能可能不同。
