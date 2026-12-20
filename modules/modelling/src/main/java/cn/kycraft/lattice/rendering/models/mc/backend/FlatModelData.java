@@ -779,19 +779,26 @@ public class FlatModelData implements AutoCloseable {
         fillLightAndOverlayToBuffer(bufOrg);
     }
 
+    /**
+     * Maps a vertex's sprite-local UV to its material's atlas region. Both unit endpoints
+     * map to their corresponding sprite edges; coordinates outside the unit interval repeat
+     * within the sprite before atlas interpolation.
+     *
+     * @param vertexIndex index in the flattened model
+     * @param dest destination for the atlas UV
+     */
     public void getFinalUv(int vertexIndex, Vector2f dest) {
-        float x = uv0s[vertexIndex * 2];
-        float y = uv0s[vertexIndex * 2 + 1];
+        int uvIndex = vertexIndex * 2;
+        mapAtlasUv(uv0s[uvIndex], uv0s[uvIndex + 1],
+                materialUvBounds, vertexMaterials[vertexIndex] * 8, dest);
+    }
 
-        // PMX textures use repeat addressing and frequently contain UVs well
-        // outside [0, 1]. The custom Lattice shader can repeat in local texture
-        // space using its extra attributes, but Iris' NEW_ENTITY format only
-        // receives this final atlas coordinate. Repeat before atlas mapping so
-        // Iris cannot sample neighbouring sprites in the combined atlas.
-        x = x - (float) Math.floor(x);
-        y = y - (float) Math.floor(y);
+    static void mapAtlasUv(float x, float y, float[] materialUvBounds, int matIndex, Vector2f dest) {
+        // NEW_ENTITY carries only the baked atlas UV. Keep closed sprite endpoints,
+        // and repeat out-of-range PMX coordinates within the sprite, not the atlas.
+        x = wrapOutsideSprite(x);
+        y = wrapOutsideSprite(y);
 
-        int matIndex = vertexMaterials[vertexIndex] * 8;
         float u0 = materialUvBounds[matIndex];
         float v0 = materialUvBounds[matIndex + 1];
         float u1 = materialUvBounds[matIndex + 2];
@@ -813,6 +820,12 @@ public class FlatModelData implements AutoCloseable {
                 u0 * w0 + u1 * w1 + u2 * w2 + u3 * w3,
                 v0 * w0 + v1 * w1 + v2 * w2 + v3 * w3
         );
+    }
+
+    private static float wrapOutsideSprite(float coordinate) {
+        return coordinate >= 0f && coordinate <= 1f
+                ? coordinate
+                : coordinate - (float) Math.floor(coordinate);
     }
 
     protected void fillCpuSkinningElements(int index, int bufPos,
