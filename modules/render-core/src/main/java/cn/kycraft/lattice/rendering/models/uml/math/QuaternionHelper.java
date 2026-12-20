@@ -3,10 +3,21 @@ package cn.kycraft.lattice.rendering.models.uml.math;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+/** Builds model rotation quaternions from Euler angles in an explicit axis order. */
 public class QuaternionHelper {
 
+    /** Shared zero vector; copy it before applying in-place JOML operations. */
     public static final Vector3f ZERO = new Vector3f(0, 0, 0);
 
+    /**
+     * Composes the rotations as the matrix product {@code Rx * Ry * Rz}.
+     *
+     * @param x rotation about X
+     * @param y rotation about Y
+     * @param z rotation about Z
+     * @param degrees whether the angles are in degrees rather than radians
+     * @return a new quaternion for the XYZ composition
+     */
     public static Quaternionf fromXYZAngle(float x, float y, float z, boolean degrees) {
         if (degrees) {
             x = (float) Math.toRadians(x);
@@ -29,20 +40,42 @@ public class QuaternionHelper {
         return new Quaternionf(i, j, k, r);
     }
 
+    /**
+     * Builds a quaternion for the matrix product {@code Rx * Ry * Rz}.
+     *
+     * @param x rotation about X in radians
+     * @param y rotation about Y in radians
+     * @param z rotation about Z in radians
+     * @return a new quaternion for the XYZ composition
+     */
     public static Quaternionf fromXYZRadians(float x, float y, float z) {
         return fromXYZAngle(x, y, z, false);
     }
 
+    /**
+     * Builds a quaternion for the matrix product {@code Rx * Ry * Rz}.
+     *
+     * @param x rotation about X in degrees
+     * @param y rotation about Y in degrees
+     * @param z rotation about Z in degrees
+     * @return a new quaternion for the XYZ composition
+     */
     public static Quaternionf fromXYZDegrees(float x, float y, float z) {
         return fromXYZAngle(x, y, z, true);
     }
 
+    /**
+     * Builds a quaternion for the matrix product {@code Rx * Ry * Rz}.
+     *
+     * @param angles X, Y, and Z rotations in degrees, read without modifying the vector
+     * @return a new quaternion for the XYZ composition
+     */
     public static Quaternionf fromXYZDegrees(Vector3f angles) {
         return fromXYZDegrees(angles.x(), angles.y(), angles.z());
     }
 
     /**
-     * Blockbench/Minecraft euler order: intrinsic Z, then Y, then X — the matrix {@code Rz·Ry·Rx}.
+     * Blockbench/Minecraft Euler order: the matrix product {@code Rz * Ry * Rx}.
      *
      * <p>{@code .bbmodel} groups, cubes and animation channels use this order. It is the composition
      * Blockbench applies to those nodes through three.js {@code Euler.order = "ZYX"}, the order Minecraft's
@@ -51,6 +84,12 @@ public class QuaternionHelper {
      * exception: Blockbench 5.2.2 leaves their preview objects at three.js' default {@code XYZ} order.
      * {@link #fromXYZDegrees} is JOML's {@code rotationXYZ} and silently mis-places a ZYX rotation that
      * spans more than one axis. Single-axis rotations are unaffected by the order.
+     *
+     * @param x rotation about X
+     * @param y rotation about Y
+     * @param z rotation about Z
+     * @param degrees whether the angles are in degrees rather than radians
+     * @return a new quaternion for the ZYX composition
      */
     public static Quaternionf fromZYXAngle(float x, float y, float z, boolean degrees) {
         return new Quaternionf()
@@ -59,26 +98,60 @@ public class QuaternionHelper {
                 .mul(fromXYZAngle(x, 0.0f, 0.0f, degrees));
     }
 
+    /**
+     * Builds a quaternion for the matrix product {@code Rz * Ry * Rx}.
+     *
+     * @param x rotation about X in radians
+     * @param y rotation about Y in radians
+     * @param z rotation about Z in radians
+     * @return a new quaternion for the ZYX composition
+     */
     public static Quaternionf fromZYXRadians(float x, float y, float z) {
         return fromZYXAngle(x, y, z, false);
     }
 
+    /**
+     * Builds a quaternion for the matrix product {@code Rz * Ry * Rx}.
+     *
+     * @param x rotation about X in degrees
+     * @param y rotation about Y in degrees
+     * @param z rotation about Z in degrees
+     * @return a new quaternion for the ZYX composition
+     */
     public static Quaternionf fromZYXDegrees(float x, float y, float z) {
         return fromZYXAngle(x, y, z, true);
     }
 
+    /**
+     * Builds a quaternion for the matrix product {@code Rz * Ry * Rx}.
+     *
+     * @param angles X, Y, and Z rotations in degrees, read without modifying the vector
+     * @return a new quaternion for the ZYX composition
+     */
     public static Quaternionf fromZYXDegrees(Vector3f angles) {
         return fromZYXDegrees(angles.x(), angles.y(), angles.z());
     }
 
+    /**
+     * @param angle angle in radians
+     * @return the sine of the angle converted to a float
+     */
     public static float sin(float angle) {
         return (float) Math.sin(angle);
     }
 
+    /**
+     * @param angle angle in radians
+     * @return the cosine of the angle converted to a float
+     */
     public static float cos(float angle) {
         return (float) Math.cos(angle);
     }
 
+    /**
+     * @param angle angle in radians
+     * @return the tangent of the angle converted to a float
+     */
     public static float tan(float angle) {
         return (float) Math.tan(angle);
     }
