@@ -29,6 +29,9 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /** Instance-owned simulation with a weak world-render registry. Never retains a model globally. */
 public final class ModelParticleRuntime {
+    /**
+     * Identifier of the post-physics tick-loop module that owns model emitters.
+     */
     public static final String MODULE_ID = "lattice:model_emitters";
     private static final double STEP = 1.0 / 120.0;
     private static final Map<EmitterModule, Boolean> MODULES = new WeakHashMap<>();
@@ -39,6 +42,11 @@ public final class ModelParticleRuntime {
 
     private ModelParticleRuntime() {}
 
+    /**
+     * Installs emitters once per instance and adds them to the world-render registry.
+     * @param instance model that owns the simulation
+     * @param components definition supplying emitter settings; an empty emitter list leaves the instance unchanged
+     */
     public static void install(ModelInstance instance, ModelComponents components) {
         if (components.emitters().isEmpty() || module(instance) != null) return;
         EmitterModule module = new EmitterModule(components.emitters());
@@ -46,15 +54,28 @@ public final class ModelParticleRuntime {
         synchronized (MODULES) { MODULES.put(module, Boolean.TRUE); }
     }
 
+    /**
+     * Looks up the emitter simulation attached to the model's tick loop.
+     * @param instance model to inspect
+     * @return attached simulation, or {@code null} if no emitter module is installed
+     */
     public static EmitterModule module(ModelInstance instance) {
         return instance.getTickLoop().module(MODULE_ID, EmitterModule.class);
     }
 
+    /**
+     * Enables an installed emitter module for a live model.
+     * @param instance model entering the Minecraft runtime
+     */
     public static void register(ModelInstance instance) {
         EmitterModule module = module(instance);
         if (module != null && !instance.isClosed()) module.enable();
     }
 
+    /**
+     * Stops the installed emitter module and discards its particles and accumulated simulation time.
+     * @param instance model leaving the Minecraft runtime
+     */
     public static void unregister(ModelInstance instance) {
         EmitterModule module = module(instance);
         if (module != null) module.disable();
@@ -65,13 +86,24 @@ public final class ModelParticleRuntime {
         for (EmitterModule module : modules()) module.resetWorld();
     }
 
+    /**
+     * Clears cached texture-availability decisions so subsequent rendering resolves them against current resources.
+     */
     public static void invalidateTextures() { TEXTURES.clear(); }
+    /**
+     * Reports the number of particle billboards drawn by the most recent world-render invocation.
+     * @return render-pass count after camera filtering and frustum culling
+     */
     public static int lastVisibleCount() { return lastVisibleCount; }
 
     private static List<EmitterModule> modules() {
         synchronized (MODULES) { return new ArrayList<>(MODULES.keySet()); }
     }
 
+    /**
+     * Registers the translucent particle draw stage after vanilla particles on the first successful call.
+     * @param registrar registrar for the client world-render pipeline
+     */
     public static synchronized void initialize(RenderPipelineRegistrar registrar) {
         if (initialized) return;
         registrar.world(RenderPipelineDescriptor.builder(ResourceLocation.parse("lattice:effects/model_emitters"), RenderPhase.AFTER_PARTICLES)
@@ -84,12 +116,29 @@ public final class ModelParticleRuntime {
         initialized = true;
     }
 
+    /**
+     * Snapshot of a particle for world rendering; vector values are copied on input and access.
+     * @param position center in world coordinates, in blocks
+     * @param size billboard side length in blocks
+     * @param color RGBA vertex color
+     * @param texture texture resource identifier before fallback resolution
+     */
     public record ParticleView(Vector3d position, float size, Vector4f color, ResourceLocation texture) {
+        /**
+         * Creates a snapshot with independent position and color vectors.
+         * @param position center in world coordinates, in blocks
+         * @param size billboard side length in blocks
+         * @param color RGBA vertex color
+         * @param texture texture resource identifier
+         */
         public ParticleView { position = new Vector3d(position); color = new Vector4f(color); }
         @Override public Vector3d position() { return new Vector3d(position); }
         @Override public Vector4f color() { return new Vector4f(color); }
     }
 
+    /**
+     * Owns one model's particle simulation, advanced after physics on its tick loop.
+     */
     public static final class EmitterModule implements ModelTickLoopModule {
         private final List<EmitterState> emitters;
         private double accumulator;
@@ -98,9 +147,26 @@ public final class ModelParticleRuntime {
         private EmitterModule(List<ModelComponents.EmitterDefinition> definitions) {
             emitters = definitions.stream().map(EmitterState::new).toList();
         }
+        /**
+         * Returns whether the simulation is active and still open.
+         * @return {@code true} when the module can advance on a tick
+         */
         public boolean enabled() { return enabled && !closed; }
+        /**
+         * Reports whether the tick loop has destroyed the module.
+         * @return {@code true} after destruction
+         */
         public boolean closed() { return closed; }
+        /**
+         * Counts all currently simulated particles, before camera or frustum filtering.
+         * @return number of live particles across the module's emitters
+         */
         public int particleCount() { return emitters.stream().mapToInt(e -> e.particles.size()).sum(); }
+        /**
+         * Copies live particles into world-space rendering snapshots. Local-space particles follow their
+         * emitter's last valid anchor transform; their size uses its largest absolute scale component.
+         * @return unmodifiable list of snapshots from all emitters
+         */
         public List<ParticleView> particles() {
             List<ParticleView> result = new ArrayList<>(particleCount());
             for (EmitterState emitter : emitters) for (Particle particle : emitter.particles) {
@@ -117,7 +183,13 @@ public final class ModelParticleRuntime {
             }
             return List.copyOf(result);
         }
+        /**
+         * Enables simulation and registration-based activation while the module remains open.
+         */
         public void enable() { if (!closed) { enabled = true; autoActivationAllowed = true; } }
+        /**
+         * Stops simulation and automatic activation, and discards particles and accumulated time.
+         */
         public void disable() { enabled = false; autoActivationAllowed = false; clear(); }
         private void resetWorld() { enabled = false; autoActivationAllowed = true; clear(); }
         private void clear() { accumulator = 0; for (EmitterState e : emitters) { e.particles.clear(); e.carry = 0; } }
@@ -195,6 +267,11 @@ public final class ModelParticleRuntime {
         }
     }
 
+    /**
+     * Normalizes a texture identifier to a {@code textures/} path ending in {@code .png}.
+     * @param value Minecraft resource identifier, or {@code null} or blank for the default particle dot
+     * @return the normalized texture identifier
+     */
     public static ResourceLocation textureLocation(String value) {
         if (value == null || value.isBlank()) return DOT;
         ResourceLocation id = ResourceLocation.parse(value);
