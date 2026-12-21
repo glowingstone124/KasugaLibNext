@@ -13,6 +13,14 @@ public record IkPose(
         /** 单位：无量纲 quaternion。分量有限且长度为 1；q 与 -q 表示同一姿态。 */
         Quaternionf orientation) {
 
+    /**
+     * Creates an immutable pose from a position and orientation in solver space.
+     *
+     * @param position finite position in blocks
+     * @param orientation finite unit quaternion
+     * @throws IllegalArgumentException if either input is null, a component is not finite,
+     *         or the quaternion's squared length differs from one by more than {@code 1e-4}
+     */
     public IkPose {
         if (position == null) {
             throw new IllegalArgumentException("pose.position must not be null");
@@ -30,11 +38,13 @@ public record IkPose(
         orientation = new Quaternionf(orientation);
     }
 
+    /** @return an independent copy of the solver-space position in blocks */
     @Override
     public Vector3f position() {
         return new Vector3f(position);
     }
 
+    /** @return an independent copy of the solver-space orientation as a unit quaternion */
     @Override
     public Quaternionf orientation() {
         return new Quaternionf(orientation);
