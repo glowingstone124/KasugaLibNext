@@ -5,8 +5,8 @@ import java.util.Objects;
 /**
  * Converts successive target outputs into immutable publications with continuity metadata.
  *
- * <p>One factory belongs to one target binding. It stores that target's previous output and
- * chooses continuity from the committed logical step.
+ * <p>Use one factory per binding. Create the proposed state from the last accepted output,
+ * then commit the state after the endpoint accepts its publication.
  *
  * @param <O> immutable, target-specific output type
  */
@@ -15,6 +15,19 @@ public final class TargetPublicationFactory<O> {
     private O previousOutput;
     private boolean hasPreviousOutput;
 
+    /**
+     * Creates a proposed state without moving the accepted-output history.
+     *
+     * <p>An inactive output yields a clear state with reason {@code "inactive"}. For an active
+     * output, a fresh history or a seek selects {@link Continuity#SNAP} first. Otherwise a
+     * non-null continuity returned by {@link TargetContinuityHint} takes precedence. The
+     * default holds the current output for a zero time delta and interpolates otherwise.
+     *
+     * @param context evaluation context for the current logical step
+     * @param currentOutput non-null immutable output when active; ignored when inactive
+     * @param active whether the endpoint has an output to publish
+     * @return proposed active or cleared state for the endpoint
+     */
     public OutputState<O> create(
             TargetEvaluationContext context,
             O currentOutput,
@@ -44,7 +57,12 @@ public final class TargetPublicationFactory<O> {
     }
 
     /**
-     * Advances the visible-output history after a target accepted the publication.
+     * Advances the history after the endpoint accepts the publication.
+     *
+     * <p>An active state supplies its current output as the next previous output.
+     * A cleared state resets that history so the next active state starts with a snap.
+     *
+     * @param publishedState non-null state accepted by the endpoint
      */
     public void commit(OutputState<O> publishedState) {
         Objects.requireNonNull(publishedState, "publishedState");
