@@ -32,6 +32,27 @@ public record SolverSettings(
         /** 单位：无。DLS seed 策略；不存 runtime 历史解，其他分支为空串。 */
         String seedStrategy) {
 
+    /**
+     * 创建可跨模型共享的算法配置。绑定求解器时解析算法 ID；
+     * DLS 使用的变量尺度数量与链编译得到的自由度数量一致。
+     *
+     * @param algorithm 非空白的求解器 ID
+     * @param positionTolerance 有限正位置容差，单位为方块
+     * @param orientationTolerance 有限正朝向容差，单位为弧度
+     * @param maxRotationStep 有限非负旋转步长上限，单位为弧度
+     * @param totalStepBudget 正的求解工作单位预算
+     * @param outerPasses Caliko 外循环次数，Caliko 分支为正，DLS 为零
+     * @param fabrikIterations 每轮 Caliko FABRIK 迭代上限，Caliko 分支为正，DLS 为零
+     * @param iterations DLS 迭代上限，DLS 为正，Caliko 为零
+     * @param damping DLS 无量纲阻尼，DLS 为有限正值，Caliko 为零
+     * @param maxTranslationStep DLS 平移步长上限，单位为方块，DLS 为有限正值，Caliko 为零
+     * @param characteristicLength DLS 对朝向残差加权的特征长度，单位为方块，DLS 为有限正值，Caliko 为零
+     * @param variableScales 有限正变量尺度的数组，构造时复制；
+     *                       {@code null} 视为空数组，Caliko 使用空数组
+     * @param seedStrategy DLS 使用非空白的初始姿态策略名；Caliko 使用空字符串；
+     *                     {@code null} 视为空字符串
+     * @throws IllegalArgumentException 若通用参数无效，或已知内置算法的字段组合不匹配
+     */
     public SolverSettings {
         algorithm = IkValidation.requireIdentifier(algorithm, "solver.algorithm");
         variableScales = variableScales == null ? new float[0] : variableScales.clone();
@@ -72,6 +93,11 @@ public record SolverSettings(
         }
     }
 
+    /**
+     * 返回按求解器自由度顺序排列的变量尺度副本。
+     *
+     * @return 可独立修改的变量尺度数组
+     */
     @Override
     public float[] variableScales() {
         return variableScales.clone();
@@ -79,6 +105,8 @@ public record SolverSettings(
 
     /**
      * 单位：block/radian。新格式 Caliko 默认：0.000625 block、0.1°、45°、预算 256、8×16。
+     *
+     * @return 使用内置 Caliko 默认参数的配置
      */
     public static SolverSettings calikoDefaults() {
         return new SolverSettings("lattice:caliko", 0.000625f, (float) Math.toRadians(0.1),
