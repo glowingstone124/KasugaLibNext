@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import struct
 import tempfile
+import threading
+import time
 from threading import Thread
 import unittest
 from unittest.mock import patch
@@ -1147,6 +1149,160 @@ class PublicationTest(unittest.TestCase):
         with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'OtherTeam/Lattice'}):
             self.assertNotEqual(code, pipeline.repository_cache_code())
             self.assertNotEqual(current, pipeline.native_cache_key('linux-x86_64', 'a' * 64))
+
+    def test_publish_preflights_files_concurrently_before_any_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {'library': 'maven/zz.jar', 'files': {}}
+            for name in ('a.jar', 'b.jar', 'c.jar', 'd.jar', 'zz.jar'):
+                path = root / 'maven' / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(('body-' + name).encode())
+                manifest['files']['maven/' + name] = {'sha256': pipeline.digest(path)}
+            pipeline.write_json(root / 'manifest.json', manifest)
+            pipeline.write_json(root / 'verification.json', {
+                'success': True, 'bundle_sha256': pipeline.digest(root / 'manifest.json')})
+            plan = {'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa', 'repository': 'nightly', 'source_sha': 'a' * 40}
+            state = {'active': 0, 'started': 0, 'max_active': 0, 'events': [], 'written': {}}
+            lock = threading.Lock()
+            condition = threading.Condition(lock)
+
+            class Remote:
+                base = 'https://maven.example/maven/nightly/'
+
+                def get(self, path):
+                    with condition:
+                        state['active'] += 1
+                        state['started'] += 1
+                        state['max_active'] = max(state['max_active'], state['active'])
+                        if state['started'] == 1:
+                            condition.wait_for(lambda: state['active'] >= 2, timeout=5)
+                        condition.notify_all()
+                    existing = state['written'].get(path)
+                    time.sleep(0.05)
+                    with condition:
+                        state['active'] -= 1
+                        state['events'].append(('get', path))
+                        condition.notify_all()
+                    return existing
+
+                def put(self, path, data, mutable=False):
+                    with condition:
+                        state['events'].append(('put', path))
+                        state['written'][path] = data
+                    return 'uploaded'
+
+            remote = Remote()
+            args = SimpleNamespace(bundle=root, verification=root / 'verification.json',
+                                   repository='nightly', destination=root / 'receipt.json')
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=remote), \
+                    patch.dict(os.environ, {'REPOSILITE_NAME': 'fixture', 'REPOSILITE_TOKEN': 'fixture'}):
+                pipeline.publish(args)
+            self.assertGreaterEqual(state['max_active'], 2)
+            fixed = sorted(manifest['files'])
+            first_writes = [index for index, event in enumerate(state['events']) if event[0] == 'put']
+            self.assertEqual(5, len(first_writes))
+            self.assertTrue(all(event[0] == 'get' for event in state['events'][:5]))
+            self.assertEqual('complete', json.loads(args.destination.read_text())['status'])
+            # A conflicting file still fails deterministically before writing anything,
+            # reporting the earliest conflict in the original sorted path order.
+            state['events'].clear()
+            state['written'] = {'c.jar': b'conflict-later', 'b.jar': b'conflict-first'}
+            for path in ('maven/b.jar', 'maven/c.jar'):
+                manifest['files'][path] = {'sha256': '0' * 64}
+            pipeline.write_json(root / 'manifest.json', manifest)
+            pipeline.write_json(root / 'verification.json', {
+                'success': True, 'bundle_sha256': pipeline.digest(root / 'manifest.json')})
+            failing = Remote()
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=failing), \
+                    patch.dict(os.environ, {'REPOSILITE_NAME': 'fixture', 'REPOSILITE_TOKEN': 'fixture'}):
+                with self.assertRaisesRegex(ValueError, 'maven/b.jar'):
+                    pipeline.publish(args)
+            self.assertFalse(any(event[0] == 'put' for event in state['events']))
+            self.assertEqual('failed-preflight', json.loads(args.destination.read_text())['status'])
+
+    def test_repository_check_reads_public_files_and_metadata_concurrently(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version = '1.0.0-nightly-20261221-aaaaaaaaaaaa'
+            jar_path = 'maven/cn/kycraft/lattice/lattice/lattice.jar'
+            pom_path = 'maven/cn/kycraft/lattice/lattice/lattice.pom'
+            metadata_path = 'maven/cn/kycraft/lattice/lattice/maven-metadata.xml'
+            contents = {
+                jar_path.removeprefix('maven/'): b'jar-body',
+                pom_path.removeprefix('maven/'): b'pom-body',
+                metadata_path.removeprefix('maven/'): metadata(version),
+            }
+            manifest = {'library': jar_path, 'files': {
+                jar_path: {'sha256': pipeline.bytes_digest(b'jar-body')},
+                pom_path: {'sha256': pipeline.bytes_digest(b'pom-body')},
+                metadata_path: {'sha256': pipeline.bytes_digest(contents[metadata_path.removeprefix('maven/')])},
+                jar_path + '.sha256': {'sha256': 'ignored-sidecar'},
+            }}
+            pipeline.write_json(root / 'manifest.json', manifest)
+            receipt = {'status': 'complete', 'bundle_sha256': pipeline.digest(root / 'manifest.json'),
+                       'files': {jar_path: 'uploaded', metadata_path: {'sha256': 'x'}}}
+            receipt_path = root / 'receipt.json'
+            pipeline.write_json(receipt_path, receipt)
+            plan = {'version': version, 'repository': 'nightly', 'source_sha': 'a' * 40}
+            state = {'active': 0, 'started': 0, 'max_active': 0}
+            lock = threading.Lock()
+            condition = threading.Condition(lock)
+
+            class Remote:
+                base = 'https://maven.example/maven/nightly/'
+
+                def __init__(self, overrides=None):
+                    self.overrides = overrides or {}
+
+                def get(self, path):
+                    with condition:
+                        state['active'] += 1
+                        state['started'] += 1
+                        state['max_active'] = max(state['max_active'], state['active'])
+                        if state['started'] == 1:
+                            condition.wait_for(lambda: state['active'] >= 2, timeout=5)
+                        condition.notify_all()
+                    try:
+                        time.sleep(0.05)
+                        return self.overrides.get(path, contents.get(path))
+                    finally:
+                        with condition:
+                            state['active'] -= 1
+                            condition.notify_all()
+
+            gradle_calls = []
+            evidence_calls = []
+            args = SimpleNamespace(bundle=root, receipt=receipt_path, destination=root / 'check.json')
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=Remote()), \
+                    patch.object(pipeline, 'gradle', side_effect=lambda *a, **kw: gradle_calls.append((a, kw))), \
+                    patch.object(pipeline, 'evidence', side_effect=lambda *a, **kw: evidence_calls.append((a, kw))):
+                pipeline.repository_check(args)
+            self.assertGreaterEqual(state['max_active'], 2)
+            self.assertEqual(1, len(gradle_calls))
+            self.assertEqual(1, len(evidence_calls))
+            self.assertIn('--refresh-dependencies', gradle_calls[0][0][0])
+            state.update(active=0, started=0, max_active=0)
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=Remote({jar_path.removeprefix('maven/'): b'wrong'})), \
+                    patch.object(pipeline, 'gradle') as gradle, \
+                    patch.object(pipeline, 'evidence') as evidence:
+                with self.assertRaisesRegex(ValueError, 'Public Maven file differs'):
+                    pipeline.repository_check(args)
+                gradle.assert_not_called()
+                evidence.assert_not_called()
+            state.update(active=0, started=0, max_active=0)
+            stale = metadata('1.0.0-nightly-20261220-bbbbbbbbbbbb')
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=Remote({metadata_path.removeprefix('maven/'): stale})), \
+                    patch.object(pipeline, 'gradle') as gradle, \
+                    patch.object(pipeline, 'evidence') as evidence:
+                with self.assertRaisesRegex(ValueError, 'missing from public Maven metadata'):
+                    pipeline.repository_check(args)
+                gradle.assert_not_called()
 
     def test_windows_cache_cross_os_wiring(self):
         root = Path(__file__).resolve().parents[2]

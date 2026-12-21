@@ -1,6 +1,7 @@
 """Artifact-based CI nodes. Credentials are read only by the HTTP publication node."""
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -1268,6 +1269,19 @@ def version_key(value):
     return base, ranks[match[4]], serial
 
 
+PUBLISH_READ_CONCURRENCY = 4
+
+
+def ordered_parallel_reads(remote, paths, concurrency=PUBLISH_READ_CONCURRENCY):
+    """Fetch read-only paths concurrently but return/diagnose results in the original order."""
+    paths = list(paths)
+    if not paths:
+        return []
+    with ThreadPoolExecutor(max_workers=min(concurrency, len(paths))) as pool:
+        futures = [pool.submit(remote.get, path) for path in paths]
+        return [future.result() for future in futures]
+
+
 def publish(args):
     plan, manifest = verify_bundle(args.bundle)
     if args.repository != plan['repository']:
@@ -1289,8 +1303,10 @@ def publish(args):
     fixed.sort(key=lambda p: (p == manifest['library'], p))
     try:
         # Preflight all conflicts before writing anything. All writers share the repository lock.
-        for path in fixed:
-            existing = remote.get(path.removeprefix('maven/'))
+        # Reads are bounded and parallel; conflicts are still reported in deterministic path order.
+        existing_files = ordered_parallel_reads(
+            remote, [path.removeprefix('maven/') for path in fixed])
+        for path, existing in zip(fixed, existing_files):
             if existing is not None and hashlib.sha256(existing).hexdigest() != manifest['files'][path]['sha256']:
                 raise ValueError(f'Existing Maven file differs: {path}')
         for path in fixed:
@@ -1316,17 +1332,21 @@ def repository_check(args):
     if receipt['status'] != 'complete' or receipt['bundle_sha256'] != digest(Path(args.bundle) / 'manifest.json'):
         raise ValueError('Publication receipt is not complete or belongs to another bundle')
     remote = Reposilite(plan['repository'])  # Final check is explicitly public HTTPS.
-    for path, expected in manifest['files'].items():
-        if not path.startswith('maven/') or 'maven-metadata.xml' in path or checksum_sidecar(path):
-            continue
-        data = remote.get(path.removeprefix('maven/'))
+    file_paths = [path for path, expected in manifest['files'].items()
+                  if path.startswith('maven/') and 'maven-metadata.xml' not in path
+                  and not checksum_sidecar(path)]
+    metadata_paths = [path for path in receipt['files'] if path.endswith('/maven-metadata.xml')]
+    reads = [path.removeprefix('maven/') for path in file_paths + metadata_paths]
+    contents = iter(ordered_parallel_reads(remote, reads))
+    for path in file_paths:
+        expected = manifest['files'][path]
+        data = next(contents)
         if data is None or hashlib.sha256(data).hexdigest() != expected['sha256']:
             raise ValueError(f'Public Maven file differs: {path}')
-    for path in receipt['files']:
-        if path.endswith('/maven-metadata.xml'):
-            data = remote.get(path.removeprefix('maven/'))
-            if data is None or plan['version'] not in [n.text for n in ET.fromstring(data).findall('versioning/versions/version')]:
-                raise ValueError('Published version missing from public Maven metadata')
+    for path in metadata_paths:
+        data = next(contents)
+        if data is None or plan['version'] not in [n.text for n in ET.fromstring(data).findall('versioning/versions/version')]:
+            raise ValueError('Published version missing from public Maven metadata')
     # Parse and compile through the public repository, not the downloaded local bundle.
     gradle(['-p', ROOT / '.github/ci/fixtures/consumer', 'clean', 'build', '--refresh-dependencies',
             f'-PlatticeVersion={plan["version"]}', f'-PlatticeRepository={remote.base}'])
