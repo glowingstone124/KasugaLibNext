@@ -172,7 +172,19 @@ public final class McModelHandle {
     // 生命周期
     // ------------------------------------------------------------------
 
-    /** Attempts binding; idempotent. Re-applies the latest buffered pose on success. */
+    /**
+     * Mounts a model when its resources are available. An existing live render mount is reused.
+     * When mounting a replacement, the handle restores retained pose inputs and scheduling,
+     * using the latest buffered root pose. A live pose binding with a rebindable source and
+     * a rebindable root driver can transfer to their available slots on the replacement.
+     * For an instance-specific pose source, install a fresh binding in the replacement hook
+     * before automatic transfer runs.
+     *
+     * @return {@code true} when the model is mounted, or {@code false} while the resource is
+     *         unavailable or after this handle has been destroyed
+     * @see #onInstanceChanged(BiConsumer)
+     * @see #unmount()
+     */
     public boolean mount() {
         if (destroyed) return false;
         if (isMounted() && (boundPipeline == null || boundPipeline.isRendering(boundKey, instanceLoc, BACKEND))) return true;
@@ -208,6 +220,12 @@ public final class McModelHandle {
         return true;
     }
 
+    /**
+     * Checks that the handle still refers to the live model instance for its binding.
+     *
+     * @return whether this handle is active and, for a pipeline-backed model, the current
+     *         binding still points to this instance
+     */
     public boolean isMounted() {
         return instance != null && !destroyed && (boundPipeline == null || boundKey == null
                 || boundPipeline.getInstance(boundKey, instanceLoc) == instance);
@@ -218,17 +236,45 @@ public final class McModelHandle {
         return destroyed;
     }
 
-    /** Refresh custom drivers or physics here. Called before the old instance is retired on an explicit switch. */
+    /**
+     * Sets a hook for configuring a fresh instance during mount restoration or an explicit
+     * assembly switch. It receives the previous and replacement instances after pose and morph
+     * inputs have been copied, before automatic driver transfer and before the handle publishes
+     * the replacement. Use the supplied replacement to install custom drivers; an occupied
+     * root or pose slot takes precedence over automatic transfer.
+     *
+     * @param callback receives the previous and replacement instances, in that order;
+     *                 {@code null} clears the hook
+     * @return this handle
+     */
     public McModelHandle onInstanceChanged(BiConsumer<ModelInstance, ModelInstance> callback) {
         onRebind = callback; return this;
     }
 
+    /**
+     * Switches to an assembly from the global model pipeline when it is available.
+     *
+     * @param id assembly recipe identifier
+     * @return whether the requested assembly is now mounted
+     * @see #switchAssembly(McModelAssemblies, ResourceLocation)
+     */
     public boolean switchAssembly(ResourceLocation id) {
         var service = PipelineRegistry.assemblies();
         return service != null && switchAssembly(service, id);
     }
 
-    /** Prepare and mount the next outfit first. Missing/invalid resources leave the previous outfit intact. */
+    /**
+     * Prepares the assembly and restores the handle's state before replacing its live mount.
+     * During a switch to a different instance, the replacement hook and driver transfer run
+     * before the previous instance is retired. If the recipe cannot currently be materialized,
+     * the existing mount stays available for rendering.
+     *
+     * @param service assembly service to use for the new mount
+     * @param id assembly recipe identifier
+     * @return {@code true} when the requested assembly is mounted, or {@code false} when it
+     *         cannot yet be materialized or the handle has been destroyed
+     * @see #onInstanceChanged(BiConsumer)
+     */
     public boolean switchAssembly(McModelAssemblies service, ResourceLocation id) {
         if (destroyed) return false;
         Objects.requireNonNull(service); Objects.requireNonNull(id);
@@ -350,7 +396,13 @@ public final class McModelHandle {
         }
     }
 
-    /** Detaches from the render backend; scheduling state is dropped. Returns whether it was mounted. */
+    /**
+     * Releases the current render registration and handle-level anchor callbacks. The handle
+     * retains model state, driver references and scheduling for a subsequent {@link #mount()}.
+     * Register anchor callbacks again on the mounted instance when needed.
+     *
+     * @return whether a current instance was unmounted
+     */
     public boolean unmount() {
         if (destroyed || instance == null) return false;
         pendingRebind = RebindState.capture(instance);
