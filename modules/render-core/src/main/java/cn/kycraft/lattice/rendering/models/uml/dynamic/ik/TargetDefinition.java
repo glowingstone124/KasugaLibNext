@@ -39,6 +39,24 @@ public record TargetDefinition(
          */
         IkTaskMask constantChannels) {
 
+    /**
+     * Creates a target and resolves its mode-dependent task defaults. The task mask and
+     * weights must activate at least one component with positive weight.
+     *
+     * @param id nonblank target identifier
+     * @param mode target interpretation and source of the default mask and weights
+     * @param sourceKind bone, constant or externally supplied target source
+     * @param sourceRole nonblank bone role for {@link SourceKind#BONE}
+     * @param sourceOffset bone target offset; {@code null} uses identity and other sources use identity
+     * @param constantPose pose for a constant target, or the source of selected constant bone channels
+     * @param fallbackPose optional fallback for {@link SourceKind#EXTERNAL}
+     * @param mask active task components, or {@code null} for the mode default
+     * @param weights task weights, or {@code null} for the mode default
+     * @param constantChannels source selectors for a non-legacy-direction bone target;
+     *                         all three rotation selectors agree, and an all-false mask becomes {@code null}
+     * @throws IllegalArgumentException if a required field is missing, source fields conflict,
+     *         constant-channel selection is invalid, or the task has no active positive-weight component
+     */
     public TargetDefinition {
         id = IkValidation.requireIdentifier(id, "target.id");
         if (mode == null) {
