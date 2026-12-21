@@ -481,9 +481,14 @@ public final class ManagedAnimationScope implements AnimationScope {
         }
 
         /**
-         * Sets the receiver for controller-emitted events. It runs after target publication
-         * for each committed step; if a callback throws a runtime exception, the scope logs
-         * it and continues dispatching later events.
+         * Sets the synchronous receiver for {@link ControlEvent control events} from this scope.
+         *
+         * <p>For each committed logical step, the receiver runs on the calling thread after
+         * the logical snapshot and target batch have been published. Dispatch follows controller
+         * registration order and each controller's frame list order, including repeated IDs.
+         *
+         * <p>A receiver's {@link RuntimeException} is logged. Dispatch continues with the
+         * remaining events and the step remains committed.
          *
          * @param sink non-null receiver, replacing the previous receiver or the default no-op
          * @return this builder
