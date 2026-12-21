@@ -10,24 +10,18 @@ import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.ResolvedJointDof.DofKi
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.binding.BoundIkChain;
 
 /**
- * {@code lattice:dls} 单链耦合位姿 provider。
+ * {@code lattice:dls} 使用阻尼最小二乘算法在同一轮迭代中求解单链的位置和朝向。
  *
- * <p>支持一条串行 BIND-reference REVOLUTE/SPHERICAL/PRISMATIC/MIXED 链：无 terminal、无 diamond、无 ROTOR。
- * 它真实执行 position 与 orientation 的耦合 Jacobian 求解，因此同时声明 POSITION 与
- * COUPLED_POSE；一个完整或部分位置 mask、非零 effectorOffset、非 identity joint frame 都在
- * restore 的 FK/Jacobian 中处理，所以声明 PARTIAL_POSITION_MASK、EFFECTOR_OFFSET 与 JOINT_FRAME。
- * INPUT-reference FREE_ROTATION、LEGACY 家族与 TERMINAL_JOINT 等组合在 bind 阶段由能力检查拒绝。</p>
+ * <p>使用 {@link JointReference#BIND} 参考和 REVOLUTE、SPHERICAL、PRISMATIC 或 MIXED
+ * 链节。可指定关节帧、末端偏移和部分位置轴。为每个活动旋转或有界平移变量提供一个
+ * {@code variableScales} 条目，并将链作为独立求解单元绑定。</p>
  *
- * <p>支持的 {@code seedStrategy}：</p>
- * <ul>
- *   <li>{@code current}（推荐）：从当前输入姿态（runtime 已提交的 correction）提取每个旋转与平移变量，
- *       投影进硬限位；</li>
- *   <li>{@code bind}：所有 q=0 并投影进硬限位；</li>
- *   <li>{@code previous}：兼容名称，与 {@code current} 同义。它不读私有失败尝试缓存；上次尝试若未
- *       被 runtime 提交，就不能成为下一帧 seed。</li>
- * </ul>
+ * <p>{@link #SEED_CURRENT} 从当前输入姿态提取变量，{@link #SEED_BIND} 从绑定零位开始，
+ * 两者都将初值投影到硬限位。{@link #SEED_PREVIOUS} 沿用当前输入策略，因而使用运行时已采纳
+ * 的修正作为输入的一部分。</p>
  *
- * <p>DLS 是单链算法：带 diamond 组的资产不接受它。</p>
+ * @see #validate(ChainDefinition)
+ * @see IkSolverRegistry#defaults()
  */
 public final class DlsSolverProvider implements IkSolverProvider {
 
@@ -47,9 +41,14 @@ public final class DlsSolverProvider implements IkSolverProvider {
 
     /** 单位：个。单链活动旋转与平移变量总数上限，用于给线性系统一个明确上界。 */
     public static final int MAX_DOF = 32;
-    /** Source-compatible alias for callers of the original hinge-only provider. */
+    /**
+     * 早期单轴实现使用的变量数上限名称。
+     *
+     * @deprecated 使用 {@link #MAX_DOF} 表示所有活动旋转和平移变量的上限。
+     */
     @Deprecated
     public static final int MAX_HINGES = MAX_DOF;
+    /** 一条链的链节数上限。 */
     public static final int MAX_JOINTS = 32;
 
     static final Set<IkCapability> CAPABILITIES = Set.copyOf(EnumSet.of(
@@ -66,14 +65,22 @@ public final class DlsSolverProvider implements IkSolverProvider {
             IkCapability.PARTIAL_POSITION_MASK,
             IkCapability.EFFECTOR_OFFSET));
 
-    /** 单位：无。seed 字符串是否是本 provider 支持的策略。 */
+    /**
+     * 按原样匹配策略名称。
+     *
+     * @param strategy 要查找的策略名称，可为 {@code null}
+     * @return 该名称是否属于 {@link #SEED_STRATEGIES}
+     */
     public static boolean supportsSeed(String strategy) {
         return strategy != null && SEED_STRATEGIES.contains(strategy);
     }
 
     /**
-     * 单位：无。链形状与设置是否落在本 provider 的支持范围。返回 null 表示通过；否则返回面向
-     * 诊断的说明，绑定和创建阶段共用同一判定。
+     * 检查单链的关节类型、参考姿态、平移轴的有界性、变量预算和求解设置。
+     * 绑定时由此检查 provider 的链设置，并由 binder 另外检查目标、角色映射和组关系。
+     *
+     * @param chain 待检查的定义，可传 {@code null} 获取缺少定义的诊断
+     * @return 首个设置问题的诊断文本，或 {@code null} 表示设置通过
      */
     public static String validate(ChainDefinition chain) {
         if (chain == null) {
@@ -119,16 +126,30 @@ public final class DlsSolverProvider implements IkSolverProvider {
         return null;
     }
 
+    /**
+     * @return 耦合位姿求解器的算法 ID {@link #ID}
+     */
     @Override
     public String id() {
         return ID;
     }
 
+    /**
+     * @return 位姿任务、关节类型、参考帧和偏移等功能的不可变能力集合
+     */
     @Override
     public Set<IkCapability> capabilities() {
         return CAPABILITIES;
     }
 
+    /**
+     * 复核链设置并为此链创建一个 DLS 求解器。后续请求须引用同一个链实例。
+     *
+     * @param chain 已按 DLS 能力完成绑定的链
+     * @return 此链独占的求解器
+     * @throws IllegalArgumentException 当 {@link #validate(ChainDefinition)} 发现设置问题时
+     * @throws NullPointerException 若链为 {@code null}
+     */
     @Override
     public IkSolver create(BoundIkChain chain) {
         String violation = validate(chain.definition());

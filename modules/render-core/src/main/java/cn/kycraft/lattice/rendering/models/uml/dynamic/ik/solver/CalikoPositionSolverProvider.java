@@ -6,11 +6,14 @@ import java.util.Set;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.binding.BoundIkChain;
 
 /**
- * 默认的 {@code lattice:caliko} 位置 provider。基于 vendored Caliko 1.3.8 的 FabrikChain3D 做单链
- * 位置求解，再把解出的段方向逆映射到局部旋转 correction。它只支持完整 xyz 位置任务、
- * FREE_ROTATION/LEGACY_EULER 与 legacy profile 的 Hinge/Rotor INPUT link、legacy direction 位置目标，
- * identity joint frame/effector offset、无 terminal；
- * 其它字段在 binding 阶段因缺少能力而拒绝。
+ * {@code lattice:caliko} 使用 Caliko 1.3.8 的 FABRIK 算法求解单链位置，
+ * 并将求出的段方向转换为局部旋转修正。
+ *
+ * <p>为完整 XYZ 位置任务选用此算法。使用输入姿态参考、默认关节帧和默认末端偏移，
+ * 并以末端骨骼作为求解端点。支持自由旋转和旧版 Euler 链节；旧版兼容链也可使用
+ * 旧版 hinge/rotor 链节和方向目标。</p>
+ *
+ * @see IkSolverRegistry#defaults()
  */
 public final class CalikoPositionSolverProvider implements IkSolverProvider {
 
@@ -23,16 +26,29 @@ public final class CalikoPositionSolverProvider implements IkSolverProvider {
             IkCapability.LEGACY_EULER, IkCapability.LEGACY_HINGE, IkCapability.LEGACY_ROTOR,
             IkCapability.LEGACY_DIRECTION));
 
+    /**
+     * @return 默认位置求解器的算法 ID {@link #ID}
+     */
     @Override
     public String id() {
         return ID;
     }
 
+    /**
+     * @return 完整位置求解、自由旋转及旧版关节与方向目标的不可变能力集合
+     */
     @Override
     public Set<IkCapability> capabilities() {
         return CAPABILITIES;
     }
 
+    /**
+     * 为使用 {@link #ID} 绑定的链创建 FABRIK 位置求解器。
+     * 求解请求须引用同一个链实例。
+     *
+     * @param chain 已按 Caliko 能力完成绑定的链
+     * @return 此链独占的求解器
+     */
     @Override
     public IkSolver create(BoundIkChain chain) {
         return new CalikoPositionSolver(chain);
