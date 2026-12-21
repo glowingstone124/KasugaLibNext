@@ -7,7 +7,12 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.ik.solver;
 public interface IkSolver extends AutoCloseable {
 
     /**
-     * 单位：block/radian。返回后端尝试状态与预算计数；候选写入由 runtime 校验后决定是否提交。
+     * 在请求的预算内求解一次，将候选校正写入临时姿态，由运行时校验并决定是否提交。
+     *
+     * @param request 已绑定链、求解空间目标、算法设置及本次调用的工作预算
+     * @param pose 本次尝试可读的临时姿态
+     * @param candidate 本次尝试可写的临时姿态
+     * @return 后端状态、实际外层迭代次数、累计预留工作量和诊断
      */
     IkSolveAttempt solve(IkSolveRequest request, IkPoseAccess pose, IkPoseWriter candidate);
 

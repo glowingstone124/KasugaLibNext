@@ -21,6 +21,16 @@ public record IkSolveRequest(
         /** 单位：work unit。本次调用允许预留的总预算，非负。 */
         int workBudget) {
 
+    /**
+     * 创建一次求解调用的输入。此次调用的预算独立于算法设置中的总步数预算。
+     *
+     * @param chain 本次求解的已绑定链
+     * @param target 已解析到求解空间的目标，包括任务通道及权重
+     * @param settings 此次求解使用的算法配置
+     * @param workBudget 本次调用可预留的非负工作单位上限
+     * @throws NullPointerException 若链、目标或设置为 {@code null}
+     * @throws IllegalArgumentException 若本次预算为负数
+     */
     public IkSolveRequest {
         Objects.requireNonNull(chain, "chain");
         Objects.requireNonNull(target, "target");
@@ -30,7 +40,11 @@ public record IkSolveRequest(
         }
     }
 
-    /** 单位：无。该链的有效 ID，便于诊断。 */
+    /**
+     * 返回绑定后的链标识符，供诊断使用。
+     *
+     * @return 链的有效 ID
+     */
     public String chainId() {
         return chain.id();
     }

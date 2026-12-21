@@ -21,6 +21,16 @@ public record IkSolveAttempt(
         /** 单位：无。不可变诊断列表，元素非 null。 */
         List<IkDiagnostic> diagnostics) {
 
+    /**
+     * 创建后端尝试结果，并复制诊断列表。
+     *
+     * @param status 求解器报告的状态
+     * @param iterationsUsed 实际完成的外层迭代次数
+     * @param workUnitsReserved 按请求预算累计预留的工作单位
+     * @param diagnostics 诊断列表，保留输入顺序
+     * @throws NullPointerException 若状态、诊断列表或列表中的元素为 {@code null}
+     * @throws IllegalArgumentException 若任一计数为负数
+     */
     public IkSolveAttempt {
         Objects.requireNonNull(status, "status");
         if (iterationsUsed < 0) {
@@ -37,12 +47,23 @@ public record IkSolveAttempt(
         }
     }
 
-    /** 单位：无。无诊断的单状态尝试。 */
+    /**
+     * 创建计数为零且无诊断的尝试结果。
+     *
+     * @param status 求解器报告的状态
+     * @return 具有指定状态的尝试结果
+     */
     public static IkSolveAttempt of(IkSolveStatus status) {
         return new IkSolveAttempt(status, 0, 0, List.of());
     }
 
-    /** 单位：无。带一条诊断的单状态尝试。 */
+    /**
+     * 创建计数为零并附带一条诊断的尝试结果。
+     *
+     * @param status 求解器报告的状态
+     * @param diagnostic 附带的诊断
+     * @return 具有指定状态和诊断的尝试结果
+     */
     public static IkSolveAttempt of(IkSolveStatus status, IkDiagnostic diagnostic) {
         List<IkDiagnostic> diagnostics = new ArrayList<>(1);
         diagnostics.add(Objects.requireNonNull(diagnostic, "diagnostic"));
