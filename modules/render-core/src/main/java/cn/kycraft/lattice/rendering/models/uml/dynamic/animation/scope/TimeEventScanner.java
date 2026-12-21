@@ -5,11 +5,37 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
-/** Scans immutable playback intervals for timeline events. It never executes event handlers. */
+/**
+ * Finds timeline event occurrences in resolved playback intervals for the caller to handle.
+ */
 public final class TimeEventScanner {
 
     private static final double EPSILON = 1.0e-9;
 
+    /**
+     * Scans an active playback's advancing, unwrapped source interval. Inactive playbacks,
+     * non-advancing intervals and {@link EventScanPolicy#SKIP} yield an empty list.
+     *
+     * <p>The scan includes the lower endpoint and excludes the upper endpoint, subject to a
+     * floating-point tolerance. It clamps the lower endpoint to at least the source start and,
+     * for {@link PlaybackBoundaryPolicy#STOP STOP} and {@link PlaybackBoundaryPolicy#HOLD_LAST HOLD_LAST},
+     * caps the upper endpoint at the source end. Definitions are eligible inside the source
+     * window; the exact source end is excluded.
+     *
+     * <p>Both repeating and ping-pong playback count an occurrence at the same offset in each
+     * unwrapped source-duration interval. The scanner uses one-based occurrence numbers and
+     * keeps the offset unchanged when ping-pong rendering switches direction.
+     *
+     * <p>Results sort by occurrence time, then event ID, then sequence. Repeated event IDs use
+     * the first matching definition's offset as their sorting key.
+     *
+     * @param resolution non-null playback identity, activity and resolved time endpoints
+     * @param binding non-null source window and boundary policy for that playback
+     * @param definitions non-null list of non-null event definitions for the playback
+     * @param policy non-null choice to scan or skip this interval
+     * @return the ordered, unmodifiable list of observed occurrences
+     * @throws NullPointerException if an argument or a scanned definition is null
+     */
     public List<PlaybackEvent> scan(
             PlaybackTimeResolution resolution,
             PlaybackBinding binding,
