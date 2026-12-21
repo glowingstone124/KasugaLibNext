@@ -11,6 +11,8 @@ import org.jetbrains.annotations.NotNull
 
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.Calendar
+import java.util.GregorianCalendar
 
 class MicronautServiceShadowTransformer implements ResourceTransformer {
     private final Map<String, byte[]> resources = new LinkedHashMap<>()
@@ -43,11 +45,16 @@ class MicronautServiceShadowTransformer implements ResourceTransformer {
     }
 
     @Override
-    void modifyOutputStream(@NotNull ZipOutputStream zipOutputStream, boolean b) throws IOException {
-        resources.each { String originalPath, byte[] content ->
-            ZipEntry entry = new ZipEntry(originalPath)
+    void modifyOutputStream(@NotNull ZipOutputStream zipOutputStream, boolean preserveFileTimestamps) throws IOException {
+        resources.entrySet().sort { it.key }.each { Map.Entry<String, byte[]> resource ->
+            ZipEntry entry = new ZipEntry(resource.key)
+            if (!preserveFileTimestamps) {
+                // Mirror Shadow's zipEntry(preserveLastModified = false): 1980-02-01 00:00 local.
+                // Ant converts to DOS time using the local calendar, so every timezone emits the same DOS fields.
+                entry.setTime(new GregorianCalendar(1980, Calendar.FEBRUARY, 1, 0, 0, 0).timeInMillis)
+            }
             zipOutputStream.putNextEntry(entry)
-            zipOutputStream.write(content)
+            zipOutputStream.write(resource.value)
             zipOutputStream.closeEntry()
         }
     }

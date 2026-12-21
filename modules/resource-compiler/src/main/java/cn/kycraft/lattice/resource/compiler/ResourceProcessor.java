@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +27,10 @@ public class ResourceProcessor {
             throws InterruptedException, ExecutionException {
         ForkJoinPool pool = ForkJoinPool.commonPool();
 
-        List<ForkJoinTask<?>> tasks = grouped.entrySet().stream()
+        List<Map.Entry<Path, Set<SourceResource>>> entries = new ArrayList<>(grouped.entrySet());
+        entries.sort(Comparator.comparing(entry -> normalizedPath(entry.getKey())));
+
+        List<ForkJoinTask<?>> tasks = entries.stream()
                 .map(entry -> pool.submit(() -> processEntry(entry.getKey(), entry.getValue(), outputRoot)))
                 .collect(Collectors.toList());
 
@@ -45,8 +49,12 @@ public class ResourceProcessor {
         }
     }
 
-    private static void processEntry(Path targetPath, Set<SourceResource> sources, Path outputRoot) {
-        if (sources.isEmpty()) return;
+    private static void processEntry(Path targetPath, Set<SourceResource> unorderedSources, Path outputRoot) {
+        if (unorderedSources.isEmpty()) return;
+
+        Set<SourceResource> sources = unorderedSources.stream()
+                .sorted(SOURCE_ORDER)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
 
         TreeSet<Transformer> transformers = sources.iterator().next().category().getTransformers();
         Path fullTarget = outputRoot.resolve(targetPath);
@@ -107,8 +115,19 @@ public class ResourceProcessor {
         }
     }
 
+    private static final Comparator<SourceResource> SOURCE_ORDER = Comparator
+            .comparing((SourceResource s) -> normalizedPath(s.relativePath()))
+            .thenComparing(s -> s.category().getFolderName())
+            .thenComparing(SourceResource::namespace)
+            .thenComparing(s -> normalizedPath(s.file().toPath().toAbsolutePath()));
+
+    private static String normalizedPath(Path path) {
+        return path.normalize().toString().replace('\\', '/');
+    }
+
     private static void throwConflict(Set<SourceResource> sources, Path target) {
         String sourceFiles = sources.stream()
+                .sorted(SOURCE_ORDER)
                 .map(s -> s.file().toString())
                 .collect(Collectors.joining(", "));
         throw new RuntimeException(

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,7 +27,12 @@ public class ResourceScanner {
             throws ExecutionException, InterruptedException {
         ForkJoinPool pool = ForkJoinPool.commonPool();
 
-        List<ForkJoinTask<List<SourceResource>>> tasks = moduleRoots.stream()
+        List<Path> orderedRoots = moduleRoots.stream()
+                .map(p -> p.normalize())
+                .sorted(Comparator.comparing(ResourceScanner::normalizedPath))
+                .collect(Collectors.toList());
+
+        List<ForkJoinTask<List<SourceResource>>> tasks = orderedRoots.stream()
                 .map(root -> pool.submit(() -> scanModule(root, modId)))
                 .collect(Collectors.toList());
 
@@ -55,6 +61,7 @@ public class ResourceScanner {
             List<Path> files = walk
                     .filter(Files::isRegularFile)
                     .filter(p -> !p.getFileName().toString().equals("module.toml"))
+                    .sorted(Comparator.comparing(p -> normalizedPath(moduleRoot.relativize(p))))
                     .collect(Collectors.toList());
 
             for (Path filePath : files) {
@@ -73,5 +80,9 @@ public class ResourceScanner {
         }
 
         return resources;
+    }
+
+    private static String normalizedPath(Path path) {
+        return path.normalize().toString().replace('\\', '/');
     }
 }

@@ -10,6 +10,9 @@ import cn.kycraft.lattice.resource.model.SourceResource;
 import cn.kycraft.lattice.resource.transformer.Transformer;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -20,6 +23,12 @@ import java.util.stream.Collectors;
 public class JsonMergeTransformer implements Transformer {
 
     private static final int PRIORITY = 100;
+
+    private static final Comparator<LoadedResource> SOURCE_ORDER = Comparator
+            .comparing((LoadedResource r) -> normalizedPath(r.source() == null ? null : r.source().relativePath()))
+            .thenComparing(r -> r.source() == null ? "" : r.source().category().getFolderName())
+            .thenComparing(r -> r.source() == null ? "" : String.valueOf(r.source().namespace()))
+            .thenComparing(r -> r.source() == null ? "" : normalizedPath(r.source().file().toPath().toAbsolutePath()));
 
     @Override
     public int getPriority() {
@@ -35,7 +44,7 @@ public class JsonMergeTransformer implements Transformer {
     @Override
     public Set<LoadedResource> transform(Set<LoadedResource> loadedResources) {
         List<LoadedResource> sorted = loadedResources.stream()
-                .sorted(Comparator.comparing(r -> r.source() != null ? r.source().file().getName() : ""))
+                .sorted(SOURCE_ORDER)
                 .collect(Collectors.toList());
 
         JsonObject merged = new JsonObject();
@@ -47,7 +56,7 @@ public class JsonMergeTransformer implements Transformer {
         }
 
         byte[] result = new GsonBuilder().setPrettyPrinting().create()
-                .toJson(merged)
+                .toJson(canonicalize(merged))
                 .getBytes(StandardCharsets.UTF_8);
         return Set.of(new LoadedResource(null, result));
     }
@@ -74,5 +83,31 @@ public class JsonMergeTransformer implements Transformer {
                 target.add(key, value);
             }
         }
+    }
+
+    private static JsonElement canonicalize(JsonElement element) {
+        if (element.isJsonObject()) {
+            JsonObject source = element.getAsJsonObject();
+            List<String> keys = new ArrayList<>(source.keySet());
+            Collections.sort(keys);
+            JsonObject sorted = new JsonObject();
+            for (String key : keys) {
+                sorted.add(key, canonicalize(source.get(key)));
+            }
+            return sorted;
+        }
+        if (element.isJsonArray()) {
+            JsonArray sorted = new JsonArray();
+            for (JsonElement item : element.getAsJsonArray()) {
+                sorted.add(canonicalize(item));
+            }
+            return sorted;
+        }
+        return element;
+    }
+
+    private static String normalizedPath(Path path) {
+        if (path == null) return "";
+        return path.normalize().toString().replace('\\', '/');
     }
 }
