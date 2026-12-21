@@ -65,11 +65,28 @@ The renderer reserves six texels per visible light first, then packs complete ma
 
 A 64³ volume mask takes 65,538 texels including its two-texel header. With one light, a 65,536-texel buffer yields the original spherical volume. A 65,544-texel buffer fits the entire mask and light. Spots revert to their original cones. Multiple carriages can share storage by reusing one `LightMask` instance.
 
-### Model and train window shadows
+### Terrain, model and train window shadows
 
-Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view assigns 512×512 shadow maps to the first four visible spots that request shadows and have positive intensity. Additional spots still illuminate surfaces and scatter light.
+Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view assigns 512×512 shadow maps to the first six visible spots that request shadows and have positive intensity. Additional spots still illuminate surfaces and scatter light.
 
-A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect both direct light and volumetric scattering.
+A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect direct light, scattering and extinction along the shaft.
+
+Terrain uses the occlusion shapes of occluding blocks in loaded client chunks. Stone stops the beam, slabs block their occupied half, and ordinary glass and short grass let light through. The shadow camera follows the lens, so a wall outside the player's view still blocks the beam. The same spotlight depth passes run with an Iris shader pack active.
+
+When separate spots represent a projected footprint and a visible shaft, enable shadows on both. These rainy-night captures toggle only the two low-beam shafts' shadow flags. The upper beam clears the wall in both views.
+
+| Low-beam shaft shadows off | Low-beam shaft shadows on |
+| --- | --- |
+| ![Low beams continue through the wall](images/world-lights/shaft-off.jpg) | ![Low beams stop while the high beam clears the wall](images/world-lights/shaft-on.jpg) |
+
+Spotlights lift dark texels in proportion to their scene color, compress intense incident light and use the remaining highlight headroom. This keeps dirt and grass distinguishable within a bright spot. Each pair below uses a fixed camera.
+
+| Scene | Previous rendering | Current rendering |
+| --- | --- | --- |
+| Dirt with shaders | ![Washed-out spot on dirt](images/world-lights/soil-before.jpg) | ![Dirt texture remains visible](images/world-lights/soil-after.jpg) |
+| Stone wall without shaders | ![Headlights illuminate the grass behind the wall](images/world-lights/wall-before.jpg) | ![Wall blocks the headlights](images/world-lights/wall-after.jpg) |
+
+These headlight examples use the [KuaYue](https://github.com/KuaYueTeam/KuaYue) DFH2 ([asset license](https://github.com/KuaYueTeam/KuaYue/blob/main/LICENSE-RESOURCES)). Shader-enabled captures use Complementary Unbound r5.9.3.
 
 The image below uses an unmasked spot behind one rotating `.bbmodel` face. Record it with `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)`.
 
@@ -154,7 +171,7 @@ The shader files are at `assets/lattice/shaders/core/lighting/world_lights.{json
 
 This is screen-depth dynamic lighting: it illuminates vanilla blocks and Lattice models that write to scene depth, reconstructing surface normals from neighboring depth samples.
 Scene color approximates surface albedo without separate PBR channels or indirect bounces. Translucent surfaces without separate depth and normals cannot receive independent shading.
-Spotlight casters include Lattice models and cached block meshes submitted to the shadow pass. Static vanilla chunks can receive shadows but do not cast them. An active Iris shader pack disables this shadow pass.
+Each shadowed spot searches loaded terrain outward from the emitter within a section-aligned cube up to 1,024 blocks across. Per frame each light tests up to 65,536 blocks and submits up to 8,192 occlusion boxes. Nearby terrain has priority when the budget runs out.
 These lights do not change vanilla block lighting values and do not affect mob spawning or game logic. When a shader pack is enabled, its depth and color conventions must be verified separately.
 
 By default, volumetric lights integrate across 24 steps at half resolution through a spherical medium with smooth radial density, extinction, and the Henyey–Greenstein phase function; the integration range is clamped to the visible scene depth along each ray and supports the camera being inside the medium. It is not a billboard.

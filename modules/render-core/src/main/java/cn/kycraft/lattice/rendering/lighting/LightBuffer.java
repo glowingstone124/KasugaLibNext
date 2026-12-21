@@ -94,14 +94,34 @@ public final class LightBuffer {
         Vector3f u = new Vector3f(start + 32, data);
         Vector3f v = new Vector3f(start + 48, data);
         Vector3f z = u.cross(v, new Vector3f()).mul(-Math.signum(data.getFloat(start + 60)));
-        float slope = Math.abs(data.getFloat(start + 60));
-        // One aperture-radius-slope behind the emitter: the truncated cone's boundary lines
-        // pass through this virtual apex, so the frustum covers the widened beam exactly.
-        float aperture = slope > 1e-6f ? data.getFloat(start + 80) / slope : 0f;
+        float aperture = apexDistance(data, start);
         return new Matrix4f(u.x, v.x, z.x, 0, u.y, v.y, z.y, 0, u.z, v.z, z.z, 0, 0, 0, 0, 1)
                 .translate(-(data.getFloat(start) + z.x * aperture),
                         -(data.getFloat(start + 4) + z.y * aperture),
                         -(data.getFloat(start + 8) + z.z * aperture));
+    }
+
+    /**
+     * Builds the square perspective projection paired with {@link #spotView}. The near
+     * plane starts at the lens and the far plane includes the scaled light range.
+     *
+     * @param data packed records from {@link #write}
+     * @param index zero-based spot record index
+     * @return projection from light space to clip space
+     */
+    public static Matrix4f spotProjection(ByteBuffer data, int index) {
+        int start = index * BYTES_PER_LIGHT;
+        float range = data.getFloat(start + 12);
+        float slope = Math.abs(data.getFloat(start + 60));
+        float aperture = apexDistance(data, start);
+        float near = Math.max(Math.min(.025f, range * .01f), aperture * .999f);
+        return new Matrix4f().perspective((float) (2 * Math.atan(slope)), 1, near, range + aperture);
+    }
+
+    // Traced backwards, the sides of the truncated cone meet one radius / slope behind the lens.
+    private static float apexDistance(ByteBuffer data, int start) {
+        float slope = Math.abs(data.getFloat(start + 60));
+        return slope > 1e-6f ? data.getFloat(start + 80) / slope : 0f;
     }
 
     /**

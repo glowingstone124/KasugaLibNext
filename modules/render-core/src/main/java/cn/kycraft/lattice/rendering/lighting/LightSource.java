@@ -42,7 +42,7 @@ import java.util.Objects;
  * @param mask optional projected spot mask or volumetric density field
  * @param surfaceLighting whether a spot or volumetric light also shades surfaces; {@code false}
  *        restricts it to volumetric scattering
- * @param shadows whether the spot requests model shadows
+ * @param shadows whether the spot requests terrain and model shadows
  * @param gaussianBeam apply a soft radial spot profile and spread the near-source scattering peak
  * @param rainDensity scattering/extinction per block at full rain strength
  */
@@ -81,7 +81,7 @@ public record LightSource(Type type, double x, double y, double z, float range,
                 density, anisotropy, innerAngle, outerAngle, 0, mask, true, shadows);
     }
 
-    /** Creates a shaped light with model shadows enabled for spotlights. */
+    /** Creates a shaped light with terrain and model shadows enabled for spotlights. */
     public LightSource(Type type, double x, double y, double z, float range, LightColor color,
                        float intensity, float width, float height, float yaw, float pitch,
                        boolean twoSided, float density, float anisotropy, float innerAngle, float outerAngle,
@@ -379,9 +379,10 @@ public record LightSource(Type type, double x, double y, double z, float range,
         public Builder mask(LightMask value) { mask = value; return this; }
 
         /**
-         * Requests two-sided model shadows on a spotlight. Enabled by default on spots.
+         * Requests shadows from loaded terrain, two-sided models and registered block meshes.
+         * Enabled by default on spots. Affects both direct light and volumetric scattering.
          *
-         * @param value whether to render model occlusion for this spot
+         * @param value whether to render occlusion for this spot
          * @return this builder
          */
         public Builder shadows(boolean value) { shadows = value; return this; }
