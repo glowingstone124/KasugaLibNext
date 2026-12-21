@@ -4,38 +4,58 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3dc;
 
 /**
- * Render-frame writer for one model instance's root transform.
+ * Render-frame writer for a model instance's root transform.
  *
- * <p>This is deliberately separate from {@link PoseDriver}: a root driver never advances animation
- * time or writes bones, morphs, materials, or IK. The owning host publishes logical root state on
- * its tick thread; {@link #sampleRoot(float)} only composes that state for the current frame.
+ * <p>Publish logical root state on the host tick thread and compose it for the current frame
+ * in {@link #sampleRoot(float)}. Use the independent {@link PoseDriver} for bone, morph,
+ * material and IK channels. The model's separate-driver sampling path evaluates the root
+ * before the internal pose.</p>
  */
 public interface RootTransformDriver extends AutoCloseable {
 
     /**
-     * The model instance this driver is currently allowed to write, or {@code null} for a stateless
-     * driver that has not attached yet. A driver owned by one instance cannot be installed on another.
+     * Reports the instance this driver is reserved for. A non-null owner restricts installation
+     * to that instance.
+     *
+     * @return the owner, or {@code null} when the driver declares no owner; the default returns {@code null}
+     * @see ModelInstance#setRootTransformDriver(RootTransformDriver)
      */
     default @Nullable ModelInstance owner() {
         return null;
     }
 
-    /** Writes this frame's root transform by interpolating with {@code partialTick}. */
+    /**
+     * Samples the published root state at the given interpolation fraction and writes the
+     * model root for this frame. Keep logical time and the internal animation pose unchanged.
+     *
+     * @param partialTick finite frame interpolation fraction provided by the host
+     */
     void sampleRoot(float partialTick);
 
     /**
-     * Optional world-space point used to sample lighting when the visual root is not a suitable
-     * light probe. Returning {@code null} keeps the normal root-position behavior.
+     * Supplies a lighting probe when light should be sampled away from the visual root.
+     *
+     * @return the probe in world coordinates, or {@code null} to use the normal root-position
+     *         behavior; the default returns {@code null}
      */
     default @Nullable Vector3dc worldLightPosition() {
         return null;
     }
 
-    /** Detaches this non-terminal driver from a model that is being destroyed or reloaded. */
+    /**
+     * Releases links to one instance when the model removes or replaces this driver, or
+     * when the model closes. Use this hook for model-specific cleanup and {@link #close()}
+     * for the driver's own lifetime.
+     *
+     * @param instance instance releasing this driver
+     */
     default void detach(ModelInstance instance) {
     }
 
-    /** Releases any driver-owned resources. The default implementation has none. */
+    /**
+     * Releases the driver's own resources at the end of its lifetime. The caller may close
+     * an owned driver separately from removing it from a model.
+     */
     @Override
     default void close() {
     }

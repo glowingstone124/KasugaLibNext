@@ -107,8 +107,8 @@ public class ModelInstance implements AutoCloseable {
     private PoseDriver poseDriver;
 
     /**
-     * Optional render-frame writer for the instance root. This is a separate ownership slot from
-     * {@link #poseDriver}; logical publishers advance root state, while render sampling only writes it.
+     * Render-frame writer installed in this instance's root slot, or {@code null} when the slot
+     * is empty. The internal pose driver occupies a separate slot.
      */
     @Nullable
     private RootTransformDriver rootTransformDriver;
@@ -207,7 +207,17 @@ public class ModelInstance implements AutoCloseable {
         this.poseDriver = poseDriver;
     }
 
-    /** Installs a root owner, rejecting a driver that already belongs to another instance. */
+    /**
+     * Installs a root writer independently of the internal pose driver. Reinstalling the same
+     * object leaves the slot unchanged. A replacement is installed before the previous driver's
+     * {@link RootTransformDriver#detach(ModelInstance) detach hook} runs, so a failure in that
+     * hook propagates after the slot has been updated. Close driver-owned resources separately
+     * when the driver's own lifetime ends.
+     *
+     * @param rootTransformDriver driver reserved for this instance or declaring no owner;
+     *                            {@code null} clears the slot
+     * @throws IllegalArgumentException if the driver declares a different instance as its owner
+     */
     public void setRootTransformDriver(@Nullable RootTransformDriver rootTransformDriver) {
         if (rootTransformDriver != null && rootTransformDriver.owner() != null
                 && rootTransformDriver.owner() != this) {
@@ -404,9 +414,13 @@ public class ModelInstance implements AutoCloseable {
     }
 
     /**
-     * Render-thread per-frame entry: forward to the attached {@link PoseDriver#sample(float)} so it can
-     * interpolate + flush the pose at frame rate. The backend calls this each frame (with {@code partialTick})
-     * before uploading to the GPU; {@link #update()} then flushes. No-op when no driver is attached.
+     * Samples the independent render drivers, root before internal pose. If a frame has already
+     * been prepared, this call consumes that sample. A manual host can follow sampling with
+     * {@link #update()} to flush the current state.
+     *
+     * @param partialTick finite interpolation fraction for a new frame sample
+     * @throws IllegalArgumentException if a new sample is requested with a non-finite fraction
+     * @see #sample(RenderSampleContext)
      */
     public void sample(float partialTick) {
         if (frameSamplePrepared) {
@@ -418,10 +432,12 @@ public class ModelInstance implements AutoCloseable {
     }
 
     /**
-     * Samples the committed target batch for one platform render frame.
+     * Consumes a prepared frame sample, or evaluates the installed render port for this frame.
+     * When the port is absent, the independent root and pose drivers are sampled in that order.
+     * A render port interpolates its committed batch without advancing logical playback.
      *
-     * <p>{@code interpolationAlpha} changes only the result between two committed logical outputs.
-     * It never advances animation time, controller state or playback instances.
+     * @param context frame identity, interpolation fraction and render-phase inputs
+     * @throws NullPointerException if the context is {@code null}
      */
     public void sample(RenderSampleContext context) {
         java.util.Objects.requireNonNull(context, "context");
