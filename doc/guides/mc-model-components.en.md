@@ -159,6 +159,8 @@ Spots and volumes accept `rain_density` (0–100 per block). The renderer interp
 
 Set `daylight_factor` (0–1, default 1) to the fraction of light intensity retained in full sun. For example, `"daylight_factor": 0.002` keeps a strong beam at 0.2% intensity outdoors at noon. The runtime adjusts intensity with weather, time of day and skylight at the light's world position. At night or inside a tunnel with zero skylight, the light returns to its authored `intensity`. Emissive lens materials stay independent of this setting.
 
+Set `visible_when_bone` to a skeleton bone name (for example, `"visible_when_bone": "marker_lenses"`). The light emits while that bone and its ancestors are visible on this instance. Hiding the bone releases the light; showing it mounts the light again. The separate `bone` field sets the spatial attachment.
+
 Inventory, held and dropped items use `McModelHandle.ofPreview` to render geometry and bones while reserving lights and particle emitters for world models.
 
 World model instances automatically install the light module, sample bone transforms after the existing post-physics attachment update, and reuse `WorldLights`. Lights follow the model's root position and bone animation; unloading, resource reload, destruction, and world changes clean up their effect handles. Legacy models without `lights` keep their existing path. See [World-Space Lights](world-lights.en.md) for surface lighting and volumetric range, occlusion, and limitations.

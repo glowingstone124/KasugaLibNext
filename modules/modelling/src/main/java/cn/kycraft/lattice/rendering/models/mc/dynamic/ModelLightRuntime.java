@@ -92,7 +92,7 @@ public final class ModelLightRuntime {
      *
      * @param skeleton skeleton supplying the pose and world origin
      * @param definition light settings in anchor-local coordinates
-     * @return a world light frame, or {@code null} when the anchor is unavailable or non-finite
+     * @return a world light frame, or {@code null} when the visibility bone is hidden or the anchor is unavailable or non-finite
      */
     public static LightFrame frame(SkeletonInstance skeleton, ModelComponents.LightDefinition definition) {
         return frame(skeleton, definition, null);
@@ -100,6 +100,7 @@ public final class ModelLightRuntime {
 
     private static LightFrame frame(SkeletonInstance skeleton, ModelComponents.LightDefinition definition,
                                     @Nullable ClientLevel level) {
+        if (definition.visibleWhenBone() != null && !skeleton.isBoneVisible(definition.visibleWhenBone())) return null;
         Vector3d origin = skeleton.getWorldOrigin();
         Transform local = skeleton.anchorTransformRelative(definition.anchorName(), origin);
         if (local == null || !local.transform().isFinite()) return null;
