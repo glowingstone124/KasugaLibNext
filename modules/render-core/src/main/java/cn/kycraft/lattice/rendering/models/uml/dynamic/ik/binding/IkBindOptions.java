@@ -11,11 +11,20 @@ public record IkBindOptions(
         /** 单位：无。有效 chain/group ID 的前缀；默认空串，只影响绑定结果的命名空间。 */
         String chainPrefix) {
 
+    /**
+     * 设置链和组的有效 ID 前缀。前缀按原样拼接，分隔符可包含在前缀中。
+     *
+     * @param chainPrefix 要拼接的前缀；{@code null} 使用空串
+     */
     public IkBindOptions {
         chainPrefix = chainPrefix == null ? "" : chainPrefix;
     }
 
-    /** 单位：无。默认空前缀。 */
+    /**
+     * 返回默认绑定选项。
+     *
+     * @return 有效 ID 使用空前缀的选项
+     */
     public static IkBindOptions defaults() {
         return new IkBindOptions("");
     }

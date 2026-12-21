@@ -50,7 +50,13 @@ public record IkBindResult(
         }
     }
 
-    /** 单位：无。成功结果只能携带一个 rig 和零条 ERROR。 */
+    /**
+     * 创建包含绑定骨架且诊断列表为空的成功结果。
+     *
+     * @param rig 已绑定的骨架
+     * @return 成功结果
+     * @throws IllegalArgumentException 若 {@code rig} 为 null
+     */
     public static IkBindResult success(BoundIkRig rig) {
         if (rig == null) {
             throw new IllegalArgumentException("successful rig must not be null");
@@ -58,7 +64,13 @@ public record IkBindResult(
         return new IkBindResult(Optional.of(rig), List.of());
     }
 
-    /** 单位：无。失败结果只携带诊断，不携带半成品 rig。 */
+    /**
+     * 创建包含一条错误诊断的失败结果。
+     *
+     * @param diagnostic 严重度为 {@code ERROR} 的诊断
+     * @return 未绑定骨架的失败结果
+     * @throws IllegalArgumentException 若诊断为 null 或严重度不是 {@code ERROR}
+     */
     public static IkBindResult failure(IkDiagnostic diagnostic) {
         if (diagnostic == null) {
             throw new IllegalArgumentException("failure diagnostic must not be null");
@@ -66,7 +78,11 @@ public record IkBindResult(
         return new IkBindResult(Optional.empty(), List.of(diagnostic));
     }
 
-    /** 单位：无。是否存在可用绑定结果。 */
+    /**
+     * 检查是否存在可用的绑定结果。
+     *
+     * @return 存在绑定骨架时为 {@code true}
+     */
     public boolean isSuccess() {
         return rig.isPresent();
     }
