@@ -27,6 +27,16 @@ Path patterns support recursive wildcards and exclusions. Press F3 + T to reload
 | MMD | .mmd.zip | PMX models and motion assets |
 | FMT | .mtb, .fmtb, .bob, .beo, .fmf | FMT model assets |
 
+### Sharing a Blockbench texture between metal and glass
+
+Give metal and glass separate UV regions. The loader maps each cube or mesh face's UV bounds to pixels in the decoded image. Regions containing only opaque and fully transparent pixels use a depth-writing cutout material. Regions containing partial alpha retain blending. Wrapped or degenerate UVs keep the original material. Both materials share the same texture and atlas location.
+
+The [KuaYue](https://github.com/KuaYueTeam/KuaYue) 25K coupler ([asset license](https://github.com/KuaYueTeam/KuaYue/blob/main/LICENSE-RESOURCES)) shares one sheet between the beam and its details. Both views use Complementary Unbound r5.9.3.
+
+| Blending the whole sheet | Selecting coverage per face |
+| --- | --- |
+| ![Locomotive visible through the beam](images/modelling/coupler-sheet.jpg) | ![Beam and bolts occlude the background](images/modelling/coupler-faces.jpg) |
+
 ## Create a client instance
 
 Resolve the model and create its instance after resource reload. This shows the basic call order; see [PipelineRegistry](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.models.mc.registry.PipelineRegistry) and [ModelPipeLine](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.models.uml.dynamic.ModelPipeLine) for options and lifecycle constraints.

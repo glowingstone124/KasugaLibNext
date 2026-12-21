@@ -27,6 +27,16 @@ Modelling 为 Minecraft 客户端提供多格式模型加载、动画实例、�
 | MMD | .mmd.zip | PMX 模型和动作资源 |
 | FMT | .mtb、.fmtb、.bob、.beo、.fmf | FMT 模型资源 |
 
+### 在同一张 Blockbench 贴图上放置金属和玻璃
+
+让金属面和玻璃面各自使用独立的 UV 区域。加载器会把每个立方体面和网格面的 UV 边界换算成实际像素范围。只含实色与全透明像素的区域使用写入深度的裁剪材质，包含半透明像素的区域保留混合。跨越贴图边界或退化的 UV 沿用原材质。两种材质共享贴图和图集位置。
+
+下图使用 [跨越](https://github.com/KuaYueTeam/KuaYue) 的 25K 车钩（[资源许可](https://github.com/KuaYueTeam/KuaYue/blob/main/LICENSE-RESOURCES)）和 Complementary Unbound r5.9.3。横梁与细节共用贴图，按面判断后横梁会遮住后方的机车。
+
+| 整张贴图按半透明绘制 | 按面判断透明度 |
+| --- | --- |
+| ![横梁透出后方机车](images/modelling/coupler-sheet.jpg) | ![横梁和螺栓正常遮挡背景](images/modelling/coupler-faces.jpg) |
+
 ## 创建客户端实例
 
 在资源重载完成后，解析模型并创建实例。以下片段展示基本调用顺序；更多选项和生命周期约束见 [PipelineRegistry](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.mc.registry.PipelineRegistry) 与 [ModelPipeLine](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.uml.dynamic.ModelPipeLine)。
