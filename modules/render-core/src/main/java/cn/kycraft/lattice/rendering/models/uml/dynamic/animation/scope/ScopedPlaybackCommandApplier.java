@@ -4,11 +4,12 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Standard command applier for a Scope-owned playback graph.
+ * Standard command applier for an animation scope's playback graph.
  *
  * <p>Definitions supply each clip's source window and default boundary policy. Commands may
- * override placement start and speed when starting a root or child playback. The applier stages
- * the complete registry and restores it when a logical step aborts.
+ * override placement start and speed when starting a root or child playback. Each
+ * {@linkplain #begin() command stage} checkpoints the registry before applying changes and
+ * restores it if the open stage is discarded.
  */
 public final class ScopedPlaybackCommandApplier implements PlaybackCommandApplier {
 
@@ -60,9 +61,10 @@ public final class ScopedPlaybackCommandApplier implements PlaybackCommandApplie
     }
 
     /**
-     * Takes a registry checkpoint. Stage operations modify the port immediately;
-     * discard restores the checkpoint, while commit keeps the changes. The port
-     * must support both snapshots and restoration to use rollback.
+     * Takes a registry checkpoint. Stage operations modify the port immediately so later
+     * commands can see those changes. Discarding an open stage restores the checkpoint;
+     * committing the stage keeps the changes. Use a port that supports both snapshots and
+     * restoration to enable rollback.
      *
      * @return a stage that rejects further commands after commit or discard
      * @throws UnsupportedOperationException if the port does not support snapshots
