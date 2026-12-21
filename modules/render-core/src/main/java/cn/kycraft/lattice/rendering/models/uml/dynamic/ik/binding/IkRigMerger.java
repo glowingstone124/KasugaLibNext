@@ -5,10 +5,25 @@ import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.*;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.compat.IkCompatibilityProfile;
 import cn.kycraft.lattice.rendering.models.uml.structure.skeleton.*;
 
-/** Constructor-time union; existing legacy order is retained and injected chains follow it. */
+/** Combines bound IK rigs in mount order during skeleton construction. */
 public final class IkRigMerger {
     private IkRigMerger() {}
 
+    /**
+     * Builds a combined rig with the existing chains first and the injected chains after them.
+     * Each chain keeps its effective ID and bound bones. Diamond groups refer to those effective
+     * chain IDs and take the prefix of their first branch. For ordinary chains, a bone target
+     * driven by another chain must depend on an earlier chain in this order. Legacy-profile
+     * chains retain their shared-driver and target-dependency exemptions with other legacy chains.
+     *
+     * @param skeleton skeleton instance to which both rigs are bound
+     * @param legacy existing rig, or {@code null} for the first mount
+     * @param injected rig to append, or {@code null} to build from the existing rig alone
+     * @return a new combined rig, or {@code null} when both inputs are {@code null}
+     * @throws IllegalArgumentException if a rig belongs to another skeleton, identifiers or
+     *         drivers conflict, or diamond branches or chain target dependencies are invalid
+     * @see Skeleton#addIkRig(BoundIkRig)
+     */
     public static BoundIkRig merge(Skeleton skeleton, BoundIkRig legacy, BoundIkRig injected) {
         List<BoundIkRig> rigs = new ArrayList<>();
         if (legacy != null) rigs.add(legacy);
