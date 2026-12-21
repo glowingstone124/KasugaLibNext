@@ -99,12 +99,20 @@ public final class ManagedAnimationScope implements AnimationScope {
         return playbackPort;
     }
 
-    /** Returns the narrow target-sampling endpoint exposed to a platform render adapter. */
+    /**
+     * Exposes target sampling separately from advancing logical time.
+     *
+     * @return the render endpoint that samples the latest completed target batch
+     */
     public AnimationRenderPort renderPort() {
         return targets;
     }
 
-    /** Reads the last committed revision without resolving playback state for a full view. */
+    /**
+     * Reads the revision without resolving playback state for a full view.
+     *
+     * @return the last committed revision, or zero before the first publication
+     */
     public synchronized long currentRevision() {
         return publisher.currentRevision();
     }
