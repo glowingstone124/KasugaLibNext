@@ -1224,11 +1224,15 @@ public class SkeletonInstance implements AutoCloseable {
     }
 
     /**
-     * Computes the current world transform of a skeleton anchor, following the
-     * same linear-blend rule as skinned vertices: the anchor's authored
-     * transform is deformed by the weighted bind-to-current deltas of its
-     * bound bones. Returns {@code null} when no anchor of that name exists or
-     * none of its bones have been evaluated yet.
+     * Samples an anchor in world space from the current anchor definition and the last
+     * evaluated bone pose. The anchor's bind transform follows the weighted blend of its
+     * bones' {@code current * inverseBind} matrices. Use
+     * {@link #anchorTransformRelative(String, Vector3d)} for precise placement near a
+     * camera or another floating origin.
+     *
+     * @param anchorName exact authored anchor name
+     * @return a new world-space transform, or {@code null} if the name is unknown or none
+     *         of the bound bones has both a bind transform and an evaluated pose
      */
     @Nullable
     public Transform anchorTransform(String anchorName) {
@@ -1241,7 +1245,20 @@ public class SkeletonInstance implements AutoCloseable {
         return new Transform().set(blended);
     }
 
-    /** Evaluated anchor relative to a double world origin, suitable for camera-relative rendering. */
+    /**
+     * Samples the evaluated anchor with its translation relative to a supplied world origin.
+     * The origin offset is computed in double precision before it is stored in the returned
+     * transform. Use floating-origin poses and a nearby origin to preserve fine placement at
+     * large world coordinates.
+     *
+     * @param anchorName exact authored anchor name
+     * @param origin finite world-space point to use as the translation origin
+     * @return a new origin-relative transform with the evaluated orientation and scale, or
+     *         {@code null} if the name is unknown or none of the bound bones is ready
+     * @throws IllegalArgumentException if an origin coordinate is not finite
+     * @throws NullPointerException if the origin is {@code null}
+     * @see #anchorTransform(String)
+     */
     @Nullable
     public Transform anchorTransformRelative(String anchorName, Vector3d origin) {
         Objects.requireNonNull(origin, "origin");

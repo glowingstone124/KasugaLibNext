@@ -539,10 +539,18 @@ public class ModelInstance implements AutoCloseable {
     }
 
     /**
-     * Binds a display sub-object to a skeleton anchor (e.g. a held item
-     * following a hand anchor). The anchor module invokes the callback with the
-     * anchor's current world transform after every tick; {@code null} once the
-     * anchor no longer resolves.
+     * Registers a callback and requests a pose update for this instance. The callback runs in
+     * the anchor stage, using the evaluated world transform or {@code null} while an anchor
+     * cannot be resolved. Registering the same callback object again for the same name retains
+     * one registration; the same object can listen to several names.
+     *
+     * @param anchorName exact authored name to follow; registration can precede resolution
+     * @param attachment callback to invoke during anchor evaluation
+     * @return {@code true} when the anchor stage is installed, including an existing registration,
+     *         or {@code false} when the stage is unavailable
+     * @throws NullPointerException if the installed stage receives a null name or callback
+     * @see AnchorModule.Attachment#accept(Transform)
+     * @see #detachFromAnchor(String, AnchorModule.Attachment)
      */
     public boolean attachToAnchor(String anchorName, AnchorModule.Attachment attachment) {
         AnchorModule anchors = tickLoop.module(ModelTickLoop.SLOT_ANCHOR, AnchorModule.class);
@@ -552,13 +560,27 @@ public class ModelInstance implements AutoCloseable {
         return true;
     }
 
-    /** Detaches a callback previously installed by {@link #attachToAnchor}. */
+    /**
+     * Removes the registration for one name and callback object, keeping any registrations
+     * for other names. Closing the model instance releases the registrations in its
+     * installed anchor stage.
+     *
+     * @param anchorName name used to install the callback
+     * @param attachment the same callback object that was registered
+     * @return whether this name and callback pair was removed
+     */
     public boolean detachFromAnchor(String anchorName, AnchorModule.Attachment attachment) {
         AnchorModule anchors = tickLoop.module(ModelTickLoop.SLOT_ANCHOR, AnchorModule.class);
         return anchors != null && anchors.detach(anchorName, attachment);
     }
 
-    /** Computes a skeleton anchor's current world transform without waiting for the next tick. */
+    /**
+     * Reads an anchor from the last evaluated skeleton pose without advancing the instance.
+     *
+     * @param anchorName exact authored anchor name
+     * @return a new world-space transform, or {@code null} if the anchor is unresolved
+     * @see SkeletonInstance#anchorTransformRelative(String, org.joml.Vector3d)
+     */
     @Nullable
     public Transform anchorTransform(String anchorName) {
         return skeletonInstance.anchorTransform(anchorName);
