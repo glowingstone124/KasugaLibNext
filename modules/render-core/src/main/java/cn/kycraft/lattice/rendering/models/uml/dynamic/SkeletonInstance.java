@@ -177,15 +177,56 @@ public class SkeletonInstance implements AutoCloseable {
     private boolean lastFullUpdate;
     private long version;
 
+    /**
+     * Creates and initially evaluates a pose using the skeleton's mounted IK rig and
+     * {@linkplain IkSolverRegistry#defaults() the default solver registry}.
+     *
+     * @param instance owning model instance
+     * @param skeleton skeleton whose bone layout and mounted rig are used
+     * @param transform parent transform of the root bone, retained by reference;
+     *                  {@code null} creates an identity transform
+     * @param data optional per-instance data, retained by reference
+     * @throws IllegalArgumentException if the mounted rig requires an algorithm outside the default registry
+     */
     public SkeletonInstance(ModelInstance instance, Skeleton skeleton, @Nullable Transform transform, @Nullable SkeletonInstanceData data) {
         this(instance,skeleton,transform,data,skeleton.getIkRig(),IkSolverRegistry.defaults());
     }
 
+    /**
+     * Creates and initially evaluates a pose using the skeleton's mounted IK rig and
+     * a caller-supplied solver registry.
+     *
+     * @param instance owning model instance
+     * @param skeleton skeleton whose bone layout and mounted rig are used
+     * @param transform parent transform of the root bone, retained by reference;
+     *                  {@code null} creates an identity transform
+     * @param data optional per-instance data, retained by reference
+     * @param solvers registry providing the algorithms selected by the mounted rig
+     * @throws IllegalArgumentException if the mounted rig requires an algorithm outside the registry
+     */
     public SkeletonInstance(ModelInstance instance, Skeleton skeleton, @Nullable Transform transform,
             @Nullable SkeletonInstanceData data, IkSolverRegistry solvers) {
         this(instance,skeleton,transform,data,skeleton.getIkRig(),solvers);
     }
 
+    /**
+     * Creates and initially evaluates a pose, using the mounted rig when present or the supplied
+     * rig otherwise. Use {@link Skeleton#addIkRig(BoundIkRig)} to combine rigs before creating
+     * instances. The instance captures the selected binding, creates its own solver runtime
+     * when a rig is selected, and releases that runtime through {@link #close()}.
+     *
+     * @param instance owning model instance
+     * @param skeleton skeleton whose bone layout and mounted rig are used
+     * @param transform parent transform of the root bone, retained by reference;
+     *                  {@code null} creates an identity transform
+     * @param data optional per-instance data, retained by reference
+     * @param rig optional rig bound to this skeleton; when a rig is already mounted, pass that exact
+     *            binding or {@code null} to use it
+     * @param solvers registry providing the algorithms selected by the effective rig
+     * @throws IllegalArgumentException if both rigs are present and are different objects, or an
+     *         algorithm required by the selected rig is absent from the registry
+     * @see IkRuntime#create(BoundIkRig, IkSolverRegistry)
+     */
     public SkeletonInstance(ModelInstance instance, Skeleton skeleton, @Nullable Transform transform,
             @Nullable SkeletonInstanceData data, @Nullable BoundIkRig rig, IkSolverRegistry solvers) {
         this.modelInstance = instance;
