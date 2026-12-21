@@ -21,17 +21,33 @@ public final class IkAssetParser {
     private IkAssetParser() {
     }
 
-    /** 单位：无。使用模块默认 8 MiB / 64 层选项解析 JSON 文本。 */
+    /**
+     * 使用模块默认 8 MiB / 64 层选项解析 JSON 文本。
+     *
+     * @param json 要解析的 JSON 文本（大小以 UTF-8 字节计）
+     * @return 成功时包含 IK 资产定义，失败时包含错误诊断
+     */
     public static IkParseResult parse(String json) {
         return parse(json, IkParseOptions.defaults());
     }
 
-    /** 单位：无。使用模块默认 8 MiB / 64 层选项解析 UTF-8 字节。 */
+    /**
+     * 使用模块默认 8 MiB / 64 层选项解析 UTF-8 字节。
+     *
+     * @param utf8 要解析的 UTF-8 字节
+     * @return 成功时包含 IK 资产定义，失败时包含错误诊断
+     */
     public static IkParseResult parse(byte[] utf8) {
         return parse(utf8, IkParseOptions.defaults());
     }
 
-    /** 单位：无。严格解析 JSON 文本；null 输入或选项返回分类诊断而不是抛出。 */
+    /**
+     * 严格解析 JSON 文本；null 输入或选项返回分类诊断而不是抛出。
+     *
+     * @param json 要解析的 JSON 文本（大小以 UTF-8 字节计）
+     * @param options 本次解析使用的字节数及嵌套层级限制
+     * @return 成功时包含 IK 资产定义，失败时包含错误诊断
+     */
     public static IkParseResult parse(String json, IkParseOptions options) {
         if (options == null) {
             return failure(IkDiagnostic.Code.INVALID_VALUE, "$", "parse options must not be null");
@@ -59,7 +75,13 @@ public final class IkAssetParser {
         }
     }
 
-    /** 单位：无。严格 UTF-8 解码后再解析；畸形/不可映射字节不替换，返回 INVALID_UTF8。 */
+    /**
+     * 严格 UTF-8 解码后再解析；畸形/不可映射字节不替换，返回 INVALID_UTF8。
+     *
+     * @param utf8 要解析的 UTF-8 字节
+     * @param options 本次解析使用的字节数及嵌套层级限制
+     * @return 成功时包含 IK 资产定义，失败时包含错误诊断
+     */
     public static IkParseResult parse(byte[] utf8, IkParseOptions options) {
         if (options == null) {
             return failure(IkDiagnostic.Code.INVALID_VALUE, "$", "parse options must not be null");
