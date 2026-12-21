@@ -1,8 +1,8 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.ik.codec;
 
 /**
- * 一次内容解码的结构化诊断。JSON 解析、绑定和运行时会共享同一分类语言，因此本类型不是 JSON 专用：
- * severity 表达是否阻断成功值，code 是稳定分类，path 是 JSONPath 风格的位置（根为 {@code $}）。
+ * IK 资产解析、骨架绑定和运行时共用的结构化诊断。{@link #severity()} 标记诊断级别，
+ * {@link #code()} 提供机器可读分类，{@link #path()} 指向相关位置。
  *
  * <p>构造后不可变；字符串字段不允许为 null，message 不允许为空白。parser 保证所有预期错误都返回
  * ERROR 诊断而不是抛出未分类异常；后续 binder/runtime 可以复用 WARNING 表达非阻断问题。</p>
@@ -10,13 +10,22 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.ik.codec;
 public record IkDiagnostic(
         /** 单位：无。ERROR 表示结果不可用；WARNING 表示仍可继续但调用方应关注。 */
         Severity severity,
-        /** 单位：无。稳定的机器可读分类，不在小版本内重新命名。 */
+        /** 单位：无。机器可读分类。 */
         Code code,
         /** 单位：无。JSONPath 风格位置；根节点为 {@code $}。 */
         String path,
-        /** 单位：无。面向调用方的简短说明，不拼接可变上下文之外的敏感内容。 */
+        /** 单位：无。面向调用方的简短说明。 */
         String message) {
 
+    /**
+     * 创建结构化诊断。
+     *
+     * @param severity 诊断级别
+     * @param code 供调用方识别问题类型的分类
+     * @param path 问题位置，通常使用 JSONPath 风格，根节点为 {@code $}
+     * @param message 面向读者的非空白说明
+     * @throws IllegalArgumentException 若任一参数为 {@code null} 或说明为空白
+     */
     public IkDiagnostic {
         if (severity == null) {
             throw new IllegalArgumentException("diagnostic severity must not be null");
@@ -34,7 +43,9 @@ public record IkDiagnostic(
 
     /** 诊断级别。只有 ERROR 会阻止 parse 返回定义。 */
     public enum Severity {
+        /** 解析或绑定的阻断错误，也用于标记运行时错误。 */
         ERROR,
+        /** 非阻断问题，例如绑定时发现球关节允许到达万向节锁位置。 */
         WARNING
     }
 
