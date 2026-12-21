@@ -17,15 +17,23 @@ import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.TargetDefinition;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ik.TargetMode;
 
 /**
- * 从链定义与当前任务推导所需的 {@link IkCapability}。binder 和 runtime 共用同一推导，
- * 避免绑定与运行时对“支持什么”给出不同答案。缺少任一所需能力都必须显式拒绝。
+ * 从 IK 链与任务推导所需的 {@link IkCapability}。绑定时用目标定义，运行时用当前任务输入。
+ * 可将推导结果与 {@link IkSolverRegistry#capabilitiesOf(String)} 的注册快照比较，
+ * 确认求解器是否覆盖所需能力。
  */
 public final class IkCapabilityRequirements {
 
     private IkCapabilityRequirements() {
     }
 
-    /** 单位：无。链形态 + 定义目标的完整需求（binding 阶段使用）。 */
+    /**
+     * 推导绑定阶段所需的链和任务能力。任务能力来自目标定义中的 mask 和权重，
+     * {@link TargetMode#LEGACY_DIRECTION} 还会加入 {@link IkCapability#LEGACY_DIRECTION}。
+     *
+     * @param chain 待绑定的链定义
+     * @param target 该链引用的目标定义
+     * @return 链和目标所需能力的独立、可修改集合
+     */
     public static Set<IkCapability> forChainTarget(ChainDefinition chain, TargetDefinition target) {
         EnumSet<IkCapability> required = EnumSet.noneOf(IkCapability.class);
         required.addAll(forChain(chain));
@@ -33,7 +41,16 @@ public final class IkCapabilityRequirements {
         return required;
     }
 
-    /** 单位：无。链形态 + 运行时输入 mask/weights 的需求（mutator/evaluate 阶段使用）。 */
+    /**
+     * 把当前任务输入的能力需求与链的结构需求合并。
+     * 用于设置运行时目标或求解前核对当前任务。
+     *
+     * @param chain 当前已绑定链的定义
+     * @param mask 当前任务启用的位置轴和朝向误差轴
+     * @param weights 当前任务的位置权重和朝向权重
+     * @return 链和当前任务所需能力的独立、可修改集合
+     * @see #forInput(IkTaskMask, IkTaskWeights)
+     */
     public static Set<IkCapability> forChainInput(ChainDefinition chain, IkTaskMask mask, IkTaskWeights weights) {
         EnumSet<IkCapability> required = EnumSet.noneOf(IkCapability.class);
         required.addAll(forChain(chain));
@@ -41,12 +58,27 @@ public final class IkCapabilityRequirements {
         return required;
     }
 
-    /** 单位：无。只根据 mask/weights 推导任务能力。 */
+    /**
+     * 仅按当前任务的轴开关和权重推导能力。通道至少启用一轴且对应权重大于零时参与推导：
+     * 位置通道需要 {@link IkCapability#POSITION}，其中仅启用一或两轴时还需要
+     * {@link IkCapability#PARTIAL_POSITION_MASK}；朝向通道需要 {@link IkCapability#COUPLED_POSE}。
+     *
+     * @param mask 任务启用的位置轴和朝向误差轴
+     * @param weights 任务的位置权重和朝向权重
+     * @return 当前任务所需能力的独立、可修改集合；两通道都未激活时为空
+     */
     public static Set<IkCapability> forInput(IkTaskMask mask, IkTaskWeights weights) {
         return forTask(null, mask, weights);
     }
 
-    /** 单位：无。链形态（joint/terminal/offset/reference/frame）的完整需求。 */
+    /**
+     * 汇总链节与末端关节的结构能力。对显式逐轴自由度使用实际活动轴推导关节能力，
+     * 对预设关节使用该类型的能力。独立末端关节、活动平移轴、BIND 参考、非恒等关节帧
+     * 以及非恒等末端偏移各会加入相应能力。
+     *
+     * @param chain 待检查的链定义
+     * @return 链结构所需能力的独立、可修改集合
+     */
     public static Set<IkCapability> forChain(ChainDefinition chain) {
         EnumSet<IkCapability> required = EnumSet.noneOf(IkCapability.class);
         for (JointDefinition link : chain.links()) {
