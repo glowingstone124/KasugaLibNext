@@ -17,6 +17,7 @@ uniform sampler2D SolidShadow;
 uniform sampler2D FirstShadow;
 uniform sampler2D SecondShadow;
 uniform ivec4 ShadowLights;
+uniform ivec2 ExtraShadowLights;
 in vec2 texCoord;
 out vec4 fragColor;
 
@@ -108,6 +109,9 @@ LightShape readShape(int base, bool spot, int address, vec4 extra) {
         for (int i = 0; i < 4; ++i) {
             if (ShadowLights[i] == base / 6) shape.shadow = i;
         }
+        for (int i = 0; i < 2; ++i) {
+            if (ExtraShadowLights[i] == base / 6) shape.shadow = i + 4;
+        }
     }
     if (!spot && address == 0) return shape;
     vec4 u = texelFetch(LightSampler, base + 2);
@@ -184,23 +188,31 @@ float shadowTap(ivec2 pixel, float z) {
     return (1.0 - first.y) * (z > second.x ? 1.0 - second.y : 1.0);
 }
 
-float visibility(LightShape shape, vec3 local, bool filterSurface) {
+float visibility(LightShape shape, vec3 local, vec3 normal, float depthError, bool filterSurface) {
     if (shape.shadow < 0) return 1.0;
-    int side = textureSize(SolidShadow, 0).x / 2;
-    ivec2 origin = ivec2(shape.shadow % 2, shape.shadow / 2) * side;
+    int side = textureSize(SolidShadow, 0).y / 2;
+    ivec2 origin = ivec2(shape.shadow % 3, shape.shadow / 3) * side;
     // The shadow camera sits at the truncated cone's virtual apex, so receivers in the
     // widened beam project inside the atlas and depths compare apex-relative distance.
     vec2 uv = 0.5 + 0.5 * local.xy / (shape.baseRadius + local.z * shape.slopes.y);
     vec2 point = clamp(uv * float(side) - 0.5, vec2(0.0), vec2(float(side - 1)));
     float depth = local.z + (shape.slopes.y > 0.0 ? shape.baseRadius / shape.slopes.y : 0.0);
-    // Half-float quantization and the projected footprint of one texel.
-    float z = depth - max(0.002, depth * (0.001 + 2.0 * shape.slopes.y / float(side)));
+    // Allow for half-float depth quantization.
+    float z = depth - max(0.002, depth * 0.001);
     if (!filterSurface) return shadowTap(origin + ivec2(point + 0.5), z);
     ivec2 a = min(ivec2(point), ivec2(side - 2));
     vec2 f = point - vec2(a);
     a += origin;
-    return mix(mix(shadowTap(a, z), shadowTap(a + ivec2(1, 0), z), f.x),
-               mix(shadowTap(a + ivec2(0, 1), z), shadowTap(a + ivec2(1, 1), z), f.x), f.y);
+    // At grazing angles neighboring taps on the same rail can be many centimeters
+    // apart in light space. Compare each tap against its point on the receiver plane.
+    vec3 n = normal * shape.basis;
+    float incidence = max(0.005, -dot(n, vec3(local.xy / depth, 1.0)));
+    vec2 slope = clamp(n.xy * (2.0 * depth * shape.slopes.y / (float(side) * incidence)), -0.5, 0.5);
+    // A small error along the eye ray becomes much larger along a grazing beam.
+    // Bound the correction so a block in front of the receiver still casts a shadow.
+    z -= dot(slope, f) + min(0.5, depthError / incidence);
+    return mix(mix(shadowTap(a, z), shadowTap(a + ivec2(1, 0), z + slope.x), f.x),
+               mix(shadowTap(a + ivec2(0, 1), z + slope.y), shadowTap(a + ivec2(1, 1), z + slope.x + slope.y), f.x), f.y);
 }
 
 // Intersect the ray with the square pyramid enclosing the cone. Even a narrow shaft
@@ -272,6 +284,8 @@ vec4 volume(vec3 origin, vec3 ray, float sceneDistance, vec4 center, vec4 radian
         vec3 local = localOrigin + localRay * distanceAlongRay;
         float weight = shapeWeight(shape, local, center.w);
         if (weight <= 0.0) continue;
+        weight *= visibility(shape, local, vec3(0.0), 0.0, false);
+        if (weight <= 0.0) continue;
         vec3 toLight = -offset - ray * distanceAlongRay;
         float d2 = dot(toLight, toLight);
         float radial = max(0.0, 1.0 - d2 * inverseRangeSquared);
@@ -280,7 +294,7 @@ vec4 volume(vec3 origin, vec3 ray, float sceneDistance, vec4 center, vec4 radian
         float segmentTransmittance = exp(-extinction);
         float cosine = dot(toLight, ray) * inversesqrt(max(d2, 1e-8));
         float phaseBase = max(0.01, 1.0 + g2 - 2.0 * anisotropy * cosine);
-        scattered += visibility(shape, local, false) * transmittance * (1.0 - segmentTransmittance) * falloff
+        scattered += transmittance * (1.0 - segmentTransmittance) * falloff
                 * inversesqrt(phaseBase) / (phaseBase * (softeningSquared + d2));
         transmittance *= segmentTransmittance;
         opticalDepth += extinction;
@@ -315,17 +329,35 @@ vec4 reconstructVolume(float depth, vec3 position) {
     return weights > 0.00001 ? sum / weights : vec4(0.0, 0.0, 0.0, -1.0);
 }
 
+float peak(vec3 rgb) {
+    return max(rgb.r, max(rgb.g, rgb.b));
+}
+
+// The input is already shaded. Lift dark texels proportionally, so that dirt, grass and
+// mortar keep their local contrast and hue even when all three channels are below middle grey.
+vec3 projectedLight(vec3 scene, vec3 linearScene, vec3 irradiance) {
+    vec3 reflectance = max(linearScene, scene * 0.16);
+    // Roll off the incident light before modulation. A nearby, high-candela spot must still
+    // distinguish two neighboring texels. Use a common RGB gain to preserve the light's tint.
+    vec3 incoming = irradiance / (1.0 + peak(irradiance) / 40.0);
+    vec3 reflected = reflectance * incoming;
+    return reflected / (1.0 + peak(reflected));
+}
+
 void main() {
     vec4 scene = texture(SceneSampler, texCoord);
     float depth = texture(DepthSampler, texCoord).r;
     bool surface = VolumeMode != 1 && depth < 0.999999;
     vec3 position = positionAt(texCoord, depth);
     vec3 normal = surface ? surfaceNormal(position) : vec3(0.0);
+    // Project a few units of 24-bit depth precision onto the receiving plane.
+    float depthError = abs(dot(normal, position) * InverseViewProjection[2].w) * length(position) * 3e-7;
     vec3 origin = positionAt(texCoord, 0.0);
     vec3 segment = position - origin;
     float sceneDistance = length(segment);
     vec3 ray = segment / max(sceneDistance, 0.0001);
     vec3 irradiance = vec3(0.0);
+    vec3 spots = vec3(0.0);
     vec3 scattering = vec3(0.0);
     float opticalDepth = 0.0;
     bool integrate = true;
@@ -389,8 +421,10 @@ void main() {
             vec3 delta = position - center.xyz;
             vec3 local = delta * shape.basis;
             float weight = shapeWeight(shape, local, center.w);
-            if (weight > 0.0) weight *= visibility(shape, local, true);
-            irradiance += radiance.rgb * radiance.a * weight * diffuse(-delta, normal, center.w);
+            if (weight > 0.0) weight *= visibility(shape, local, normal, depthError, true);
+            vec3 direct = radiance.rgb * radiance.a * weight * diffuse(-delta, normal, center.w);
+            if (type == 3) spots += direct;
+            else irradiance += direct;
         }
         float density = mix(settings.z, extra.w, RainLevel);
         if (integrate && density > 0.0) {
@@ -403,9 +437,9 @@ void main() {
         fragColor = vec4(scattering, opticalDepth);
         return;
     }
-    // Scene color is a screen-space albedo estimate; material G-buffer data is not required.
     vec3 linearScene = pow(max(scene.rgb, vec3(0.0)), vec3(2.2));
     vec3 lit = linearScene + max(linearScene, vec3(0.02)) * irradiance;
+    if (peak(spots) > 0.0) lit += max(1.0 - lit, vec3(0.0)) * projectedLight(scene.rgb, linearScene, spots);
     lit = lit * exp(-opticalDepth) + scattering;
     fragColor = vec4(pow(max(lit, vec3(0.0)), vec3(1.0 / 2.2)), scene.a);
 }

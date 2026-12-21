@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.rendering.lighting;
 
+import org.joml.FrustumIntersection;
 import org.joml.Matrix4d;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -9,6 +10,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LightBufferSpotViewTest {
     private static ByteBuffer pack(LightSource light) {
@@ -35,6 +38,18 @@ class LightBufferSpotViewTest {
         assertPosition(view, 1, 2, 3, 0, 0, 0);
         // Behind the light maps to positive view-space z.
         assertPosition(view, 1, 2, 2, 0, 0, 1);
+    }
+
+    @Test void projectionCoversTheWidenedRimAndExcludesTheLampHousing() {
+        LightSource light = LightSource.spot(1, 2, 3).cone(25, 45).range(8).baseRadius(1).build();
+        ByteBuffer data = pack(light);
+        Matrix4f clip = LightBuffer.spotProjection(data, 0).mul(LightBuffer.spotView(data, 0));
+        FrustumIntersection frustum = new FrustumIntersection(clip);
+        assertFalse(frustum.testPoint(1, 2, 2.9f));
+        assertTrue(frustum.testPoint(1.99f, 2, 3.01f));
+        assertTrue(frustum.testPoint(9.9f, 2, 10.99f));
+        assertFalse(frustum.testPoint(10.1f, 2, 10.99f));
+        assertFalse(frustum.testPoint(1, 2, 11.1f));
     }
 
     @Test void apertureScalesWithTheFrameTransformLikeRange() {
