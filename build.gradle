@@ -160,12 +160,13 @@ tasks.register('renderingReleaseCheckMain') {
     dependsOn(renderingReleaseCheckModules)
 }
 
-def externalProjectBuildTasks = subprojects.findAll { it.path.startsWith(':external:') }
+def ciSubprojects = subprojects.findAll { it.buildFile.isFile() }
+def externalProjectBuildTasks = ciSubprojects.findAll { it.path.startsWith(':external:') }
         .collect { "${it.path}:build" }
-def mainProjectBuildTasks = subprojects.findAll { !it.path.startsWith(':external:') }
+def mainProjectBuildTasks = ciSubprojects.findAll { !it.path.startsWith(':external:') }
         .collect { "${it.path}:build" }
 if ((mainProjectBuildTasks + externalProjectBuildTasks).toSet() !=
-        subprojects.collect { "${it.path}:build" }.toSet()) {
+        ciSubprojects.collect { "${it.path}:build" }.toSet()) {
     throw new GradleException('CI JVM build split does not cover every enabled subproject')
 }
 if (externalProjectBuildTasks.isEmpty()) {
