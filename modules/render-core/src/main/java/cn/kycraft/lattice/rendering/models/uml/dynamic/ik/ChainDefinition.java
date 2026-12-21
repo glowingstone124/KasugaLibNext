@@ -30,6 +30,25 @@ public record ChainDefinition(
         /** 单位：无。默认 COMPOSE；限制 owned DOF 写回，不携带姿态状态。 */
         PosePolicy posePolicy) {
 
+    /**
+     * Creates a chain with an immutable copy of its ordered links. The enclosing
+     * {@link IkAssetDefinition} validates role and target references and their relationships
+     * within the asset.
+     *
+     * @param id nonblank chain identifier
+     * @param root nonblank root bone role
+     * @param links nonempty links ordered from base to tip, with distinct bone roles
+     * @param effectorRole nonblank role whose pose is measured
+     * @param effectorOffset pose offset for effector measurement, or {@code null} for identity
+     * @param terminalJoint optional joint associated with the effector role
+     * @param targetId nonblank identifier of the target definition
+     * @param solver solver settings, or {@code null} for {@link SolverSettings#calikoDefaults()}
+     * @param failurePolicy runtime policy for an unsatisfied solve, or {@code null} for
+     *                      {@link FailurePolicy#KEEP_LAST_VALID}
+     * @param posePolicy correction composition policy, or {@code null} for {@link PosePolicy#COMPOSE}
+     * @throws IllegalArgumentException if an identifier is blank or null, or the link list
+     *         is null, empty, contains a null link, or repeats a link role
+     */
     public ChainDefinition {
         id = IkValidation.requireIdentifier(id, "chain.id");
         root = IkValidation.requireIdentifier(root, "chain.root");
