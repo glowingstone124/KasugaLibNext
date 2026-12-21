@@ -4,14 +4,22 @@ import cn.kycraft.lattice.rendering.models.uml.math.Transform;
 import cn.kycraft.lattice.rendering.models.uml.structure.skeleton.Bone;
 
 /**
- * 候选 correction 的受控写入口。setCorrection 防御复制并校验有限性；refreshFrom 必须刷新受影响
- * 子树及 inheritance 依赖，不允许调用方直接改 Bone.transform、共享 Skeleton 或 physics。
+ * 候选 IK 校正的写入接口。求解器通过此接口提交临时变换，由运行时校验候选后决定是否写回宿主。
  */
 public interface IkPoseWriter {
 
-    /** 单位：block/radian。写入一个 owned Bone 的候选 correction；实现必须防御复制。 */
+    /**
+     * 写入求解链所拥有骨骼的一项局部校正。实现复制输入变换，调用方可继续复用原对象。
+     *
+     * @param bone 此求解链拥有的骨骼
+     * @param correction 有限的局部变换，位置使用方块，角度使用弧度
+     */
     void setCorrection(Bone bone, Transform correction);
 
-    /** 单位：无。刷新该 driver 及其所有后代在候选 scratch 中的 FK 绝对姿态。 */
+    /**
+     * 更新驱动骨骼及其受影响后代的正向运动学姿态，并刷新受影响的姿态继承依赖。
+     *
+     * @param driver 开始刷新的驱动骨骼
+     */
     void refreshFrom(Bone driver);
 }

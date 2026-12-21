@@ -12,15 +12,39 @@ import cn.kycraft.lattice.rendering.models.uml.structure.skeleton.Bone;
  */
 public interface IkPoseAccess {
 
-    /** 单位：block/radian。候选 scratch 的求解空间绝对姿态。 */
+    /**
+     * 读取候选姿态中骨骼在求解空间的绝对变换。
+     *
+     * @param bone 要读取的骨骼
+     * @param destination 接收变换值的可变对象
+     * @return 写入后的 {@code destination}
+     */
     Transform readAbsolute(Bone bone, Transform destination);
 
-    /** 单位：block/radian。本步 authored/animation 局部姿态。 */
+    /**
+     * 读取本轮求值的动画局部输入变换。
+     *
+     * @param bone 要读取的骨骼
+     * @param destination 接收变换值的可变对象
+     * @return 写入后的 {@code destination}
+     */
     Transform readBaseLocal(Bone bone, Transform destination);
 
-    /** 单位：block/radian。骨架 bind 局部姿态。 */
+    /**
+     * 读取骨骼的局部绑定变换。
+     *
+     * @param bone 要读取的骨骼
+     * @param destination 接收变换值的可变对象
+     * @return 写入后的 {@code destination}
+     */
     Transform readBindLocal(Bone bone, Transform destination);
 
-    /** 单位：block/radian。候选中的局部 IK correction。 */
+    /**
+     * 读取候选姿态中的局部 IK 校正变换。
+     *
+     * @param bone 要读取的骨骼
+     * @param destination 接收变换值的可变对象
+     * @return 写入后的 {@code destination}
+     */
     Transform readCorrection(Bone bone, Transform destination);
 }
