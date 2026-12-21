@@ -1250,6 +1250,24 @@ class PublicationTest(unittest.TestCase):
             self.assertNotIn('.withArguments(', source.replace(
                 '.withArguments(CiMirror.argumentsWithInitScript(', ''), name)
 
+    def test_setup_lattice_lightweight_nodes_keep_wrapper_validation(self):
+        root = Path(__file__).resolve().parents[2]
+        action = (root / '.github/actions/setup-lattice/action.yml').read_text()
+        self.assertIn("inputs:\n  gradle:", action)
+        self.assertIn("if: ${{ inputs.gradle == 'true' }}", action)
+        self.assertIn("uses: actions/setup-python@v5", action)
+        self.assertIn("uses: actions/setup-java@v4", action)
+        self.assertIn("uses: gradle/actions/setup-gradle@v4", action)
+        self.assertIn("uses: gradle/actions/wrapper-validation@v4", action)
+        self.assertIn("if: ${{ inputs.gradle != 'true' }}", action)
+        self.assertIn("if: ${{ inputs.gradle == 'true' }}\n      shell: bash", action)
+        for name in ('reuse-assemble.yml', 'reuse-jni-cache.yml',
+                     'reuse-verification-gate.yml', 'reuse-publish-maven.yml'):
+            workflow = (root / '.github/workflows' / name).read_text()
+            self.assertIn("uses: ./.github/actions/setup-lattice\n        with:\n          gradle: 'false'", workflow, name)
+        prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
+        self.assertIn("gradle-cache-read-only: 'true'", prepare)
+
     def test_setup_display_retries_apt_without_swallowing_failure(self):
         root = Path(__file__).resolve().parents[2]
         action = (root / '.github/actions/setup-display/action.yml').read_text()

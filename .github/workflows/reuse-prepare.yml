@@ -43,6 +43,8 @@ jobs:
         with:
           ref: ${{ inputs.source-sha }}
       - uses: ./.github/actions/setup-lattice
+        with:
+          gradle-cache-read-only: 'true'
       - id: plan
         shell: bash
         env:
