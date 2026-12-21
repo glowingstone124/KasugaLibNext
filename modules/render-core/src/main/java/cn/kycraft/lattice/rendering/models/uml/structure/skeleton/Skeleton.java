@@ -34,16 +34,35 @@ public class Skeleton {
     @Setter
     private SkeletonDynamics dynamics = SkeletonDynamics.EMPTY;
 
-    /** Immutable IK binding installed during model construction, before any instances are created. */
+    /**
+     * Shared IK binding used when constructing skeleton instances, or {@code null} when no rig
+     * is mounted.
+     */
     private BoundIkRig ikRig;
 
-    /** Replaces the mounted IK binding; null clears it. */
+    /**
+     * Replaces the IK binding used to construct new skeleton instances. Set the rig during
+     * model construction; existing instances keep the binding they captured at creation.
+     *
+     * @param rig a rig bound to this exact skeleton, or {@code null} to clear the binding
+     * @throws IllegalArgumentException if the supplied rig belongs to another skeleton
+     * @see #addIkRig(BoundIkRig)
+     */
     public void setIkRig(BoundIkRig rig) {
         requireOwnRig(rig);
         this.ikRig = rig;
     }
 
-    /** Merges another IK binding into the mounted rig, preserving mount order and rejecting conflicts. */
+    /**
+     * Appends a rig during model construction. The merged rig keeps the existing chains first,
+     * followed by the appended chains, in their respective order. The new binding is installed
+     * after the merge succeeds and is used by subsequently created skeleton instances.
+     *
+     * @param rig a rig bound to this exact skeleton; {@code null} leaves the current binding unchanged
+     * @throws IllegalArgumentException if the rig belongs to another skeleton or the combined rig
+     *         has conflicting bindings or invalid chain dependencies
+     * @see IkRigMerger#merge(Skeleton, BoundIkRig, BoundIkRig)
+     */
     public void addIkRig(BoundIkRig rig) {
         if (rig == null) return;
         requireOwnRig(rig);
