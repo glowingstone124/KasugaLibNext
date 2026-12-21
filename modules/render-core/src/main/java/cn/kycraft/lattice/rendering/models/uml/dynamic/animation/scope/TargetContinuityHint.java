@@ -3,14 +3,20 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.animation.scope;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Optional result metadata that overrides the default continuity selected for a logical step.
+ * Optional continuity selection carried by a target's logical output.
  *
- * <p>An evaluator uses this when two committed outputs must not be interpolated even though both
- * were produced by ordinary positive-delta steps, for example across a clip loop boundary.
+ * <p>The {@link TargetPublicationFactory} selects {@link Continuity#SNAP} for a fresh history
+ * or a seek. For other active outputs, a supplied mode takes precedence over the default based
+ * on time delta. For example, an evaluator can request a snap when a clip crosses its loop seam.
  */
 public interface TargetContinuityHint {
 
-    /** Required continuity for this output, or {@code null} to use the normal step policy. */
+    /**
+     * Supplies this output's stable sampling preference.
+     *
+     * @return continuity to use when there is prior output and the step is not a seek, or
+     *         {@code null} to use the factory's default
+     */
     @Nullable
     Continuity continuityHint();
 }

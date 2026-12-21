@@ -20,7 +20,10 @@ public final class FrameInputSnapshot {
     }
 
     /**
-     * Returns the shared empty frame input snapshot.
+     * Provides a starting point for frames with no supplied values. Derive a populated
+     * snapshot with {@link #with(FrameInputKey, Object)} while keeping the shared baseline empty.
+     *
+     * @return shared immutable snapshot with no frame inputs
      */
     public static FrameInputSnapshot empty() {
         return EMPTY;
