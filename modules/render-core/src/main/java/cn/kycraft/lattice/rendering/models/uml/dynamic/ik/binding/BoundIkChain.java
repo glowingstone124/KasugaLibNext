@@ -28,6 +28,18 @@ public record BoundIkChain(
         /** 单位：无。BONE 目标来源解析后的 Bone；CONSTANT/EXTERNAL 目标为空。 */
         Optional<Bone> targetSource) {
 
+    /**
+     * 创建到具体骨架的链绑定。复制有序链节列表，保留各骨骼的对象身份。
+     *
+     * @param definition 原始链定义
+     * @param id 应用绑定前缀后的非空白链 ID
+     * @param root 链根骨骼，与链节列表第一项为同一对象
+     * @param links 按根到末梢排列的非空链节列表
+     * @param effector 用于测量末端姿态的骨骼
+     * @param targetSource 已解析的骨骼目标；{@code null} 视为空
+     * @throws NullPointerException 若定义、根骨骼、末端骨骼、链节列表或任一链节为 {@code null}
+     * @throws IllegalArgumentException 若 ID 缺失或空白、链节列表为空，或首项不是根骨骼
+     */
     public BoundIkChain {
         Objects.requireNonNull(definition, "definition");
         if (id == null || id.isBlank()) {
@@ -48,7 +60,11 @@ public record BoundIkChain(
         }
     }
 
-    /** 单位：无。是否存在可解析的 BONE 目标来源。 */
+    /**
+     * 检查本绑定是否含有已解析的骨骼目标来源。
+     *
+     * @return 存在骨骼目标来源时为 {@code true}
+     */
     public boolean hasTargetSource() {
         return targetSource.isPresent();
     }

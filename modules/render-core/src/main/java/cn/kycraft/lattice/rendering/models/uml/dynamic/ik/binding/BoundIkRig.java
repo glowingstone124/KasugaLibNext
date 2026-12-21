@@ -26,6 +26,16 @@ public record BoundIkRig(
         /** 单位：无。按 definition.chains() 顺序排列的不可变绑定链。 */
         List<BoundIkChain> chains) {
 
+    /**
+     * 创建绑定结果；角色映射和有序链列表均以不可变副本保存。
+     *
+     * @param definition 原始 IK 资源定义
+     * @param skeleton 此结果绑定的骨架实例
+     * @param roleBindings 从定义角色到骨骼的映射
+     * @param chains 按定义顺序排列的已绑定链，每条链的有效 ID 唯一
+     * @throws NullPointerException 若参数、角色键值或链列表元素为 {@code null}
+     * @throws IllegalArgumentException 若链的有效 ID 重复
+     */
     public BoundIkRig {
         Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(skeleton, "skeleton");
@@ -43,7 +53,10 @@ public record BoundIkRig(
     }
 
     /**
-     * 单位：无。按有效 chain ID（含 options 前缀）查找；未知 ID 返回空 Optional。
+     * 按应用绑定前缀后的有效 ID 查找已绑定链。
+     *
+     * @param effectiveId 用于查找的有效链 ID
+     * @return 匹配的链；ID 未注册或为 {@code null} 时返回空结果
      */
     public Optional<BoundIkChain> chain(String effectiveId) {
         if (effectiveId == null) {
