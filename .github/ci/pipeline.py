@@ -1154,6 +1154,9 @@ def merge_metadata(existing, template):
         return existing if existing is not None else template
     ET.SubElement(versions, 'version').text = target
     # Preserve a newer version when an older release is retried or published later.
+    # A newly published nightly build is the most recent publication regardless of
+    # its source-sha suffix, which version_key cannot order chronologically.
+    newest = is_nightly_version(target)
     for name in ('latest', 'release', 'lastUpdated'):
         value = incoming.findtext('versioning/' + name)
         if value:
@@ -1161,9 +1164,13 @@ def merge_metadata(existing, template):
             if node is None:
                 node = ET.SubElement(versioning, name)
             if not node.text or (value > node.text if name == 'lastUpdated' else
-                                 version_key(value) > version_key(node.text)):
+                                 newest or version_key(value) > version_key(node.text)):
                 node.text = value
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+
+def is_nightly_version(value):
+    return isinstance(value, str) and re.fullmatch(r'\d+\.\d+\.\d+-nightly(?:[.-].*)?', value) is not None
 
 
 def version_key(value):

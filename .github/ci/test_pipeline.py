@@ -378,6 +378,25 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(merged, pipeline.merge_metadata(merged, rebuilt))
         self.assertGreater(pipeline.version_key('1.0.0-beta.10'), pipeline.version_key('1.0.0-beta.9'))
 
+    def test_nightly_metadata_latest_follows_publication_order(self):
+        old_version = '1.0.0-nightly-e23e3a57a829'
+        new_version = '1.0.0-nightly-7f9a7ec69220'
+        old = metadata(old_version).replace(b'20261130000000', b'20261217035400')
+        template = metadata(new_version).replace(b'20261130000000', b'20261220235600')
+        merged = pipeline.merge_metadata(old, template)
+        root = ET.fromstring(merged)
+        self.assertEqual(new_version, root.findtext('versioning/latest'))
+        self.assertEqual(new_version, root.findtext('versioning/release'))
+        self.assertEqual([old_version, new_version],
+                         [n.text for n in root.findall('versioning/versions/version')])
+        self.assertEqual('20261220235600', root.findtext('versioning/lastUpdated'))
+        # Republishing the already-present older nightly keeps latest at new.
+        replayed = pipeline.merge_metadata(merged, metadata(old_version))
+        self.assertEqual(merged, replayed)
+        self.assertEqual(new_version, ET.fromstring(replayed).findtext('versioning/latest'))
+        # Republishing the same version is idempotent.
+        self.assertEqual(merged, pipeline.merge_metadata(merged, template))
+
     def test_metadata_rejects_another_coordinate(self):
         with self.assertRaises(ValueError):
             pipeline.merge_metadata(metadata('1.0.0-beta.1'),
