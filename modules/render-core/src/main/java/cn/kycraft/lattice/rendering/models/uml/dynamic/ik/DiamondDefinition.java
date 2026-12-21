@@ -16,6 +16,18 @@ public record DiamondDefinition(
         /** 单位：block。有限正闭合容差，所有模型共享 canonical 数值。 */
         float tolerance) {
 
+    /**
+     * Creates a two-branch closure definition. The containing {@link IkAssetDefinition}
+     * validates that both chain identifiers resolve to distinct chains.
+     *
+     * @param id nonblank closure identifier
+     * @param firstChainId nonblank identifier of the first chain
+     * @param secondChainId nonblank identifier of the second chain
+     * @param iterations positive number of closure iterations
+     * @param tolerance finite positive closure tolerance in blocks
+     * @throws IllegalArgumentException if an identifier is null or blank, iterations is not
+     *         positive, or tolerance is not finite and positive
+     */
     public DiamondDefinition {
         id = IkValidation.requireIdentifier(id, "diamond.id");
         firstChainId = IkValidation.requireIdentifier(firstChainId, "diamond.firstChainId");

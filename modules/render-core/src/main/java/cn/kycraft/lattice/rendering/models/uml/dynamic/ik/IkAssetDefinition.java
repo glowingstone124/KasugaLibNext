@@ -21,6 +21,20 @@ public record IkAssetDefinition(
         /** 单位：tolerance 为 block。diamond ID 唯一且只引用已有 chain；缺省空集合，不含 Bone。 */
         List<DiamondDefinition> diamonds) {
 
+    /**
+     * Copies the asset collections and validates identifiers and cross-references before
+     * skeleton binding. Each chain starts with its declared root role and references a
+     * declared target; a terminal joint uses the effector role. Each diamond references
+     * two distinct declared chains.
+     *
+     * @param formatVersion schema version, currently {@code 1}
+     * @param roles nonempty list of unique nonblank bone-role identifiers
+     * @param chains nonempty list of chains with unique identifiers and declared bone roles
+     * @param targets targets with unique identifiers, or {@code null} for an empty list
+     * @param diamonds closures with unique identifiers, or {@code null} for an empty list
+     * @throws IllegalArgumentException if the schema version, collection contents, identifiers,
+     *         references or role relationships are invalid
+     */
     public IkAssetDefinition {
         /** 单位：无。仅 schema 1 有完整定义；解析入口将未知版本映射为 UNSUPPORTED_VERSION。 */
         if (formatVersion != 1) {
