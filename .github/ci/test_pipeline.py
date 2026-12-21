@@ -1,5 +1,5 @@
 """Release regressions: preserve metadata, resume uploads, reject conflicting content."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -194,7 +194,7 @@ class PublicationTest(unittest.TestCase):
             pipeline.write_json(root / 'manifest.json', {})
             pipeline.write_json(root / 'verification.json', {'success': True,
                                 'bundle_sha256': pipeline.digest(root / 'manifest.json')})
-            plan = {'version': '1.0.0-nightly-aaaaaaaaaaaa', 'repository': 'nightly', 'source_sha': 'a' * 40}
+            plan = {'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa', 'repository': 'nightly', 'source_sha': 'a' * 40}
             manifest = {'library': 'maven/probe.jar', 'files': {'maven/probe.jar': {'sha256': pipeline.digest(file)}}}
             remote = pipeline.Reposilite('nightly')
             with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
@@ -213,8 +213,8 @@ class PublicationTest(unittest.TestCase):
     def test_republish_same_version_reuses_fixed_files_and_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            version = '1.0.0-nightly-aaaaaaaaaaaa'
-            base = 'maven/cn/kycraft/lattice/lattice/1.0.0-nightly-aaaaaaaaaaaa'
+            version = '1.0.0-nightly-20261221-aaaaaaaaaaaa'
+            base = 'maven/cn/kycraft/lattice/lattice/1.0.0-nightly-20261221-aaaaaaaaaaaa'
             jar = f'{base}/lattice-{version}.jar'
             pom = f'{base}/lattice-{version}.pom'
             metadata_path = 'maven/cn/kycraft/lattice/lattice/maven-metadata.xml'
@@ -379,8 +379,8 @@ class PublicationTest(unittest.TestCase):
         self.assertGreater(pipeline.version_key('1.0.0-beta.10'), pipeline.version_key('1.0.0-beta.9'))
 
     def test_nightly_metadata_latest_follows_publication_order(self):
-        old_version = '1.0.0-nightly-e23e3a57a829'
-        new_version = '1.0.0-nightly-7f9a7ec69220'
+        old_version = '1.0.0-nightly-20261217-e23e3a57a829'
+        new_version = '1.0.0-nightly-20261221-7f9a7ec69220'
         old = metadata(old_version).replace(b'20261130000000', b'20261217035400')
         template = metadata(new_version).replace(b'20261130000000', b'20261220235600')
         merged = pipeline.merge_metadata(old, template)
@@ -410,13 +410,125 @@ class PublicationTest(unittest.TestCase):
             'resource-compiler': 'resource-compiler',
             'shader': 'shader',
         }, pipeline.LIB_LATTICE_ARTIFACTS)
-        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-abcdef123456'}
+        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-abcdef123456',
+                'channel': 'nightly', 'serial': '1', 'build_id': '105.1-abcdef123456',
+                'nightly_date': '20261221'}
         self.assertEqual(
-            'cn/kycraft/lattice/lattice/1.0.0-nightly-abcdef123456/'
-            'lattice-1.0.0-nightly-abcdef123456.jar',
+            'cn/kycraft/lattice/lattice/1.0.0-nightly-20261221-abcdef123456/'
+            'lattice-1.0.0-nightly-20261221-abcdef123456.jar',
             pipeline.library_path(plan))
-        self.assertIn('-PlatticeSourceSha=' + plan['source_sha'], pipeline.properties(
-            dict(plan, channel='nightly', serial='1', build_id='105.1-abcdef123456')))
+        self.assertIn('-PlatticeSourceSha=' + plan['source_sha'], pipeline.properties(plan))
+        self.assertIn('-PlatticeNightlyDate=20261221', pipeline.properties(plan))
+        for channel in ('alpha', 'beta', 'rc', 'release'):
+            channel_properties = pipeline.properties(dict(plan, channel=channel))
+            self.assertNotIn('-PlatticeNightlyDate=20261221', channel_properties)
+
+    def test_nightly_version_and_plan_require_utc_build_date(self):
+        self.assertTrue(pipeline.is_nightly_version('1.0.0-nightly-20261221-abcdef123456'))
+        self.assertGreater(
+            pipeline.version_key('1.0.0-nightly-20261221-000000000000'),
+            pipeline.version_key('1.0.0-nightly-20261220-ffffffffffff'))
+        for invalid in (
+                '1.0.0-nightly-abcdef123456',
+                '1.0.0-nightly-2026122-abcdef123456',
+                '1.0.0-nightly-20260230-abcdef123456',
+                '1.0.0-nightly-20261221-ABCDEF123456',
+                '1.0.0-internal-20261221-abcdef123456'):
+            self.assertFalse(pipeline.is_nightly_version(invalid), invalid)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = 'a' * 40
+
+            def write_plan(**overrides):
+                plan = {'channel': 'nightly', 'repository': 'nightly', 'source_sha': head,
+                        'version': f'1.0.0-nightly-20261221-{head[:12]}',
+                        'build_id': head, 'serial': '1', 'nightly_date': '20261221'}
+                plan.update(overrides)
+                path = root / 'plan.json'
+                pipeline.write_json(path, plan)
+                return path
+
+            with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'):
+                self.assertEqual(pipeline.read_plan(write_plan())['nightly_date'], '20261221')
+                internal = write_plan(channel='internal', repository='internal',
+                                      version=f'1.0.0-internal-20261221-{head[:12]}')
+                self.assertEqual(pipeline.read_plan(internal)['channel'], 'internal')
+                for overrides in (
+                        {'version': '1.0.0-nightly-aaaaaaaaaaaa'},
+                        {'version': '1.0.0-nightly-20260230-aaaaaaaaaaaa', 'nightly_date': '20260230'},
+                        {'nightly_date': '20261220'},
+                        {'nightly_date': '20260230'},
+                        {'version': '1.0.0-nightly-20261221-bbbbbbbbbbbb'},
+                        {'channel': 'internal', 'repository': 'internal',
+                         'version': '1.0.0-internal-aaaaaaaaaaaa'}):
+                    with self.assertRaises(ValueError, msg=str(overrides)):
+                        pipeline.read_plan(write_plan(**overrides))
+
+                plan = {'channel': 'nightly', 'serial': '1', 'build_id': head,
+                        'source_sha': head, 'nightly_date': '20261221'}
+                self.assertIn('-PlatticeNightlyDate=20261221', pipeline.properties(plan))
+                with self.assertRaises(ValueError):
+                    pipeline.properties(dict(plan, nightly_date='20260230'))
+                with self.assertRaises(ValueError):
+                    pipeline.properties({key: value for key, value in plan.items() if key != 'nightly_date'})
+
+    def test_prepare_computes_utc_date_once_and_passes_it_to_gradle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = 'a' * 40
+            calls = []
+
+            def fake_gradle(args, **kwargs):
+                calls.append(args)
+                properties = {}
+                for arg in args:
+                    if arg.startswith('-P') and '=' in arg:
+                        key, value = arg[2:].split('=', 1)
+                        properties[key] = value
+                date = properties.get('latticeNightlyDate')
+                pipeline.write_json(Path(properties['latticeCiPlanFile']), {
+                    'version': f'1.0.0-nightly-{date}-{head[:12]}',
+                    'channel': properties['channel'],
+                    'repository': pipeline.REPOSITORIES[properties['channel']],
+                    'nightly_date': date,
+                })
+
+            output_file = root / 'github-output'
+            args = SimpleNamespace(channel='nightly', serial='1', destination=str(root / 'plan'))
+            with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'), \
+                    patch.object(pipeline, 'gradle', side_effect=fake_gradle), \
+                    patch.object(pipeline, 'utc_now',
+                                 return_value=datetime(2026, 12, 21, 23, 59, 59, tzinfo=timezone.utc)), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file)}):
+                pipeline.prepare(args)
+            self.assertEqual(len(calls), 1)
+            self.assertIn('-PlatticeNightlyDate=20261221', calls[0])
+            plan = json.loads((root / 'plan/plan.json').read_text())
+            self.assertEqual(plan['version'], '1.0.0-nightly-20261221-aaaaaaaaaaaa')
+            self.assertEqual(plan['nightly_date'], '20261221')
+            self.assertFalse((root / 'plan/gradle-plan.json').exists())
+
+            def outdated_gradle(args, **kwargs):
+                properties = {}
+                for arg in args:
+                    if arg.startswith('-P') and '=' in arg:
+                        key, value = arg[2:].split('=', 1)
+                        properties[key] = value
+                pipeline.write_json(Path(properties['latticeCiPlanFile']), {
+                    'version': f'1.0.0-nightly-{head[:12]}',
+                    'channel': properties['channel'],
+                    'repository': pipeline.REPOSITORIES[properties['channel']],
+                    'nightly_date': properties['latticeNightlyDate'],
+                })
+
+            with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'), \
+                    patch.object(pipeline, 'gradle', side_effect=outdated_gradle), \
+                    patch.object(pipeline, 'utc_now',
+                                 return_value=datetime(2026, 12, 21, 23, 59, 59, tzinfo=timezone.utc)):
+                with self.assertRaisesRegex(ValueError, 'UTC build date'):
+                    pipeline.prepare(SimpleNamespace(channel='nightly', serial='1',
+                                                     destination=str(root / 'bad-plan')))
 
     def test_channels_use_current_repository_slugs(self):
         self.assertEqual({
@@ -668,7 +780,7 @@ class PublicationTest(unittest.TestCase):
             file.write_bytes(data)
             manifest = {
                 'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'platform': platform,
-                'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa',
+                'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
                 'sha256': pipeline.bytes_digest(data), 'native_input_hash': fingerprint,
                 'fingerprint': fingerprint, 'reused': False, 'source_commit': 'a' * 40,
                 'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/7',
@@ -722,7 +834,7 @@ class PublicationTest(unittest.TestCase):
                 'source_repository': pipeline.source_repository(),
                 'source_event': 'schedule', 'source_trusted': True,
                 'verified_at': pipeline.utc_timestamp(), 'source_sha': 'a' * 40,
-                'version': '1.0.0-nightly-aaaaaaaaaaaa',
+                'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
             })
             output_file = root / 'github-output.txt'
             args = SimpleNamespace(destination=str(root / 'restored'), cache_root=str(root / 'cache'),
@@ -773,7 +885,7 @@ class PublicationTest(unittest.TestCase):
             bundle.mkdir()
             (bundle / 'manifest.json').write_text('{}')
             jar = write_bundle_jar(bundle / 'library.jar')
-            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa'}
+            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'}
             manifest = {'library': 'library.jar'}
             platform = 'linux-x86_64'
             fingerprint = pipeline.evidence_fingerprint(platform, jar)
@@ -834,7 +946,7 @@ class PublicationTest(unittest.TestCase):
         (bundle / 'manifest.json').write_text('{}')
         natives = {p: synthetic_native(p) for p in pipeline.PLATFORMS}
         jar = write_bundle_jar(bundle / 'library.jar', natives=natives)
-        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa'}
+        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'}
         manifest = {'library': 'library.jar'}
         return bundle, jar, plan, manifest, natives
 
@@ -962,7 +1074,7 @@ class PublicationTest(unittest.TestCase):
             destination = root / 'evidence-keys.json'
             args = SimpleNamespace(bundle=str(root), destination=str(destination))
             with patch.object(pipeline, 'verify_bundle',
-                              return_value=({'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa'},
+                              return_value=({'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'},
                                             {'library': 'library.jar'})), \
                     patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file)}):
                 pipeline.evidence_keys(args)
