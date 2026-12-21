@@ -1,18 +1,21 @@
 package cn.kycraft.lattice.create.content.train.device;
 
-import com.mojang.logging.LogUtils;
-import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
-import com.simibubi.create.content.contraptions.behaviour.MovementContext;
-import com.simibubi.create.content.trains.entity.CarriageContraptionEntity;
-import com.simibubi.create.content.trains.entity.Train;
-import com.simibubi.create.content.trains.graph.TrackNode;
-import com.simibubi.create.content.trains.signal.TrackEdgePoint;
-
+import cn.kycraft.lattice.create.compat.createconsist.CarriageDeviceState;
+import cn.kycraft.lattice.create.compat.createconsist.CarriageIdentity;
 import cn.kycraft.lattice.create.compat.createconsist.TrainAssemblies;
 import cn.kycraft.lattice.create.compat.createconsist.TrainAssemblyChanged;
 import cn.kycraft.lattice.create.content.train.device.sync.TrainDeviceSyncManager;
 import cn.kycraft.lattice.create.content.train.drive.TrainDrivingControl;
 import cn.kycraft.lattice.structure.Pair;
+
+import com.mojang.logging.LogUtils;
+import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
+import com.simibubi.create.content.contraptions.behaviour.MovementContext;
+import com.simibubi.create.content.trains.entity.Carriage;
+import com.simibubi.create.content.trains.entity.CarriageContraptionEntity;
+import com.simibubi.create.content.trains.entity.Train;
+import com.simibubi.create.content.trains.graph.TrackNode;
+import com.simibubi.create.content.trains.signal.TrackEdgePoint;
 
 import net.createmod.catnip.data.Couple;
 import net.minecraft.core.BlockPos;
@@ -42,6 +45,79 @@ public class TrainDeviceManager {
     public static final int CURRENT_FORMAT = 1;
 
     private final Train train;
+    private Map<UUID, CarriageDeviceManager> byCarriage = Map.of();
+    private List<CarriageDeviceManager> ordered = List.of();
+
+    /** The transport implementation belongs to the mod providing the physical connections. */
+    public interface TrainLines {
+        boolean controlConnected(UUID a, UUID b);
+    }
+
+    public boolean controlConnected(UUID a, UUID b) {
+        if (a.equals(b)) return findCarriage(a) != null;
+        for (var system : systems.values())
+            if (system instanceof TrainLines lines && lines.controlConnected(a, b)) return true;
+        return false;
+    }
+
+    public List<CarriageDeviceManager> carriages() {
+        if (train != null && (consistDirty || ordered.size() != train.carriages.size()))
+            remapConsistIfNeeded();
+        return ordered;
+    }
+
+    @Nullable
+    public CarriageDeviceManager findCarriage(UUID id) {
+        carriages();
+        return byCarriage.get(id);
+    }
+
+    public CarriageDeviceManager carriage(TrainDeviceLocation address) {
+        var cds = findCarriage(address.carriageId());
+        if (cds == null) throw new IllegalArgumentException("Unknown carriage");
+        cds.check(address);
+        return cds;
+    }
+
+    /** Native body disappeared. Its stored state has already been handed to the native save. */
+    public void suspendCarriage(Carriage carriage) {
+        for (var cds : ordered) {
+            if (cds.carriage() == carriage) cds.unbind(this);
+        }
+    }
+
+    private void indexCarriages(List<UUID> ids) {
+        boolean unchanged = ordered.size() == ids.size();
+        for (int i = 0; unchanged && i < ids.size(); i++) {
+            var car = train.carriages.get(i);
+            unchanged =
+                    ordered.get(i).attachedTo(this)
+                            && ordered.get(i).carriage() == car
+                            && ordered.get(i).id().equals(ids.get(i))
+                            && ordered.get(i).store()
+                                    == ((CarriageDeviceState) car).lattice$deviceState()
+                            && ordered.get(i).store().owns(ordered.get(i));
+        }
+        if (unchanged) return;
+        var indexed = new LinkedHashMap<UUID, CarriageDeviceManager>();
+        for (int i = 0; i < ids.size(); i++) {
+            var car = train.carriages.get(i);
+            var id = ids.get(i);
+            var store = ((CarriageDeviceState) car).lattice$deviceState();
+            int index = i;
+            var cds = store.manager(() -> new CarriageDeviceManager(this, car, index, id, store));
+            indexed.put(id, cds);
+        }
+        for (var previous : ordered)
+            if (indexed.get(previous.id()) != previous) previous.unbind(this);
+        byCarriage = indexed;
+        ordered = List.copyOf(indexed.values());
+        preparedControlTick = Long.MIN_VALUE;
+        for (int i = 0; i < ordered.size(); i++)
+            ordered.get(i).bind(this, train.carriages.get(i), i);
+        for (var cds : ordered) cds.initialize();
+    }
+
     private TrainDrivingControl drivingControl;
     private cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem fallbackCircuit;
     private cn.kycraft.lattice.create.content.train.security.TrainSecuritySystem fallbackSecurity;
@@ -82,8 +158,7 @@ public class TrainDeviceManager {
             logFailure(
                     type,
                     "circuit",
-                    new IllegalStateException(
-                            "存档中的 TrainCircuitSystem 条目读档失败，已原样保留并降级为脱离控制副本"));
+                    new IllegalStateException("存档中的 TrainCircuitSystem 条目读档失败，已原样保留并降级为脱离控制副本"));
             if (fallbackCircuit == null)
                 fallbackCircuit =
                         new cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem(
@@ -99,8 +174,7 @@ public class TrainDeviceManager {
             logFailure(
                     type,
                     "security",
-                    new IllegalStateException(
-                            "存档中的 TrainSecuritySystem 条目读档失败，已原样保留并降级为隔离空副本"));
+                    new IllegalStateException("存档中的 TrainSecuritySystem 条目读档失败，已原样保留并降级为隔离空副本"));
             if (fallbackSecurity == null)
                 fallbackSecurity =
                         new cn.kycraft.lattice.create.content.train.security.TrainSecuritySystem(
@@ -117,6 +191,7 @@ public class TrainDeviceManager {
         if (preparedControlTick == tick
                 || preparingControl
                 || (level != null && level.isClientSide)) return;
+        if (train != null) remapConsistIfNeeded();
         preparingControl = true;
         try {
             var circuitType =
@@ -130,8 +205,10 @@ public class TrainDeviceManager {
             for (var entry : List.copyOf(systems.entrySet()))
                 safeInvoke(
                         entry.getKey(), "updateInputs", () -> entry.getValue().updateInputs(level));
+            for (var cds : ordered) cds.inputs(level, tick);
             if (security != null && !this.unreadableTypes.contains(securityType))
                 safeInvoke(securityType, "sample", () -> security.sample(tick));
+            for (var cds : ordered) cds.monitors(level, tick);
             for (var entry : List.copyOf(systems.entrySet()))
                 safeInvoke(
                         entry.getKey(),
@@ -139,6 +216,11 @@ public class TrainDeviceManager {
                         () -> entry.getValue().updateMonitors(level));
             if (circuit != null && !this.unreadableTypes.contains(circuitType))
                 safeInvoke(circuitType, "resolve", circuit::resolve);
+            for (var car : ordered) car.prepareActuation(tick);
+            for (var car : ordered) car.exchange(tick);
+            for (var car : ordered) car.actuate(tick);
+            if (circuit != null && !unreadableTypes.contains(circuitType))
+                safeInvoke(circuitType, "actuation", circuit::refreshActuators);
             preparedControlTick = tick;
         } finally {
             preparingControl = false;
@@ -155,23 +237,23 @@ public class TrainDeviceManager {
 
     public static Pair<TrainDeviceManager, TrainDeviceLocation> getManager(
             MovementContext context) {
-        if (context.contraption == null
-                || !(context.contraption.entity instanceof CarriageContraptionEntity entity))
-            return null;
-        return Pair.of(
-                getManager(entity.getCarriage().train),
-                new TrainDeviceLocation(entity.trainId, entity.carriageIndex,
-                        ((cn.kycraft.lattice.create.compat.createconsist.CarriageIdentity) entity.getCarriage()).lattice$carriageId(), context.localPos));
+        return context.contraption == null
+                ? null
+                : getManager(context.contraption.entity, context.localPos);
     }
 
     public static Pair<TrainDeviceManager, TrainDeviceLocation> getManager(
             AbstractContraptionEntity contraption, BlockPos position) {
-        if (!(contraption instanceof CarriageContraptionEntity)) return null;
-        CarriageContraptionEntity entity = ((CarriageContraptionEntity) contraption);
-        return Pair.of(
-                getManager(entity.getCarriage().train),
-                new TrainDeviceLocation(entity.trainId, entity.carriageIndex,
-                        ((cn.kycraft.lattice.create.compat.createconsist.CarriageIdentity) entity.getCarriage()).lattice$carriageId(), position));
+        if (!(contraption instanceof CarriageContraptionEntity entity)) return null;
+        var car = entity.getCarriage();
+        if (car == null || car.train == null) return null;
+        var owner = getManager(car.train);
+        if (owner == null) return null;
+        // The entity's trainId / carriageIndex can still be from the previous consist.
+        UUID id = ((CarriageIdentity) car).lattice$carriageId();
+        if (id == null) return null;
+        var cds = owner.findCarriage(id);
+        return cds == null || cds.carriage() != car ? null : Pair.of(owner, cds.location(position));
     }
 
     public static TrainDeviceManager getManager(Train train) {
@@ -303,6 +385,14 @@ public class TrainDeviceManager {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
             TrainDeviceSystemType<?> type = entry.getKey();
+            // The live train views are derived. The physical carriage already writes each CDS.
+            if (train != null
+                    && (type
+                                    == cn.kycraft.lattice.create.content.train.circuit
+                                            .TrainCircuitSystem.TYPE
+                            || type
+                                    == cn.kycraft.lattice.create.content.train.security
+                                            .TrainSecuritySystem.TYPE)) continue;
             ResourceLocation id = TrainDeviceRegistry.getKey(type);
             if (id == null || TrainDeviceRegistry.get(id) != type) {
                 LOGGER.error("列车 {} 的设备 {} 已失去注册绑定，跳过本次序列化", describeTrain(), type);
@@ -342,6 +432,7 @@ public class TrainDeviceManager {
     // ------------------------------------------------------------------
 
     public void tick(Level level) {
+        if (level != null && !level.isClientSide) for (var cds : carriages()) cds.tick(level);
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
             TrainDeviceSystem system = entry.getValue();
@@ -350,7 +441,8 @@ public class TrainDeviceManager {
     }
 
     public Optional<Double> beforeSpeed() {
-        var circuit = getSystem(cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.TYPE);
+        var circuit =
+                getSystem(cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.TYPE);
         if (circuit != null && circuit.resolution().controlled()) return Optional.empty();
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
@@ -476,6 +568,7 @@ public class TrainDeviceManager {
     }
 
     public void notifyDisassemble(Direction assemblyDirection, BlockPos pos) {
+        for (var cds : carriages()) cds.disassemble(assemblyDirection, pos);
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
             TrainDeviceSystem system = entry.getValue();
@@ -553,6 +646,7 @@ public class TrainDeviceManager {
     /** 世界事件（setTrain / addTrain / removeTrain / relocate）里只置位，不动状态。 */
     public void markConsistDirty() {
         this.consistDirty = true;
+        preparedControlTick = Long.MIN_VALUE;
     }
 
     /** 上一轮已知的编组，供诊断与单测。 */
@@ -575,7 +669,21 @@ public class TrainDeviceManager {
         if (train == null) {
             return;
         }
-        observeConsist(train.id, TrainAssemblies.carriageIds(train));
+        // A merged-away Train can still hold its former carriages until Create discards it.
+        // It must never reclaim their live CDS or issue another command to them.
+        for (var car : train.carriages) {
+            if (car.train != null && car.train != train) {
+                for (var previous : ordered) previous.unbind(this);
+                byCarriage = Map.of();
+                ordered = List.of();
+                consistDirty = false;
+                return;
+            }
+        }
+        var ids = TrainAssemblies.carriageIds(train);
+        consistDirty = false;
+        if (describeIdentityProblem(ids) == null) indexCarriages(ids);
+        observeConsist(train.id, ids);
     }
 
     void observeConsist(UUID trainId, List<UUID> current) {

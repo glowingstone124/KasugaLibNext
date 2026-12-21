@@ -2,12 +2,12 @@ package cn.kycraft.lattice.create.content.train.circuit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.simibubi.create.AllBlocks;
-import com.simibubi.create.content.trains.entity.*;
-
 import cn.kycraft.lattice.create.compat.createconsist.*;
 import cn.kycraft.lattice.create.content.train.device.*;
 import cn.kycraft.lattice.create.content.train.security.*;
+
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.content.trains.entity.*;
 
 import net.minecraft.core.BlockPos;
 
@@ -115,7 +115,7 @@ class CarriageTransferTest {
     }
 
     @Test
-    void controlsSharePhysicalPortAndRemovalRetainsQueuedFault() {
+    void controlLinesAreIndependentOfSecurityAndRemovalRetainsFault() {
         var train = train(carriage());
         var manager = TrainDeviceManager.getManager(train);
         var location = location(train, 0, BlockPos.ZERO);
@@ -126,8 +126,7 @@ class CarriageTransferTest {
                                 location,
                                 cabId,
                                 TrainSecuritySystem.Capability.endpoint("LKJ display"));
-        List<TrainCircuitSystem.Resolution> feedback = new ArrayList<>();
-        display.subscribe(TrainControlEvents.RESOLUTION, m -> feedback.add(m.payload()));
+        var lines = manager.carriage(location).circuit().lines();
         var cab = manager.circuit().registerCab(location, cabId, "driver");
         assertSame(
                 display,
@@ -148,7 +147,7 @@ class CarriageTransferTest {
         manager.circuit().resolve();
         manager.security().dispatch(location, 1);
         assertTrue(display.active());
-        assertEquals(.5, feedback.getLast().command().traction());
+        assertEquals(.5, lines.read(CircuitLines.TRACTION));
         var host = manager.circuit().registerMonitor(location, hostId, "host");
         host.drive(new TrainCircuitSystem.MonitorOutput(true, 1, true));
         host.close();
@@ -326,14 +325,18 @@ class CarriageTransferTest {
         Collections.swap(train.carriages, 0, 1);
         manager.remapConsistIfNeeded();
 
-        assertDoesNotThrow(() -> cab.submit(
-                new TrainCircuitSystem.CabInput(
-                        cn.kycraft.lattice.create.content.train.drive.CabCommand.Reverser.FORWARD,
-                        0.7,
-                        0,
-                        0,
-                        false)));
-        assertDoesNotThrow(() -> monitor.drive(new TrainCircuitSystem.MonitorOutput(false, 0.3, false)));
+        assertDoesNotThrow(
+                () ->
+                        cab.submit(
+                                new TrainCircuitSystem.CabInput(
+                                        cn.kycraft.lattice.create.content.train.drive.CabCommand
+                                                .Reverser.FORWARD,
+                                        0.7,
+                                        0,
+                                        0,
+                                        false)));
+        assertDoesNotThrow(
+                () -> monitor.drive(new TrainCircuitSystem.MonitorOutput(false, 0.3, false)));
         assertDoesNotThrow(() -> manager.prepareControl(null, 2));
 
         var reorderedCabLoc = location(train, 1, new BlockPos(1, 2, 3));
@@ -446,9 +449,7 @@ class CarriageTransferTest {
                                 locA,
                                 sharedMonitorId,
                                 TrainSecuritySystem.Capability.endpoint("observer"));
-        List<TrainCircuitSystem.Resolution> observed = new ArrayList<>();
-        endpoint.subscribe(TrainControlEvents.RESOLUTION, m -> observed.add(m.payload()));
-
+        var wires = manager.carriage(locA).circuit().lines();
         // 1. Stale monitor handle cannot clear replacement's brake.
         var first = manager.circuit().registerMonitor(locA, sharedMonitorId, "monitor");
         var second = manager.circuit().registerMonitor(locA, sharedMonitorId, "monitor");
@@ -468,7 +469,7 @@ class CarriageTransferTest {
         manager.security().dispatch(locA, 1);
         assertTrue(manager.circuit().resolution(locA).emergency());
         assertTrue(endpoint.active());
-        assertTrue(observed.getLast().emergency());
+        assertEquals(1, wires.read(CircuitLines.EMERGENCY));
 
         // 3. Cross-carriage isolation with the SAME device UUIDs on carriage B.
         var cabA = manager.circuit().registerCab(locA, sharedCabId, "cab-A");
@@ -490,12 +491,12 @@ class CarriageTransferTest {
                 "Closing same-UUID monitor on carriage B must not disconnect carriage A's monitor");
 
         // 4. Even when the active monitor on carriage A closes, the shared external endpoint stays
-        // active and continues receiving resolutions.
+        // active and the local emergency stays latched.
         second.close();
         assertTrue(endpoint.active(), "Shared external endpoint must survive monitor close");
         manager.circuit().resolve();
         manager.security().dispatch(locA, 2);
         assertTrue(endpoint.active());
-        assertTrue(observed.size() >= 2);
+        assertEquals(1, wires.read(CircuitLines.EMERGENCY));
     }
 }

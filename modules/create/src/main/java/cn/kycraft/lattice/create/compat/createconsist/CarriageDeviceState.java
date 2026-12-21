@@ -1,5 +1,7 @@
 package cn.kycraft.lattice.create.compat.createconsist;
 
+import cn.kycraft.lattice.create.content.train.device.CarriageDeviceManager;
+
 import net.minecraft.nbt.CompoundTag;
 
 import java.util.HashMap;
@@ -10,7 +12,30 @@ import java.util.function.Supplier;
 public interface CarriageDeviceState {
     Store lattice$deviceState();
 
+    /**
+     * Exchange a live store, including subscriptions and runtime items, when a native mirror
+     * changes.
+     */
+    Store lattice$replaceDeviceState(Store next);
+
+    static void transfer(CarriageDeviceState from, CarriageDeviceState to) {
+        if (from == to) return;
+        var moving = from.lattice$replaceDeviceState(new Store());
+        to.lattice$replaceDeviceState(moving);
+    }
+
     final class Store {
+        private CarriageDeviceManager manager;
+
+        public CarriageDeviceManager manager(Supplier<CarriageDeviceManager> factory) {
+            if (manager == null) manager = factory.get();
+            return manager;
+        }
+
+        public boolean owns(CarriageDeviceManager cds) {
+            return manager == cds;
+        }
+
         private final Map<String, Object> runtime = new HashMap<>();
         private final Map<String, Supplier<CompoundTag>> writers = new HashMap<>();
         private CompoundTag saved = new CompoundTag();
@@ -41,6 +66,7 @@ public interface CarriageDeviceState {
         }
 
         public void read(CompoundTag tag) {
+            manager = null;
             runtime.clear();
             writers.clear();
             saved = tag.copy();

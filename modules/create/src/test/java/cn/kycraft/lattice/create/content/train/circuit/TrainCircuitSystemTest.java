@@ -58,6 +58,179 @@ class TrainCircuitSystemTest {
     }
 
     @Test
+    void stoppedTripReleasesBrakesButAcceptsOnlyTheActiveCabsRawZero() {
+        var t = new TrainCircuitSystem(null);
+        var front = t.registerCab(CAB, "front");
+        var rear = t.registerCab(OTHER, "rear");
+        var monitor = t.registerMonitor(A, "LKJ");
+        t.selectCab(CAB);
+        t.setTractionMode(TractionMode.NATIVE);
+        var power = new CabInput(FORWARD, .625, 0, 0, false);
+        front.submit(power);
+        rear.submit(CabInput.idle());
+        t.observeSpeed(.3);
+        monitor.drive(new MonitorOutput(true, 1, true, true));
+        assertTrue(t.resolve().emergency());
+        front.submit(CabInput.idle());
+        assertTrue(t.resolve().emergency());
+        front.submit(power);
+        monitor.drive(MonitorOutput.clear());
+        t.observeSpeed(0);
+        var stopped = t.resolve();
+        assertFalse(stopped.emergency());
+        assertEquals(0, stopped.command().brake());
+        assertTrue(stopped.tractionBlocked());
+        assertEquals(0, stopped.command().traction());
+        assertTrue(t.tractionResetRequired());
+        assertEquals(0, CreateDriveAdapter.constrainNative(.1, 0, .05, stopped));
+        t.resetEmergency();
+        front.submit(new CabInput(NEUTRAL, .625, 0, 0, false));
+        assertTrue(t.resolve().tractionBlocked());
+        front.submit(power);
+        t.releaseCab();
+        assertTrue(t.resolve().tractionBlocked());
+        t.selectCab(OTHER);
+        rear.submit(new CabInput(REVERSE, .5, 0, 0, false));
+        assertTrue(t.resolve().tractionBlocked());
+        rear.submit(new CabInput(REVERSE, 0, .25, 0, false));
+        assertEquals(.25, t.resolve().command().brakeI());
+        assertFalse(t.tractionResetRequired());
+        rear.submit(new CabInput(REVERSE, .5, 0, 0, false));
+        assertEquals(-.5, t.resolve().command().signedTraction());
+    }
+
+    @Test
+    void waitingForZeroSurvivesReloadAndDoesNotUseADefaultIdleInput() {
+        var t = new TrainCircuitSystem(null);
+        var power = new CabInput(FORWARD, .5, 0, 0, false);
+        t.registerCab(CAB, "front").submit(power);
+        t.selectCab(CAB);
+        var monitor = t.registerMonitor(A, "LKJ");
+        monitor.drive(new MonitorOutput(true, 1, true, true));
+        t.resolve();
+        monitor.drive(MonitorOutput.clear());
+        t.observeSpeed(0);
+        assertTrue(t.resolve().tractionBlocked());
+        var saved = new CompoundTag();
+        t.write(saved);
+        var restored = new TrainCircuitSystem(null);
+        restored.read(saved);
+        var replacement = restored.registerCab(CAB, "front");
+        assertTrue(restored.resolve().tractionBlocked());
+        replacement.submit(power);
+        assertTrue(restored.resolve().tractionBlocked());
+        replacement.submit(CabInput.idle());
+        assertFalse(restored.resolve().tractionBlocked());
+        replacement.submit(power);
+        assertEquals(.5, restored.resolve().command().traction());
+    }
+
+    @Test
+    void onlyOneUnambiguousMasterCanRearmTheConsist() {
+        var t = new TrainCircuitSystem(null);
+        var train = UUID.randomUUID();
+        var a = new TrainDeviceLocation(train, 0, UUID.randomUUID(), net.minecraft.core.BlockPos.ZERO);
+        var b = new TrainDeviceLocation(train, 1, UUID.randomUUID(), net.minecraft.core.BlockPos.ZERO);
+        var monitor = t.registerMonitor(a, A, "LKJ");
+        var cab = t.registerCab(b, CAB, "master");
+        var other = t.registerCab(a, OTHER, "standby");
+        cab.submit(new CabInput(FORWARD, 1, 0, 0, false));
+        t.selectCab(b, CAB);
+        monitor.drive(new MonitorOutput(true, 1, true, true));
+        assertTrue(t.resolve().emergency());
+        monitor.drive(MonitorOutput.clear());
+        t.observeSpeed(a, 0);
+        assertEquals(0, t.resolve().command().traction());
+        t.selectCab(a, OTHER);
+        other.submit(CabInput.idle());
+        cab.submit(CabInput.idle());
+        t.resolve();
+        assertTrue(t.tractionResetRequired());
+        t.releaseCab(a);
+        cab.submit(new CabInput(FORWARD, 1, 0, 0, false));
+        assertTrue(t.resolve().tractionBlocked());
+        cab.submit(CabInput.idle());
+        assertFalse(t.resolve().tractionBlocked());
+        cab.submit(new CabInput(FORWARD, 1, 0, 0, false));
+        assertEquals(1, t.resolve().command().traction());
+    }
+
+    @Test
+    void bypassedTripDoesNotRequireHandleResetAndZeroAtStopAlreadySuffices() {
+        var t = new TrainCircuitSystem(null);
+        var cab = t.registerCab(CAB, "front");
+        t.selectCab(CAB);
+        var monitor = t.registerMonitor(A, "LKJ");
+        t.setBypassed(A, true);
+        t.observeSpeed(0);
+        cab.submit(new CabInput(FORWARD, 1, 0, 0, false));
+        monitor.drive(new MonitorOutput(true, 1, true, true));
+        assertFalse(t.resolve().emergency());
+        monitor.drive(MonitorOutput.clear());
+        assertEquals(1, t.resolve().command().traction());
+        assertFalse(t.tractionResetRequired());
+        t.setBypassed(A, false);
+        monitor.drive(new MonitorOutput(true, 1, true, true));
+        assertTrue(t.resolve().emergency());
+        cab.submit(CabInput.idle());
+        monitor.drive(MonitorOutput.clear());
+        assertFalse(t.resolve().tractionBlocked());
+        cab.submit(new CabInput(FORWARD, 1, 0, 0, false));
+        assertEquals(1, t.resolve().command().traction());
+    }
+
+    @Test
+    void automaticTripNeedsWithdrawalAndStandstillAndDoesNotResetAnotherSource() {
+        var t = new TrainCircuitSystem(null);
+        var monitor = t.registerMonitor(A, "automatic");
+        var other = t.registerMonitor(B, "fault");
+        var cab = t.registerCab(CAB, "front");
+        cab.submit(new CabInput(FORWARD, 0, 0, .35, false));
+        t.selectCab(CAB);
+        monitor.drive(new MonitorOutput(true, 1, true, true));
+        t.observeSpeed(0);
+        assertTrue(t.resolve().emergency());
+        t.observeSpeed(.1);
+        monitor.drive(MonitorOutput.clear());
+        assertTrue(t.resolve().emergency());
+        t.observeSpeed(Double.NaN);
+        assertTrue(t.resolve().emergency());
+        other.drive(new MonitorOutput(true, 1, true));
+        t.resolve();
+        other.drive(MonitorOutput.clear());
+        t.observeSpeed(0);
+        assertTrue(t.resolve().emergency());
+        assertEquals(List.of(B), t.resolution().activeMonitors());
+        t.resetEmergency();
+        assertFalse(t.resolve().emergency());
+        assertEquals(.35, t.resolution().command().brakeD());
+    }
+
+    @Test
+    void automaticTripSurvivesReloadButCannotReleaseAnEarlierFault() {
+        var t = new TrainCircuitSystem(null);
+        var a = t.registerMonitor(A, "automatic");
+        a.drive(new MonitorOutput(true, 1, true, true));
+        assertTrue(t.resolve().emergency());
+        var tag = new CompoundTag();
+        t.write(tag);
+        var restored = new TrainCircuitSystem(null);
+        restored.read(tag);
+        var next = restored.registerMonitor(A, "automatic");
+        next.drive(MonitorOutput.clear());
+        restored.observeSpeed(.01);
+        assertTrue(restored.resolve().emergency());
+        restored.observeSpeed(0);
+        assertFalse(restored.resolve().emergency());
+        next.drive(new MonitorOutput(true, 1, true));
+        restored.resolve();
+        next.drive(new MonitorOutput(true, 1, true, true));
+        restored.resolve();
+        next.drive(MonitorOutput.clear());
+        assertTrue(restored.resolve().emergency());
+    }
+
+    @Test
     void registrationDoesNotTakeControlAndBothBrakeHandlesSurvive() {
         var t = new TrainCircuitSystem(null);
         t.registerCab(CAB, "front").submit(new CabInput(FORWARD, .8, .2, .3, false));

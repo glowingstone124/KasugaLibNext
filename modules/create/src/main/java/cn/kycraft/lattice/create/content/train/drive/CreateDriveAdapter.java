@@ -1,10 +1,10 @@
 package cn.kycraft.lattice.create.content.train.drive;
 
-import com.simibubi.create.content.trains.entity.Train;
-
 import cn.kycraft.lattice.create.compat.createconsist.TrainAssemblies;
 import cn.kycraft.lattice.create.compat.drive.LoconauticsDriveAdapter;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceManager;
+
+import com.simibubi.create.content.trains.entity.Train;
 
 import net.neoforged.fml.ModList;
 
@@ -24,8 +24,8 @@ public final class CreateDriveAdapter {
         var resolved = circuit.resolution();
         if (!resolved.controlled()
                 || resolved.mode()
-                        != cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.TractionMode
-                                .LATTICE) return OptionalDouble.empty();
+                        != cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem
+                                .TractionMode.LATTICE) return OptionalDouble.empty();
         TrainDynamicsSystem dynamics;
         try {
             dynamics = manager.getOrCreateSystem(TrainDynamicsSystem.TYPE);
@@ -33,17 +33,12 @@ public final class CreateDriveAdapter {
             return OptionalDouble.empty();
         }
         if (dynamics == null) return OptionalDouble.empty();
-        var command = resolved.command();
         Train train = manager.getTrain();
         if (train.derailed || isLoconauticsShadow(train)) {
             return OptionalDouble.empty();
         }
-        return dynamics.stepWithBasicVehicle(
-                gameTick,
-                TrainAssemblies.carriageIds(train),
-                command,
-                circuit::carriageBrake,
-                speedAtTickStart);
+        return dynamics.stepCarriages(
+                gameTick, TrainAssemblies.carriageIds(train), circuit, speedAtTickStart);
     }
 
     /**

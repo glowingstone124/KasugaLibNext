@@ -1,14 +1,14 @@
 package cn.kycraft.lattice.create.content.train.security;
 
-import cn.kycraft.lattice.create.compat.createconsist.*;
 import cn.kycraft.lattice.create.content.train.device.*;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.*;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.*;
 
-/** Train-level registration; acquisition and buses are strictly carriage scoped. */
+/** One security bus per CDS. Train-level callers are routed by current address. */
 public final class TrainSecuritySystem extends TrainDeviceSystem
         implements ITrainDeviceRegistration<TrainSecuritySystem.Capability> {
     public static final TrainDeviceSystemType<TrainSecuritySystem> TYPE =
@@ -33,6 +33,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         TrainSecuritySystem owner;
         CarriageEventBus.Port control;
         long lastSample = Long.MIN_VALUE;
+        double sampledSpeed;
         long tick = Long.MIN_VALUE;
 
         Context(UUID id) {
@@ -41,89 +42,91 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         }
     }
 
-    private final Map<UUID, Context> contexts = new LinkedHashMap<>();
-    // Serialized selections are not live bus contexts until a current carriage claims them.
-    private final Map<UUID, CompoundTag> pendingRestore = new LinkedHashMap<>();
+    private final CarriageDeviceManager cds;
+    private Context local;
+    // Only a standalone simulator has no physical carriage to hold its state.
+    private final Map<UUID, Context> simulated;
 
     public TrainSecuritySystem(TrainDeviceManager manager) {
         super(manager);
+        cds = null;
+        simulated = trainView() ? null : new LinkedHashMap<>();
+    }
+
+    private TrainSecuritySystem(CarriageDeviceManager cds, Context context) {
+        super(null);
+        this.cds = cds;
+        simulated = null;
+        local = context;
+        cds.store().persist("Security", () -> writeContext(local));
+        rerouted();
+    }
+
+    public static TrainSecuritySystem local(CarriageDeviceManager cds) {
+        return new TrainSecuritySystem(cds, readContext(cds.id(), cds.store().saved("Security")));
+    }
+
+    private boolean trainView() {
+        return manager != null && manager.getTrain() != null;
+    }
+
+    private List<Context> contexts() {
+        if (cds != null) return List.of(local);
+        if (trainView()) return manager.carriages().stream().map(c -> c.security().local).toList();
+        return List.copyOf(simulated.values());
+    }
+
+    /** The CDS may reuse the already selected sensor to prove a standstill. */
+    public double sampledSpeed() {
+        return local != null && local.lastSample != Long.MIN_VALUE && local.lastSample == local.tick
+                ? local.sampledSpeed
+                : Double.NaN;
+    }
+
+    public CarriageEventBus localEvents() {
+        return Objects.requireNonNull(local, "A physical carriage is required").bus;
+    }
+
+    public void invalidateRoute() {
+        retire(local);
+        local.lastSample = Long.MIN_VALUE;
+    }
+
+    public void rerouted() {
+        context(cds.location(BlockPos.ZERO));
+        for (var device : local.devices.values())
+            device.port.relocate(cds.location(device.location().position()));
     }
 
     private Context context(TrainDeviceLocation location) {
-        Objects.requireNonNull(location);
-        Context c = contexts.get(location.carriageId());
-        if (manager != null && manager.getTrain() != null) {
-            var train = manager.getTrain();
-            if (!train.id.equals(location.trainId())
-                    || location.carriageIndex() >= train.carriages.size())
-                throw new IllegalArgumentException("Stale train location");
-            var carriage = train.carriages.get(location.carriageIndex());
-            if (!(carriage instanceof CarriageIdentity identity)
-                    || !location.carriageId().equals(identity.lattice$carriageId()))
-                throw new IllegalArgumentException("Stale carriage location");
-            var store = ((CarriageDeviceState) carriage).lattice$deviceState();
-            c =
-                    store.get(
-                            "Security",
-                            () -> {
-                                Context result = contexts.get(location.carriageId());
-                                return result == null
-                                        ? readContext(
-                                                location.carriageId(), store.saved("Security"))
-                                        : result;
-                            });
-            Context savedContext = c;
-            store.persist("Security", () -> writeContext(savedContext));
-        }
-        if (c == null) c = new Context(location.carriageId());
-        CompoundTag restored = pendingRestore.remove(location.carriageId());
-        if (restored != null) {
-            c.selected = restored.hasUUID("Selected") ? restored.getUUID("Selected") : null;
-            c.bypassed.clear();
-            for (Tag entry : restored.getList("Bypassed", Tag.TAG_STRING))
-                c.bypassed.add(UUID.fromString(entry.getAsString()));
-            c.lastSample = Long.MIN_VALUE;
-        }
-        if (c.owner != this) {
-            if (c.owner != null) {
-                c.owner.contexts.remove(c.id);
-                for (var d : List.copyOf(c.devices.values())) d.detach();
-                c.bus.discardPending();
-            }
-            c.owner = this;
-            contexts.put(c.id, c);
-        }
+        if (trainView()) return manager.carriage(location).security().context(location);
+        if (cds != null) cds.check(location);
+        Context c =
+                cds != null
+                        ? local
+                        : simulated.computeIfAbsent(location.carriageId(), Context::new);
+        c.owner = this;
         if (c.control == null || !c.control.active())
             c.control =
                     c.bus.attach(
                             location,
                             UUID.nameUUIDFromBytes(
                                     (c.id + "/tss")
-                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                            "TSS");
         else c.control.relocate(location);
         return c;
     }
 
     @Override
     public DeviceConnection register(TrainDeviceLocation location, UUID id, Capability capability) {
-        DeviceConnection connection = registerInternal(location, id, capability);
-        connection.externallyRegistered = true;
-        return connection;
-    }
-
-    /**
-     * Acquires an internal bus publisher lease for {@code TrainCircuitSystem}. Releasing all
-     * circuit leases closes the port only when no external endpoint registered the same device ID.
-     */
-    public DeviceConnection registerCircuitPublisher(TrainDeviceLocation location, UUID id) {
-        DeviceConnection connection =
-                registerInternal(location, id, Capability.endpoint("Circuit device"));
-        connection.circuitPublishers++;
-        return connection;
+        return registerInternal(location, id, capability);
     }
 
     private DeviceConnection registerInternal(
             TrainDeviceLocation location, UUID id, Capability capability) {
+        if (trainView())
+            return manager.carriage(location).security().registerInternal(location, id, capability);
         Context c = context(location);
         var old = c.devices.get(id);
         if (old != null
@@ -136,7 +139,8 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             return old;
         }
         if (old != null) old.close();
-        var result = new DeviceConnection(c, capability, c.bus.attach(location, id));
+        var result =
+                new DeviceConnection(c, capability, c.bus.attach(location, id, capability.label()));
         c.devices.put(id, result);
         return result;
     }
@@ -145,8 +149,6 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         private final Context context;
         private final Capability capability;
         private final CarriageEventBus.Port port;
-        private boolean externallyRegistered;
-        private int circuitPublishers;
 
         private DeviceConnection(Context c, Capability capability, CarriageEventBus.Port port) {
             this.context = c;
@@ -173,15 +175,6 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             port.relocate(next);
         }
 
-        public void releaseCircuitPublisher(CarriageEventBus.Type<?> controlEventType) {
-            if (!active()) return;
-            if (controlEventType != null) port.discardQueued(controlEventType);
-            if (circuitPublishers > 0) circuitPublishers--;
-            if (circuitPublishers == 0 && !externallyRegistered) {
-                close();
-            }
-        }
-
         public <T> AutoCloseable subscribe(
                 CarriageEventBus.Type<T> type,
                 UUID source,
@@ -199,6 +192,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             if (!active()) throw new IllegalStateException("Stale device connection");
             boolean acquisition =
                     type.equals(TrainInputEvents.SPEED)
+                            || type.equals(TrainInputEvents.TRACK_CODES)
                             || type.equals(TrainInputEvents.MODEL)
                             || type.equals(TrainInputEvents.JOINT)
                             || type.equals(TrainInputEvents.JOINT_LEVEL);
@@ -208,6 +202,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
                             || context.bypassed.contains(deviceId()))) return;
             if (type.equals(TrainInputEvents.SPEED)) {
                 context.lastSample = tick;
+                context.sampledSpeed = ((TrainInputEvents.Speed) value).metersPerSecond() / 20;
                 context.control.emit(
                         TrainInputEvents.VALIDITY,
                         new TrainInputEvents.SourceValidity(context.selected, true, ""),
@@ -288,18 +283,12 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
 
     /** Existing TDS barrier now only delivers already-published inputs; it never polls devices. */
     public void sample(long tick) {
-        if (!pendingRestore.isEmpty() && manager != null && manager.getTrain() != null) {
-            boolean reliable =
-                    manager.getTrain().carriages.stream()
-                            .allMatch(
-                                    carriage ->
-                                            carriage instanceof CarriageIdentity identity
-                                                    && identity.lattice$carriageId() != null);
-            // A restored train can reach its control phase before any device has been scanned.
-            // Claim only actual current carriages, attaching their control ports before dispatch.
-            onConsistObserved(reliable, null);
+        if (trainView()) {
+            for (var car : manager.carriages()) car.security().sample(tick);
+            return;
         }
-        for (Context c : List.copyOf(contexts.values())) {
+        for (Context c : contexts()) {
+            if (c.control == null) continue;
             c.tick = tick;
             c.bus.dispatch(tick);
             if (c.lastSample != tick) {
@@ -311,8 +300,14 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
 
     /** Native body unload closes live ports without deleting persistent source selection. */
     public void disconnect(TrainDeviceLocation location) {
-        Context c = contexts.get(location.carriageId());
-        if (c == null || c.owner != this) return;
+        if (trainView()) {
+            var car = manager.findCarriage(location.carriageId());
+            if (car != null && car.location(location.position()).sameRouting(location))
+                car.security().disconnect(location);
+            return;
+        }
+        Context c = cds == null ? simulated.get(location.carriageId()) : local;
+        if (c == null || c.owner != this || !c.id.equals(location.carriageId())) return;
         for (var connection : List.copyOf(c.devices.values())) connection.detach();
         c.bus.discardPending();
         c.lastSample = Long.MIN_VALUE;
@@ -330,9 +325,10 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     }
 
     private Context single() {
+        var contexts = contexts();
         if (contexts.size() != 1)
             throw new IllegalStateException("Explicit carriage location required");
-        return contexts.values().iterator().next();
+        return contexts.getFirst();
     }
 
     private TrainDeviceLocation singleLocation() {
@@ -369,44 +365,6 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         c.owner = null;
     }
 
-    @Override
-    public void onConsistObserved(boolean reliable, TrainAssemblyChanged change) {
-        if (!reliable || manager == null || manager.getTrain() == null) return;
-        var train = manager.getTrain();
-        for (int i = 0; i < train.carriages.size(); i++)
-            if (train.carriages.get(i) instanceof CarriageIdentity identity
-                    && identity.lattice$carriageId() != null)
-                context(
-                        new TrainDeviceLocation(
-                                train.id,
-                                i,
-                                identity.lattice$carriageId(),
-                                net.minecraft.core.BlockPos.ZERO));
-        for (var entry : List.copyOf(contexts.entrySet()))
-            if (train.carriages.stream()
-                    .noneMatch(
-                            c ->
-                                    c instanceof CarriageIdentity identity
-                                            && entry.getKey()
-                                                    .equals(identity.lattice$carriageId()))) {
-                retire(entry.getValue());
-                contexts.remove(entry.getKey());
-            }
-        pendingRestore
-                .keySet()
-                .removeIf(
-                        id ->
-                                train.carriages.stream()
-                                        .noneMatch(
-                                                carriage ->
-                                                        carriage
-                                                                        instanceof
-                                                                        CarriageIdentity identity
-                                                                && id.equals(
-                                                                        identity
-                                                                                .lattice$carriageId())));
-    }
-
     private static CompoundTag writeContext(Context c) {
         CompoundTag t = new CompoundTag();
         t.putUUID("CarriageId", c.id);
@@ -428,28 +386,29 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     @Override
     protected void writeData(CompoundTag tag) {
         ListTag list = new ListTag();
-        for (Context c : contexts.values()) {
-            CompoundTag t = new CompoundTag();
-            t.putUUID("CarriageId", c.id);
-            if (c.selected != null) t.putUUID("Selected", c.selected);
-            ListTag bypass = new ListTag();
-            for (UUID id : c.bypassed) bypass.add(StringTag.valueOf(id.toString()));
-            t.put("Bypassed", bypass);
-            list.add(t);
-        }
-        for (var entry : pendingRestore.entrySet())
-            if (!contexts.containsKey(entry.getKey())) list.add(entry.getValue().copy());
+        for (var c : contexts()) list.add(writeContext(c));
         tag.put("Carriages", list);
     }
 
     @Override
     protected void readData(CompoundTag tag, int version) {
-        for (Context c : List.copyOf(contexts.values())) retire(c);
-        contexts.clear();
-        pendingRestore.clear();
+        if (simulated != null) {
+            for (var c : contexts()) retire(c);
+            simulated.clear();
+        }
         for (Tag entry : tag.getList("Carriages", Tag.TAG_COMPOUND)) {
             CompoundTag saved = (CompoundTag) entry;
-            pendingRestore.put(saved.getUUID("CarriageId"), saved.copy());
+            var id = saved.getUUID("CarriageId");
+            if (simulated != null) {
+                simulated.put(id, readContext(id, saved));
+                continue;
+            }
+            var car = cds != null ? cds : manager.findCarriage(id);
+            if (car == null || !id.equals(car.id())) continue;
+            var security = car.security();
+            security.invalidateRoute();
+            security.local = readContext(id, saved);
+            security.rerouted();
         }
     }
 }

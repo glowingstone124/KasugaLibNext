@@ -1,12 +1,12 @@
 package cn.kycraft.lattice.create.compat.drive;
 
+import cn.kycraft.lattice.create.compat.createconsist.*;
+import cn.kycraft.lattice.create.content.train.device.*;
+
 import com.simibubi.create.content.trains.entity.*;
 
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
-
-import cn.kycraft.lattice.create.compat.createconsist.*;
-import cn.kycraft.lattice.create.content.train.device.*;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -26,6 +26,9 @@ public final class ExternalTrainCarriers {
     private static final Map<MinecraftServer, Map<UUID, Carrier>> SERVERS = new IdentityHashMap<>();
 
     private ExternalTrainCarriers() {}
+
+    /** A native vehicle may carry end fittings without a cabinet or a railway bogey. */
+    public interface Attachment {}
 
     public static final class Carrier {
         private final ServerSubLevel body;
@@ -79,7 +82,19 @@ public final class ExternalTrainCarriers {
                     .toList();
         }
 
+        /** Positive in the local direction of the leading end, independent of the body's pose. */
+        public Optional<net.minecraft.world.phys.Vec3> forward() {
+            if (ModList.get().isLoaded("loconautics")
+                    && com.lycoris.loconautics.trainphysics.state.SableTrainRegistry.bySubLevel(
+                                    bodyId())
+                            != null)
+                return ActualTrainSpeed.longitudinal(train, location(BlockPos.ZERO), "LOCONAUTICS");
+            if (!ModList.get().isLoaded("simurail")) return Optional.empty();
+            return localLongitudinal(location(BlockPos.ZERO));
+        }
+
         public double speed() {
+            if (!ModList.get().isLoaded("simurail")) return Double.NaN;
             var bogeys =
                     blockEntities().stream()
                             .filter(
@@ -100,6 +115,34 @@ public final class ExternalTrainCarriers {
             var axis = bogeys.getFirst().getDirection();
             return body.latestLinearVelocity.dot(axis);
         }
+    }
+
+    public record BodyHit(
+            UUID id, net.minecraft.world.phys.Vec3 worldPosition, CarriageDeviceManager devices) {}
+
+    /** Sable block clicks use storage coordinates. The clicked block need not be a block entity. */
+    public static BodyHit inspect(ServerLevel level, BlockPos storagePos) {
+        if (!ModList.get().isLoaded("sable")) return null;
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null || !container.inBounds(storagePos)) return null;
+        for (var raw : container.getAllSubLevels()) {
+            if (!(raw instanceof ServerSubLevel body)
+                    || body.isRemoved()
+                    || !body.getPlot().contains(storagePos.getCenter())) continue;
+            var carrier = SERVERS.getOrDefault(level.getServer(), Map.of()).get(body.getUniqueId());
+            var cds =
+                    carrier == null || carrier.body != body
+                            ? null
+                            : carrier.manager()
+                                    .findCarriage(
+                                            ((CarriageIdentity) carrier.carriage)
+                                                    .lattice$carriageId());
+            return new BodyHit(
+                    body.getUniqueId(),
+                    body.logicalPose().transformPosition(storagePos.getCenter()),
+                    cds);
+        }
+        return null;
     }
 
     public static List<Carrier> carriers(TrainDeviceManager manager) {
@@ -197,7 +240,9 @@ public final class ExternalTrainCarriers {
     public static String axisKey(TrainDeviceLocation location) {
         var carrier = carrier(location);
         var bogey = carrier == null ? null : axisBogey(carrier);
-        return bogey == null ? null : location.carriageId() + "/" + bogey.getBlockPos() + "/" + bogey.getFacing();
+        return bogey == null
+                ? null
+                : location.carriageId() + "/" + bogey.getBlockPos() + "/" + bogey.getFacing();
     }
 
     public static Optional<net.minecraft.world.phys.Vec3> localLongitudinal(TrainDeviceLocation location) {
@@ -205,6 +250,20 @@ public final class ExternalTrainCarriers {
         var bogey = carrier == null ? null : axisBogey(carrier);
         if (bogey == null) return Optional.empty();
         return Optional.of(net.minecraft.world.phys.Vec3.atLowerCornerOf(bogey.getFacing().getNormal()));
+    }
+
+    static Optional<ReferenceRailContact> referenceContact(TrainDeviceLocation location, boolean forward) {
+        var carrier = carrier(location);
+        var bogey = carrier == null ? null : axisBogey(carrier);
+        var group = bogey == null ? null : bogey.getGroup();
+        if (group == null || !referenceGroupUnique(location, group)) return Optional.empty();
+        int sense = referenceSense(bogey, group);
+        if (sense == 0) return Optional.empty();
+        var axle = (sense == 1) == forward ? group.getLeadingAxle() : group.getTrailingAxle();
+        if (axle == null || !axle.hasTrack()
+                || !location.carriageId().equals(((NativeAxleIdentity) axle).lattice$carriageId()))
+            return Optional.empty();
+        return ReferenceRailContact.of(axle.getTrackGraph(), axle.getTrackPoint());
     }
 
     public static Optional<List<UUID>> referenceCarriages(TrainDeviceLocation location) {
@@ -255,27 +314,25 @@ public final class ExternalTrainCarriers {
                                 ? com.lycoris.loconautics.trainphysics.state.SableTrainRegistry
                                         .bySubLevel(body.getUniqueId())
                                 : null;
-                boolean simurail =
-                        ModList.get().isLoaded("simurail")
-                                && body.getPlot().getLoadedChunks().stream()
-                                        .anyMatch(
-                                                c ->
-                                                        c
-                                                                .getChunk()
-                                                                .getBlockEntities()
-                                                                .values()
-                                                                .stream()
-                                                                .anyMatch(
-                                                                        b ->
-                                                                                b
-                                                                                        instanceof
-                                                                                        com
-                                                                                                .crystaelix
-                                                                                                .simurail
-                                                                                                .content
-                                                                                                .bogey
-                                                                                                .PhysicsBogeyBlockEntity));
-                if (cart == null && !simurail) continue;
+                boolean simurail=false, equipped=false;
+                boolean hasSimurail=ModList.get().isLoaded("simurail");
+                for (var holder : body.getPlot().getLoadedChunks()) {
+                    for (var block : holder.getChunk().getBlockEntities().values()) {
+                        if (block.isRemoved()) continue;
+                        if (hasSimurail
+                                && block
+                                        instanceof
+                                        com.crystaelix.simurail.content.bogey
+                                                .PhysicsBogeyBlockEntity) simurail = true;
+                        if (block instanceof Attachment
+                                || block.getBlockState().getBlock()
+                                        instanceof
+                                        cn.kycraft.lattice.content.equipment.DeviceContainer)
+                            equipped = true;
+                    }
+                    if (simurail || !hasSimurail && equipped) break;
+                }
+                if (cart == null && !simurail && !equipped) continue;
                 seen.add(body.getUniqueId());
                 var carrier = carriers.get(body.getUniqueId());
                 if (carrier != null && carrier.body != body) {
@@ -301,7 +358,7 @@ public final class ExternalTrainCarriers {
                     var userData = body.getUserDataTag();
                     var saved = userData == null ? new CompoundTag() : userData.getCompound(KEY);
                     if (physical == null) {
-                        if (!simurail) continue;
+                        if (!simurail && (!equipped || cart!=null)) continue;
                         shadow =
                                 NativeTdsCarrier.create(
                                         body.getUniqueId(),
@@ -325,6 +382,7 @@ public final class ExternalTrainCarriers {
                                             || com.lycoris.loconautics.trainphysics.state
                                                             .CreateTrainShadow.of(cart.id())
                                                     == null);
+                    carrier.manager().markConsistDirty();
                     carriers.put(body.getUniqueId(), carrier);
                 } else if (physical != null
                         && (carrier.carriage != physical || carrier.train != shadow)) {
@@ -333,16 +391,13 @@ public final class ExternalTrainCarriers {
                         ((CarriageIdentity) physical)
                                 .lattice$setCarriageId(
                                         ((CarriageIdentity) carrier.carriage).lattice$carriageId());
-                        ((CarriageDeviceState) physical)
-                                .lattice$deviceState()
-                                .read(
-                                        ((CarriageDeviceState) carrier.carriage)
-                                                .lattice$deviceState()
-                                                .write());
+                        CarriageDeviceState.transfer((CarriageDeviceState) carrier.carriage, (CarriageDeviceState) physical);
                     }
+                    carrier.manager().markConsistDirty();
                     carrier.train = shadow;
                     carrier.carriage = physical;
                     carrier.standalone = false;
+                    carrier.manager().markConsistDirty();
                 }
                 if (ModList.get().isLoaded("simurail"))
                     for (BlockEntity be : carrier.blockEntities())
@@ -357,7 +412,7 @@ public final class ExternalTrainCarriers {
                                     carrier.manager(),
                                     carrier.location(BlockPos.ZERO));
                 if (carrier.standalone) {
-                    double measured = carrier.speed();
+                    double measured = simurail ? carrier.speed() : Double.NaN;
                     carrier.train.speed = Double.isFinite(measured) ? measured / 20 : Double.NaN;
                     var manager = carrier.manager();
                     manager.earlyTick(level);
@@ -377,11 +432,9 @@ public final class ExternalTrainCarriers {
     private static void retire(Carrier carrier) {
         if (ModList.get().isLoaded("simurail"))
             SimurailDriveAdapter.unbind(((CarriageIdentity) carrier.carriage).lattice$carriageId());
-        // A standalone manager belongs only to this native body. A shadow manager may own
-        // other physical carriages; its normal consist scan handles their device lifecycles.
-        if (carrier.standalone)
-            carrier.manager().notifyDisassemble(net.minecraft.core.Direction.NORTH, BlockPos.ZERO);
-        carrier.manager().security().disconnect(carrier.location(BlockPos.ZERO));
+        // The plot may already be gone. Release the original carrier only and never
+        // flush a world block, disassemble a sibling, or reconnect the old shadow.
+        carrier.manager().suspendCarriage(carrier.carriage);
     }
 
     /** Called by Sable's user-data serialization getter, including unload and shutdown saves. */

@@ -104,6 +104,7 @@ class TrainDriveScenarioTest {
         }
         var train = new Train(new UUID(3, 1), null, null, cars, List.of(4), true, 0);
         var manager = TrainDeviceManager.getManager(train);
+        cn.kycraft.lattice.create.content.train.device.TestControlLine.install(manager);
         var create =
                 manager.drivingControl()
                         .at(

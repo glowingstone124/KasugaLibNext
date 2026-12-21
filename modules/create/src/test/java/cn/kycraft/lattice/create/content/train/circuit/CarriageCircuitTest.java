@@ -157,6 +157,9 @@ class CarriageCircuitTest {
         cab.submit(
                 new TrainCircuitSystem.CabInput(CabCommand.Reverser.FORWARD, 0.0, 0.0, 0.6, false));
         manager.prepareControl(null, 13);
+        assertEquals(0.0, manager.circuit().effectiveResolution(locB).command().brake());
+        cn.kycraft.lattice.create.content.train.device.TestControlLine.install(manager);
+        manager.prepareControl(null, 14);
         assertEquals(0.6, manager.circuit().effectiveResolution(locA).command().brake());
         assertEquals(0.6, manager.circuit().effectiveResolution(locB).command().brake());
         assertEquals(0.6, manager.circuit().carriageBrake(locA.carriageId()));

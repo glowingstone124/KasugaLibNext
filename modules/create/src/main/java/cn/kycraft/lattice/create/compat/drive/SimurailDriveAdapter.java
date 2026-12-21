@@ -121,8 +121,10 @@ public final class SimurailDriveAdapter {
             var manager = entry.getValue().get();
             if (tick != Long.MIN_VALUE) manager.prepareControl(controlLevel(group), tick);
             var carrier = CARRIERS.get(entry.getKey());
-            var circuit = manager.circuit();
-            var resolved = circuit.effectiveResolution(carrier.location());
+            var cds = manager.findCarriage(entry.getKey());
+            if (cds == null || !cds.location(carrier.location().position()).sameRouting(carrier.location())) continue;
+            var circuit = cds.circuit();
+            var resolved = circuit.resolution();
             if (resolved.controlled())
                 inputs.add(
                         new cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem

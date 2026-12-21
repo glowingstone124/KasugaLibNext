@@ -13,15 +13,60 @@ import java.util.*;
 
 class CarriageEventBusTest {
     @Test
+    void tapIsPassiveAndHasNoReplayOrCrossCarDelivery() {
+        var loc = new TrainDeviceLocation(UUID.randomUUID(), 0, UUID.randomUUID(), BlockPos.ZERO);
+        var bus = new CarriageEventBus(loc.carriageId());
+        var other = new CarriageEventBus(UUID.randomUUID());
+        var port = bus.attach(loc, UUID.randomUUID(), "sensor");
+        var seen = new ArrayList<CarriageEventBus.Traffic>();
+        var stop = bus.observe(seen::add);
+        var type = TrainInputEvents.JOINT_LEVEL;
+        port.emit(type, new TrainInputEvents.JointLevel(true), 19);
+        other.dispatch(20);
+        assertTrue(seen.isEmpty());
+        bus.dispatch(20);
+        var listener = bus.attach(loc, UUID.randomUUID());
+        listener.subscribe(type, message -> {});
+        bus.dispatch(21);
+        assertEquals(1, seen.size());
+        assertEquals(19, seen.getFirst().occurred());
+        assertEquals(20, seen.getFirst().delivered());
+        assertEquals("sensor", bus.endpoints().getFirst().name());
+        stop.run();
+        port.emit(type, new TrainInputEvents.JointLevel(false), 22);
+        bus.dispatch(22);
+        port.close();
+        assertEquals(1, bus.endpoints().size());
+        assertEquals(1, seen.size());
+    }
+    @Test
     void collectorModelFollowsSelectedSourceAndCarriageAndReplaysOnlyCurrentState() {
         var security = new TrainSecuritySystem(null);
         var location = new TrainDeviceLocation(UUID.randomUUID(), 0, UUID.randomUUID(), BlockPos.ZERO);
         var other = new TrainDeviceLocation(location.trainId(), 1, UUID.randomUUID(), BlockPos.ZERO);
         UUID first = UUID.randomUUID(), second = UUID.randomUUID();
-        var a = security.register(location, first, new TrainSecuritySystem.Capability("a", TrainSignalProvider.Input::unavailable));
-        var b = security.register(location, second, new TrainSecuritySystem.Capability("b", TrainSignalProvider.Input::unavailable));
-        var foreign = security.register(other, UUID.randomUUID(), TrainSecuritySystem.Capability.endpoint("foreign"));
-        var listener = security.register(location, UUID.randomUUID(), TrainSecuritySystem.Capability.endpoint("host"));
+        var a =
+                security.register(
+                        location,
+                        first,
+                        new TrainSecuritySystem.Capability(
+                                "a", TrainSignalProvider.Input::unavailable));
+        var b =
+                security.register(
+                        location,
+                        second,
+                        new TrainSecuritySystem.Capability(
+                                "b", TrainSignalProvider.Input::unavailable));
+        var foreign =
+                security.register(
+                        other,
+                        UUID.randomUUID(),
+                        TrainSecuritySystem.Capability.endpoint("foreign"));
+        var listener =
+                security.register(
+                        location,
+                        UUID.randomUUID(),
+                        TrainSecuritySystem.Capability.endpoint("host"));
         List<TrainInputEvents.Model> seen = new ArrayList<>(), cross = new ArrayList<>();
         listener.subscribe(TrainInputEvents.MODEL, m -> seen.add(m.payload()));
         foreign.subscribe(TrainInputEvents.MODEL, m -> cross.add(m.payload()));
@@ -37,7 +82,11 @@ class CarriageEventBusTest {
         security.selectProvider(location, second);
         b.emit(TrainInputEvents.MODEL, lattice, 2);
         security.dispatch(location, 2);
-        var late = security.register(location, UUID.randomUUID(), TrainSecuritySystem.Capability.endpoint("late"));
+        var late =
+                security.register(
+                        location,
+                        UUID.randomUUID(),
+                        TrainSecuritySystem.Capability.endpoint("late"));
         List<TrainInputEvents.Model> replay = new ArrayList<>();
         late.subscribe(TrainInputEvents.MODEL, m -> replay.add(m.payload()));
         security.dispatch(location, 3);
