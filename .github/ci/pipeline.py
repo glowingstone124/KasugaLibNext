@@ -106,11 +106,25 @@ def env_flag(name, default=False):
     return value.strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+DEFAULT_SOURCE_REPOSITORY = 'LatticeTeam/Lattice'
+RETIRED_SOURCE_REPOSITORIES = frozenset({'kasugalibgroup/kasugalibnext'})
+
+
 def source_repository():
-    value = os.environ.get('GITHUB_REPOSITORY', 'KasugaLibGroup/KasugaLibNext')
+    value = os.environ.get('GITHUB_REPOSITORY', DEFAULT_SOURCE_REPOSITORY)
+    if not isinstance(value, str):
+        raise ValueError('Invalid source repository')
+    value = value.strip().lower()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', value):
         raise ValueError('Invalid source repository')
+    if value in RETIRED_SOURCE_REPOSITORIES:
+        raise ValueError('Retired source repository alias is not accepted')
     return value
+
+
+def repository_cache_code():
+    """Stable cache namespace for the current repository; retired aliases are rejected."""
+    return bytes_digest(source_repository().encode('ascii'))
 
 
 def source_run_url():
@@ -333,6 +347,9 @@ def native_input_hash(platform, root=None):
 # Windows native/evidence caches are saved on Windows and restored on ubuntu,
 # so they use cross-OS archive mode and a bumped key version to avoid reading
 # legacy OS-scoped entries. Linux and macOS keep their existing v1 keys.
+# Both key families include the current repository's cache code (a full SHA-256
+# of the normalized repository slug) so entries created under the retired
+# repository alias can never occupy or satisfy the current namespace.
 CROSS_OS_CACHE_PLATFORMS = frozenset({'windows-x86_64'})
 
 
@@ -346,13 +363,13 @@ def native_cache_key(platform, fingerprint=None):
     if platform not in PLATFORMS:
         raise ValueError('Unsupported platform')
     fingerprint = native_input_hash(platform) if fingerprint is None else fingerprint
-    return f'lattice-native-{platform}-{cache_key_version(platform)}-{fingerprint}'
+    return f'lattice-native-{platform}-{cache_key_version(platform)}-{repository_cache_code()}-{fingerprint}'
 
 
 def evidence_cache_key(platform, fingerprint):
     if platform not in PLATFORMS:
         raise ValueError('Unsupported platform')
-    return f'lattice-evidence-{platform}-{cache_key_version(platform)}-{fingerprint}'
+    return f'lattice-evidence-{platform}-{cache_key_version(platform)}-{repository_cache_code()}-{fingerprint}'
 
 
 def jar_entry_bytes(path, name):

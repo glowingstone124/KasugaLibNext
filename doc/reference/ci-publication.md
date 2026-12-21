@@ -48,7 +48,7 @@ CI 的 `setup-lattice` 将 `.github/ci/maven-mirror.gradle` 复制到 Gradle 用
 
 nightly 入口显式将 `KUAYUE_MAVEN_USERNAME` 与 `KUAYUE_MAVEN_PASSWORD` 映射为 Reposilite 的令牌名与令牌值作为 HTTP Basic。可复用调用链只向发布作业转发 `reposilite-name` / `reposilite-token`。构建与测试节点不接收 Maven 写凭据。
 
-组织密钥的可访问范围必须包含 `KasugaLibGroup/KasugaLibNext` 仓库。Reposilite 路由必须覆盖所选仓库下的 `cn/kycraft/lattice/`、`lattice/build/` 与 `builder/lattice/`。发布器需要读写权限以校验上传，但不需要 MANAGER 权限。
+组织密钥的可访问范围必须包含 `LatticeTeam/Lattice` 仓库。Reposilite 路由必须覆盖所选仓库下的 `cn/kycraft/lattice/`、`lattice/build/` 与 `builder/lattice/`。发布器需要读写权限以校验上传，但不需要 MANAGER 权限。
 
 ## 发布保证与重试
 
@@ -62,10 +62,10 @@ nightly 入口显式将 `KUAYUE_MAVEN_USERNAME` 与 `KUAYUE_MAVEN_PASSWORD` 映�
 
 三平台（`linux-x86_64`、`windows-x86_64`、`macos-aarch64`）共用同一套精确键缓存逻辑，原生库缓存与 JNI 验证证据缓存彼此独立：
 
-- **原生库输入指纹 `native_input_hash`**：由 `modules/modelling/src/main/native/` 下真正参与编译的文件（`lattice_box3d_jni.c`、`box3d/src/**` 与 `box3d/include/**` 的 C/H/inl、各级 CMakeLists.txt）、平台标识与编译配置（`Release` 构建类型、库名 `lattice_box3d`、macOS 的 `CMAKE_OSX_ARCHITECTURES=arm64`、classifier）以及 `NATIVE_INPUT_SCHEMA=2` 常量组成，还包括 `modules/modelling/build.gradle` 中 `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` 标记区间的实际参数和任务实现；区间外无关修改不失效缓存。`README.md`、`BOX3D_SOURCES.json` 和 `box3d/LICENSE` 不参与指纹（二进制不变；上游完整性仍由 `verifyBox3DUpstream` 保证）。缓存键为 `lattice-native-<platform>-v1-<hash>`。
-- **验证证据指纹 `evidence_fingerprint(platform, bundle_jar)`**：由当前组装后的通用 JAR 内该平台原生库字节哈希、JNI 绑定相关类字节（`NativeBox3D.class` 与 `Box3DBackend.class`）、`.github/ci/fixtures/native/**` 探针内容（忽略 `build`/`.gradle`）以及 `VERIFICATION_VERSION` / 指纹 schema 常量组成。缓存键为 `lattice-evidence-<platform>-v1-<fingerprint>`。
+- **原生库输入指纹 `native_input_hash`**：由 `modules/modelling/src/main/native/` 下真正参与编译的文件（`lattice_box3d_jni.c`、`box3d/src/**` 与 `box3d/include/**` 的 C/H/inl、各级 CMakeLists.txt）、平台标识与编译配置（`Release` 构建类型、库名 `lattice_box3d`、macOS 的 `CMAKE_OSX_ARCHITECTURES=arm64`、classifier）以及 `NATIVE_INPUT_SCHEMA=2` 常量组成，还包括 `modules/modelling/build.gradle` 中 `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` 标记区间的实际参数和任务实现；区间外无关修改不失效缓存。`README.md`、`BOX3D_SOURCES.json` 和 `box3d/LICENSE` 不参与指纹（二进制不变；上游完整性仍由 `verifyBox3DUpstream` 保证）。缓存键为 `lattice-native-<platform>-v1-<repository-code>-<hash>`，其中 `<repository-code>` 是规范化仓库 `owner/name`（小写）的完整 SHA-256；旧仓库别名 `KasugaLibGroup/KasugaLibNext` 不再被接受，旧键条目也不会被读取或覆盖。
+- **验证证据指纹 `evidence_fingerprint(platform, bundle_jar)`**：由当前组装后的通用 JAR 内该平台原生库字节哈希、JNI 绑定相关类字节（`NativeBox3D.class` 与 `Box3DBackend.class`）、`.github/ci/fixtures/native/**` 探针内容（忽略 `build`/`.gradle`）以及 `VERIFICATION_VERSION` / 指纹 schema 常量组成。缓存键为 `lattice-evidence-<platform>-v1-<repository-code>-<fingerprint>`，同样带当前仓库的 `<repository-code>`；旧仓库别名与旧键条目一律视为未命中。
 - 两个缓存都只使用精确键，不使用 `restore-keys`；只有成功作业才保存缓存，精确键不可覆盖。
-- Windows 的 native 与 JNI 证据缓存由 Windows runner 保存、由 ubuntu 的 prepare/jni-cache 恢复，因此这些步骤显式开启 `actions/cache` 的 `enableCrossOsArchive: true`，并使用仅限 Windows 的 `v2` 键后缀（Linux/macOS 保持 `v1` 且不使用跨 OS 模式，现有缓存不受影响）；旧的 Windows `v1` 条目视为过期未命中。
+- Windows 的 native 与 JNI 证据缓存由 Windows runner 保存、由 ubuntu 的 prepare/jni-cache 恢复，因此这些步骤显式开启 `actions/cache` 的 `enableCrossOsArchive: true`，并使用仅限 Windows 的 `v2` 键版本（Linux/macOS 保持 `v1` 且不使用跨 OS 模式）；两个缓存族都在版本与指纹之间嵌入仓库缓存代号，首次换键按冷态重建，旧键条目（含旧 Windows `v1`）视为过期未命中且不改写。
 
 ### 信任边界与 TTL
 
@@ -89,7 +89,7 @@ JNI 证据复用有 30 天 TTL（从最初新鲜验证的 `verified_at` 起算�
 ## 手动执行与本地检查
 
 ```bash
-gh workflow run build-nightly-lattice.yml --repo KasugaLibGroup/KasugaLibNext --ref dev/pipeline
+gh workflow run build-nightly-lattice.yml --repo LatticeTeam/Lattice --ref chore/publish-check
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint .github/workflows/reuse-*.yml .github/workflows/build-nightly-lattice.yml
 ```

@@ -48,7 +48,7 @@ CI `setup-lattice` copies `.github/ci/maven-mirror.gradle` into the Gradle user 
 
 The nightly entry explicitly maps `KUAYUE_MAVEN_USERNAME` and `KUAYUE_MAVEN_PASSWORD` to the Reposilite token name and secret for HTTP Basic. The reusable call chain forwards these as reposilite-name/token only to publication. Build and test nodes receive no Maven write credentials.
 
-Organization secret access must include the KasugaLibGroup/KasugaLibNext repository. Reposilite routes must cover `cn/kycraft/lattice/`, `lattice/build/` and `builder/lattice/` under the selected repository. The publisher requires rw to verify uploads, without MANAGER privileges.
+Organization secret access must include the LatticeTeam/Lattice repository. Reposilite routes must cover `cn/kycraft/lattice/`, `lattice/build/` and `builder/lattice/` under the selected repository. The publisher requires rw to verify uploads, without MANAGER privileges.
 
 ## Publication Guarantees and Retries
 
@@ -62,10 +62,10 @@ Standard Reposilite PUT has no transaction across publications, so files may be 
 
 The three platforms (`linux-x86_64`, `windows-x86_64`, `macos-aarch64`) share one exact-key caching contract. Native-library caching and JNI verification-evidence caching are independent:
 
-- **Native input fingerprint `native_input_hash`**: computed from the files under `modules/modelling/src/main/native/` that actually participate in compilation (`lattice_box3d_jni.c`, C/H/inl under `box3d/src/**` and `box3d/include/**`, all CMakeLists.txt), platform identity, compile/link configuration (`Release` build type, library name `lattice_box3d`, macOS `CMAKE_OSX_ARCHITECTURES=arm64`, classifier) and `NATIVE_INPUT_SCHEMA=2`, including the actual parameters and task implementation inside the `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` sections of `modules/modelling/build.gradle`; unrelated edits outside those sections do not invalidate caches. `README.md`, `BOX3D_SOURCES.json` and `box3d/LICENSE` are excluded (they do not change the binary; upstream integrity remains enforced by `verifyBox3DUpstream`). Cache key: `lattice-native-<platform>-v1-<hash>`.
-- **Evidence fingerprint `evidence_fingerprint(platform, bundle_jar)`**: computed from the assembled aggregate JAR's native library bytes for that platform, JNI binding class bytes (`NativeBox3D.class` and `Box3DBackend.class`), probe content under `.github/ci/fixtures/native/**` (ignoring `build`/`.gradle`) and the `VERIFICATION_VERSION` / fingerprint schema constants. Cache key: `lattice-evidence-<platform>-v1-<fingerprint>`.
+- **Native input fingerprint `native_input_hash`**: computed from the files under `modules/modelling/src/main/native/` that actually participate in compilation (`lattice_box3d_jni.c`, C/H/inl under `box3d/src/**` and `box3d/include/**`, all CMakeLists.txt), platform identity, compile/link configuration (`Release` build type, library name `lattice_box3d`, macOS `CMAKE_OSX_ARCHITECTURES=arm64`, classifier) and `NATIVE_INPUT_SCHEMA=2`, including the actual parameters and task implementation inside the `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` sections of `modules/modelling/build.gradle`; unrelated edits outside those sections do not invalidate caches. `README.md`, `BOX3D_SOURCES.json` and `box3d/LICENSE` are excluded (they do not change the binary; upstream integrity remains enforced by `verifyBox3DUpstream`). Cache key: `lattice-native-<platform>-v1-<repository-code>-<hash>`, where `<repository-code>` is the full SHA-256 of the normalized (lowercase) repository `owner/name`; the retired alias `KasugaLibGroup/KasugaLibNext` is rejected and legacy keys are neither read nor overwritten.
+- **Evidence fingerprint `evidence_fingerprint(platform, bundle_jar)`**: computed from the assembled aggregate JAR's native library bytes for that platform, JNI binding class bytes (`NativeBox3D.class` and `Box3DBackend.class`), probe content under `.github/ci/fixtures/native/**` (ignoring `build`/`.gradle`) and the `VERIFICATION_VERSION` / fingerprint schema constants. Cache key: `lattice-evidence-<platform>-v1-<repository-code>-<fingerprint>`, carrying the same current-repository code; retired aliases and legacy keys are always misses.
 - Both caches use exact keys only, with no `restore-keys`; only successful jobs save caches, and exact keys are immutable.
-- Windows native and JNI evidence caches are saved on Windows runners and restored by the ubuntu prepare/jni-cache jobs, so those steps explicitly set `actions/cache`'s `enableCrossOsArchive: true` and use a Windows-only `v2` key suffix (Linux/macOS stay on `v1` without cross-OS mode, leaving existing caches valid); legacy Windows `v1` entries count as expired misses.
+- Windows native and JNI evidence caches are saved on Windows runners and restored by the ubuntu prepare/jni-cache jobs, so those steps explicitly set `actions/cache`'s `enableCrossOsArchive: true` and use a Windows-only `v2` key version (Linux/macOS stay on `v1` without cross-OS mode); both cache families embed the repository cache code between the version and fingerprint, so the first use of the new keys rebuilds cold while legacy keys (including Windows `v1`) count as expired misses and are not modified.
 
 ### Trust Boundary and TTL
 
@@ -89,7 +89,7 @@ JNI evidence reuse has a 30-day TTL counted from the original fresh verification
 ## Manual Execution and Local Checks
 
 ```bash
-gh workflow run build-nightly-lattice.yml --repo KasugaLibGroup/KasugaLibNext --ref dev/pipeline
+gh workflow run build-nightly-lattice.yml --repo LatticeTeam/Lattice --ref chore/publish-check
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint .github/workflows/reuse-*.yml .github/workflows/build-nightly-lattice.yml
 ```

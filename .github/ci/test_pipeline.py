@@ -730,10 +730,12 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(probe_hash, pipeline.probe_fingerprint(root))
             (probe_dir / 'build.gradle').write_text("plugins { id 'java' }\n")
             self.assertNotEqual(probe_hash, pipeline.probe_fingerprint(root))
+            repository_code = pipeline.repository_cache_code()
+            self.assertEqual(64, len(repository_code))
             self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith(
-                'lattice-native-linux-x86_64-v1-'))
+                f'lattice-native-linux-x86_64-v1-{repository_code}-'))
             self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith(
-                'lattice-native-windows-x86_64-v2-'))
+                f'lattice-native-windows-x86_64-v2-{repository_code}-'))
             self.assertEqual(64, len(pipeline.native_cache_key('linux-x86_64').rsplit('-', 1)[1]))
             self.assertEqual(64, len(pipeline.native_cache_key('windows-x86_64').rsplit('-', 1)[1]))
 
@@ -761,12 +763,13 @@ class PublicationTest(unittest.TestCase):
             self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
             with patch.object(pipeline, 'VERIFICATION_VERSION', pipeline.VERIFICATION_VERSION + 1):
                 self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
+            repository_code = pipeline.repository_cache_code()
             self.assertTrue(pipeline.evidence_cache_key('macos-aarch64', base).startswith(
-                'lattice-evidence-macos-aarch64-v1-'))
+                f'lattice-evidence-macos-aarch64-v1-{repository_code}-'))
             self.assertTrue(pipeline.evidence_cache_key('linux-x86_64', base).startswith(
-                'lattice-evidence-linux-x86_64-v1-'))
+                f'lattice-evidence-linux-x86_64-v1-{repository_code}-'))
             self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', base).startswith(
-                'lattice-evidence-windows-x86_64-v2-'))
+                f'lattice-evidence-windows-x86_64-v2-{repository_code}-'))
 
     def test_native_restore_validates_manifest_and_reuses_provenance(self):
         platform = 'linux-x86_64'
@@ -873,7 +876,9 @@ class PublicationTest(unittest.TestCase):
             for platform, entry in result['natives'].items():
                 self.assertEqual(64, len(entry['native_input_hash']))
                 version = 'v2' if platform == 'windows-x86_64' else 'v1'
-                self.assertEqual(f'lattice-native-{platform}-{version}-{entry["native_input_hash"]}', entry['key'])
+                self.assertEqual(
+                    f'lattice-native-{platform}-{version}-{pipeline.repository_cache_code()}-{entry["native_input_hash"]}',
+                    entry['key'])
             values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
             self.assertEqual(result['natives']['linux-x86_64']['key'], values['key_linux_x86_64'])
 
@@ -1085,7 +1090,9 @@ class PublicationTest(unittest.TestCase):
             for platform, entry in result['evidence'].items():
                 self.assertEqual(pipeline.evidence_fingerprint(platform, jar), entry['fingerprint'])
                 version = 'v2' if platform == 'windows-x86_64' else 'v1'
-                self.assertEqual(f'lattice-evidence-{platform}-{version}-{entry["fingerprint"]}', entry['key'])
+                self.assertEqual(
+                    f'lattice-evidence-{platform}-{version}-{pipeline.repository_cache_code()}-{entry["fingerprint"]}',
+                    entry['key'])
             values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
             self.assertEqual(result['evidence']['macos-aarch64']['key'], values['key_macos_aarch64'])
 
@@ -1109,6 +1116,38 @@ class PublicationTest(unittest.TestCase):
             pipeline.validate_native_binary('linux-x86_64', bytes(linux))
 
 
+    def test_cache_namespace_follows_repository_rename_without_accepting_old_alias(self):
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
+            self.assertEqual('latticeteam/lattice', pipeline.source_repository())
+            code = pipeline.repository_cache_code()
+            self.assertEqual(64, len(code))
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'latticeteam/lattice'}):
+            self.assertEqual(code, pipeline.repository_cache_code())
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
+            current = pipeline.native_cache_key('linux-x86_64', 'a' * 64)
+            self.assertNotEqual(
+                f'lattice-native-linux-x86_64-v1-{"a" * 64}', current)
+            self.assertTrue(current.endswith('-' + 'a' * 64))
+        for retired in ('KasugaLibGroup/KasugaLibNext', 'kasugalibgroup/kasugalibnext'):
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': retired}):
+                with self.assertRaisesRegex(ValueError, 'retired|Retired'):
+                    pipeline.source_repository()
+                with self.assertRaisesRegex(ValueError, 'retired|Retired'):
+                    pipeline.repository_cache_code()
+        # Cached records from the retired repository alias are never accepted.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle, jar, plan, manifest, natives = self._gate_bundle(root)
+            record = self._reused_evidence('linux-x86_64', jar, natives,
+                                           source_repository='KasugaLibGroup/KasugaLibNext')
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
+                with self.assertRaisesRegex(ValueError, 'repository'):
+                    pipeline.validate_source_provenance(record)
+        # Another repository produces a distinct key for identical inputs.
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'OtherTeam/Lattice'}):
+            self.assertNotEqual(code, pipeline.repository_cache_code())
+            self.assertNotEqual(current, pipeline.native_cache_key('linux-x86_64', 'a' * 64))
+
     def test_windows_cache_cross_os_wiring(self):
         root = Path(__file__).resolve().parents[2]
         prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
@@ -1124,10 +1163,12 @@ class PublicationTest(unittest.TestCase):
         self.assertIn("enableCrossOsArchive: ${{ inputs.platform == 'windows-x86_64' }}", native_build)
         self.assertIn("enableCrossOsArchive: ${{ inputs.platform == 'windows-x86_64' }}", native_check)
         # Windows keys are bumped to v2; Linux/macOS stay on v1.
-        self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith('lattice-native-linux-x86_64-v1-'))
-        self.assertTrue(pipeline.native_cache_key('macos-aarch64').startswith('lattice-native-macos-aarch64-v1-'))
-        self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith('lattice-native-windows-x86_64-v2-'))
-        self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', 'a' * 64).startswith('lattice-evidence-windows-x86_64-v2-'))
+        code = pipeline.repository_cache_code()
+        self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith(f'lattice-native-linux-x86_64-v1-{code}-'))
+        self.assertTrue(pipeline.native_cache_key('macos-aarch64').startswith(f'lattice-native-macos-aarch64-v1-{code}-'))
+        self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith(f'lattice-native-windows-x86_64-v2-{code}-'))
+        self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', 'a' * 64).startswith(
+            f'lattice-evidence-windows-x86_64-v2-{code}-'))
 
     def test_run_retries_transient_download_failure_then_succeeds(self):
         outputs = [
