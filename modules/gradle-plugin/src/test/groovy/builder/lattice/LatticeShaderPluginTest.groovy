@@ -15,7 +15,7 @@ class LatticeShaderPluginTest {
     @ParameterizedTest
     @CsvSource([
             '2.3.4,,2.3.4',
-            '2.3.4,2.3.4-internal-abcdef123456,2.3.4-internal-abcdef123456',
+            '2.3.4,2.3.4-internal-20261221-abcdef123456,2.3.4-internal-20261221-abcdef123456',
             ',,1.0.0'
     ])
     void configuresShaderSourcesCompilerAndSelectedVersionDependency(String modVersion, String latticeVersion, String expectedVersion) {
@@ -55,7 +55,7 @@ class LatticeShaderPluginTest {
         def modules = ProjectBuilder.builder().withName('modules').withParent(root).build()
         def shader = ProjectBuilder.builder().withName('shader').withParent(modules).build()
         def consumer = ProjectBuilder.builder().withName('consumer').withParent(root).build()
-        consumer.extensions.extraProperties.set('latticeVersion', '2.3.4-nightly-abcdef123456')
+        consumer.extensions.extraProperties.set('latticeVersion', '2.3.4-nightly-20261221-abcdef123456')
 
         consumer.pluginManager.apply(LatticeShaderPlugin)
 

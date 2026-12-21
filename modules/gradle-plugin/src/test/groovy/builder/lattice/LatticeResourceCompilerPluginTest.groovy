@@ -15,7 +15,7 @@ class LatticeResourceCompilerPluginTest {
     @ParameterizedTest
     @CsvSource([
             ',1.0.0',
-            '2.3.4-nightly-abcdef123456,2.3.4-nightly-abcdef123456'
+            '2.3.4-nightly-20261221-abcdef123456,2.3.4-nightly-20261221-abcdef123456'
     ])
     void configuresCompilerDependencyAndClearsGeneratedResourcesBeforeCompilation(String latticeVersion, String expectedVersion) {
         def project = ProjectBuilder.builder().withName('resource-consumer').build()
@@ -55,7 +55,7 @@ class LatticeResourceCompilerPluginTest {
         def compiler = ProjectBuilder.builder().withName('resource-compiler').withParent(parent).build()
         def consumer = ProjectBuilder.builder().withName('consumer').withParent(root).build()
         consumer.extensions.extraProperties.set('mod_id', 'test_mod')
-        consumer.extensions.extraProperties.set('latticeVersion', '2.3.4-nightly-abcdef123456')
+        consumer.extensions.extraProperties.set('latticeVersion', '2.3.4-nightly-20261221-abcdef123456')
         consumer.pluginManager.apply('java')
 
         consumer.pluginManager.apply(LatticeResourceCompilerPlugin)

@@ -23,7 +23,8 @@ ext.javetV8Native = providers.systemProperty('os.name').zip(providers.systemProp
 
 // CI reads the same publication policy as Gradle instead of duplicating version rules.
 def ciPublicationPlan = [version: latticePublicationVersion.toString(),
-        channel: latticePublicationChannel.toString(), repository: latticePublicationRepository.toString()]
+        channel: latticePublicationChannel.toString(), repository: latticePublicationRepository.toString(),
+        nightly_date: latticePublicationNightlyDate.toString()]
 def ciPlanFileProperty = providers.gradleProperty('latticeCiPlanFile')
 def ciPlanFile = ciPlanFileProperty.isPresent() ? rootProject.file(ciPlanFileProperty.get()) : null
 tasks.register('ciPublicationPlan') {

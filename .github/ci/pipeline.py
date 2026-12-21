@@ -54,6 +54,7 @@ EVIDENCE_BINDING_CLASSES = (
 JNI_SYMBOL_PREFIX = 'Java_cn_kycraft_lattice_rendering_models_uml_dynamic_physics_box3d_NativeBox3D_'
 TRUSTED_EVIDENCE_EVENTS = ('schedule', 'workflow_dispatch')
 REUSABLE_CHANNELS = ('nightly', 'internal')
+NIGHTLY_VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+-(?:nightly|internal)-([0-9]{8})-([0-9a-f]{12})$')
 
 
 def digest(path):
@@ -73,6 +74,16 @@ def normalized_text_digest(path):
 
 def utc_now():
     return datetime.now(timezone.utc)
+
+
+def validate_build_date(value, label='nightly_date'):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{8}', value):
+        raise ValueError(f'{label} must be an 8-digit UTC date in YYYYMMDD format')
+    try:
+        datetime.strptime(value, '%Y%m%d')
+    except ValueError as error:
+        raise ValueError(f'{label} must be a valid calendar date') from error
+    return value
 
 
 def utc_timestamp(value=None):
@@ -507,6 +518,13 @@ def read_plan(path):
             not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', plan['build_id']) or
             not re.fullmatch(r'0|[1-9][0-9]*', plan['serial'])):
         raise ValueError('Invalid publication plan')
+    if plan['channel'] in REUSABLE_CHANNELS:
+        match = NIGHTLY_VERSION_RE.fullmatch(plan['version'])
+        if match is None:
+            raise ValueError('Nightly/internal publication version must include the UTC build date and short source SHA')
+        nightly_date = validate_build_date(plan.get('nightly_date'))
+        if match.group(1) != nightly_date or match.group(2) != plan['source_sha'][:12]:
+            raise ValueError('Nightly/internal publication version date or source SHA mismatch')
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if head != plan['source_sha']:
         raise ValueError('Workflow implementation and plan must use the same commit')
@@ -514,25 +532,33 @@ def read_plan(path):
 
 
 def properties(plan):
-    return [f'-Pchannel={plan["channel"]}', f'-PlatticeSerial={plan["serial"]}',
-            f'-PlatticeBuildId={plan["build_id"]}', f'-PlatticeSourceSha={plan["source_sha"]}']
+    result = [f'-Pchannel={plan["channel"]}', f'-PlatticeSerial={plan["serial"]}',
+              f'-PlatticeBuildId={plan["build_id"]}', f'-PlatticeSourceSha={plan["source_sha"]}']
+    if plan['channel'] in REUSABLE_CHANNELS:
+        result.append(f'-PlatticeNightlyDate={validate_build_date(plan.get("nightly_date"))}')
+    return result
 
 
 def prepare(args):
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     build_id = sha  # Fixed Maven files must be identical on another run/attempt.
+    nightly_date = utc_now().strftime('%Y%m%d')
     draft = {'channel': args.channel, 'serial': args.serial, 'build_id': build_id,
-             'source_sha': sha}
+             'source_sha': sha, 'nightly_date': nightly_date}
     if args.channel not in REPOSITORIES or not re.fullmatch(r'0|[1-9][0-9]*', args.serial):
         raise ValueError('Invalid channel or serial')
     target = Path(args.destination).resolve()
     target.mkdir(parents=True, exist_ok=True)
     gradle(['ciPublicationPlan', *properties(draft), f'-PlatticeCiPlanFile={target / "gradle-plan.json"}'])
     plan = json.loads((target / 'gradle-plan.json').read_text())
-    if args.channel in ('nightly', 'internal') and not plan['version'].endswith(f'-{sha[:12]}'):
-        raise ValueError('Nightly/internal version must use the short source SHA')
+    if args.channel in REUSABLE_CHANNELS:
+        match = NIGHTLY_VERSION_RE.fullmatch(plan.get('version', ''))
+        if match is None or match.group(1) != nightly_date or match.group(2) != sha[:12]:
+            raise ValueError('Nightly/internal version must include the UTC build date and short source SHA')
+        if plan.get('nightly_date') != nightly_date:
+            raise ValueError('Gradle publication plan UTC build date does not match the prepared date')
     plan.update(source_sha=sha, serial=args.serial, build_id=build_id,
-                platforms=list(PLATFORMS), schema=1)
+                nightly_date=nightly_date, platforms=list(PLATFORMS), schema=1)
     write_json(target / 'plan.json', plan)
     (target / 'gradle-plan.json').unlink()
     output('version', plan['version'])
@@ -1154,6 +1180,9 @@ def merge_metadata(existing, template):
         return existing if existing is not None else template
     ET.SubElement(versions, 'version').text = target
     # Preserve a newer version when an older release is retried or published later.
+    # A newly published nightly build is the most recent publication regardless of
+    # its source-sha suffix, which version_key cannot order chronologically.
+    newest = is_nightly_version(target)
     for name in ('latest', 'release', 'lastUpdated'):
         value = incoming.findtext('versioning/' + name)
         if value:
@@ -1161,9 +1190,22 @@ def merge_metadata(existing, template):
             if node is None:
                 node = ET.SubElement(versioning, name)
             if not node.text or (value > node.text if name == 'lastUpdated' else
-                                 version_key(value) > version_key(node.text)):
+                                 newest or version_key(value) > version_key(node.text)):
                 node.text = value
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+
+def is_nightly_version(value):
+    if not isinstance(value, str):
+        return False
+    match = re.fullmatch(r'\d+\.\d+\.\d+-nightly-([0-9]{8})-[0-9a-f]{12}', value)
+    if match is None:
+        return False
+    try:
+        validate_build_date(match.group(1))
+    except ValueError:
+        return False
+    return True
 
 
 def version_key(value):
