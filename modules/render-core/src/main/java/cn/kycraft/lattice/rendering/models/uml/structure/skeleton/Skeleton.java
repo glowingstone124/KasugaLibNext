@@ -84,6 +84,16 @@ public class Skeleton {
     @Setter
     private Transform transform;
 
+    /**
+     * Builds the name indexes and captures bind transforms along the authored hierarchy.
+     * Assemble the hierarchy and its bind pose before constructing the skeleton.
+     *
+     * @param bones bone array retained by the skeleton; indices are assigned in array order
+     * @param root root bone of the authored hierarchy
+     * @param anchors initial anchor array, retained until an anchor is appended
+     * @param data optional model-specific skeleton data, retained by reference
+     * @param transform parent transform of the root in bind space, retained by reference
+     */
     public Skeleton(Bone[] bones, Bone root,
                     Anchor[] anchors,
                     SkeletonData data, @NonNull Transform transform) {
@@ -108,11 +118,30 @@ public class Skeleton {
         getInverse();
     }
 
+    /**
+     * Looks up an anchor by its exact authored name.
+     *
+     * @param name anchor name
+     * @return the stored anchor object, or {@code null} if the name has no match
+     */
     public Anchor getAnchor(String name) {
         return anchorMap.get(name);
     }
 
-    /** Author a rigid attachment in bone-local space, before creating instances or cached assemblies. */
+    /**
+     * Adds a rigid anchor with full weight on one bone. The stored anchor transform is the
+     * bone's absolute bind transform composed with the supplied local offset, independent of
+     * subsequent edits to the offset. Author anchors before creating instances or cached
+     * assemblies that use the definition.
+     *
+     * @param name unique, nonblank anchor name
+     * @param bone a bone in this skeleton's bind hierarchy
+     * @param localOffset anchor transform in the bone's local bind coordinates
+     * @return the registered anchor, also available through {@link #getAnchor(String)}
+     * @throws IllegalArgumentException if the name is blank or already in use, or the bone is
+     *         outside the bind hierarchy
+     * @throws NullPointerException if an argument is {@code null}
+     */
     public Anchor defineAnchor(String name, Bone bone, Transform localOffset) {
         Objects.requireNonNull(name); Objects.requireNonNull(bone); Objects.requireNonNull(localOffset);
         if (name.isBlank() || anchorMap.containsKey(name)) throw new IllegalArgumentException("Anchor name must be nonblank and unique: " + name);
@@ -126,6 +155,11 @@ public class Skeleton {
         return anchor;
     }
 
+    /**
+     * Initializes the absolute and inverse bind-transform cache when it is empty. Construction
+     * already performs this step. Later calls reuse the cached bind pose; to use another bind
+     * hierarchy or root-parent transform, construct a skeleton with those authored inputs.
+     */
     public void getInverse() {
         if (!boneTransforms.isEmpty()) return;
         Queue<Pair<Bone, Transform>> queue = new LinkedList<>();
@@ -157,6 +191,14 @@ public class Skeleton {
         }
     }
 
+    /**
+     * Looks up the cached transform from the bone's local coordinates to the skeleton's bind
+     * space, including the authored root-parent transform.
+     *
+     * @param bone a bone in this skeleton's bind hierarchy
+     * @return the shared cached transform; call {@link Transform#copy()} for an editable copy
+     * @throws IllegalArgumentException if the bone has no cached bind transform in this skeleton
+     */
     public Transform getBindingAbsolute(Bone bone) {
         if (!boneTransforms.containsKey(bone)) {
             throw new IllegalArgumentException("Bone not found in skeleton: " + bone.getName());
@@ -164,6 +206,14 @@ public class Skeleton {
         return boneTransforms.get(bone).getFirst();
     }
 
+    /**
+     * Looks up the cached inverse bind transform, from skeleton bind space to the bone's
+     * local coordinates.
+     *
+     * @param bone a bone in this skeleton's bind hierarchy
+     * @return the shared cached transform; call {@link Transform#copy()} for an editable copy
+     * @throws IllegalArgumentException if the bone has no cached bind transform in this skeleton
+     */
     public Transform getBindingInverse(Bone bone) {
         if (!boneTransforms.containsKey(bone)) {
             throw new IllegalArgumentException("Bone not found in skeleton: " + bone.getName());
