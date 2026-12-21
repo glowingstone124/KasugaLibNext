@@ -41,7 +41,25 @@ public record JointDefinition(
         /** Optional explicit six-axis authorization, relative to BIND. */
         JointDofLimits dof) {
 
-    /** Source-compatible preset constructor. */
+    /**
+     * Creates a joint using the limits of its selected preset.
+     *
+     * @param role nonblank identifier of the bone role driven by this joint
+     * @param type joint preset and its field layout
+     * @param reference zero-position reference, or {@code null} to use the default
+     * @param frameOrientation unit joint-frame orientation, or {@code null} for identity
+     * @param axis unit joint-frame axis for axis-based presets
+     * @param referenceDirection unit zero-angle direction perpendicular to a hinge axis
+     * @param min finite lower scalar bound, in radians for hinges or blocks for prismatic joints;
+     *            zero when unused
+     * @param max finite upper scalar bound in the same units as {@code min}; zero when unused
+     * @param legacyEulerMin legacy X/Y/Z lower bounds in radians, provided as a pair with the upper bounds
+     * @param legacyEulerMax legacy X/Y/Z upper bounds in radians, provided as a pair with the lower bounds
+     * @param coneAngle cone angle in radians in {@code [0, π]} for rotor presets; zero when unused
+     * @param twistMin lower twist bound in radians for swing-twist and legacy rotor presets, or {@code null}
+     * @param twistMax upper twist bound in radians, present exactly when {@code twistMin} is present
+     * @throws IllegalArgumentException if the identifier, preset, field combination or bounds are invalid
+     */
     public JointDefinition(String role, JointType type, JointReference reference, Quaternionf frameOrientation,
             Vector3f axis, Vector3f referenceDirection, float min, float max, float[] legacyEulerMin,
             float[] legacyEulerMax, float coneAngle, Float twistMin, Float twistMax) {
@@ -49,6 +67,29 @@ public record JointDefinition(
                 legacyEulerMin, legacyEulerMax, coneAngle, twistMin, twistMax, null);
     }
 
+    /**
+     * Creates a joint from a preset or explicit six-axis limits, copying the mutable inputs.
+     * With explicit limits the reference is {@link JointReference#BIND}. The scalar and cone
+     * fields use zero and the Euler and twist fields use {@code null}. Hinge and prismatic
+     * presets use the supplied signed axis to select the matching channel axis.
+     *
+     * @param role nonblank identifier of the bone role driven by this joint
+     * @param type joint preset and its field layout
+     * @param reference zero-position reference, or {@code null} to use the default
+     * @param frameOrientation unit joint-frame orientation, or {@code null} for identity
+     * @param axis unit joint-frame axis for axis-based presets
+     * @param referenceDirection unit zero-angle direction perpendicular to a hinge axis
+     * @param min finite lower scalar bound, in radians for hinges or blocks for prismatic joints;
+     *            zero when unused
+     * @param max finite upper scalar bound in the same units as {@code min}; zero when unused
+     * @param legacyEulerMin legacy X/Y/Z lower bounds in radians, provided as a pair with the upper bounds
+     * @param legacyEulerMax legacy X/Y/Z upper bounds in radians, provided as a pair with the lower bounds
+     * @param coneAngle cone angle in radians in {@code [0, π]} for rotor presets; zero when unused
+     * @param twistMin lower twist bound in radians for swing-twist and legacy rotor presets, or {@code null}
+     * @param twistMax upper twist bound in radians, present exactly when {@code twistMin} is present
+     * @param dof explicit six-axis limits, or {@code null} to use preset limits
+     * @throws IllegalArgumentException if the identifier, preset, field combination or bounds are invalid
+     */
     public JointDefinition {
         role = IkValidation.requireIdentifier(role, "joint.role");
         if (type == null) {
