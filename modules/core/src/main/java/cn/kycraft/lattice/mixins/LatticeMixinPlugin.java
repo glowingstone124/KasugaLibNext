@@ -42,7 +42,8 @@ public class LatticeMixinPlugin extends ServiceMixinPlugin {
                     "modelling.PeelShaderLoaderMixin",
                     "modelling.PeelChunkRendererMixin",
                     "modelling.PeelWorldRendererMixin",
-                    "modelling.WeatherLevelRendererMixin");
+                    "modelling.WeatherLevelRendererMixin",
+                    "modelling.ClientCommandGuardMixin");
         } catch (java.io.IOException exception) {
             throw new IllegalStateException("Cannot inspect optional modelling mixins", exception);
         }
