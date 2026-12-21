@@ -126,28 +126,63 @@ idea {
     }
 }
 
+// Shared release-surface list. Local builds run the aggregate task including the
+// Gradle plugin composite build; CI splits the same list across jvm_export and
+// plugin_test jobs so neither side can silently drift.
+def renderingReleaseCheckModules = [
+        ':modules:shader:test',
+        ':modules:create:createCompatTest',
+        ':modules:shader:assemble',
+        ':modules:geometry:test',
+        ':modules:geometry:assemble',
+        ':modules:shader-v8:check',
+        ':modules:shader-v8:assemble',
+        ':modules:render-core:assemble',
+        ':modules:render-opengl:assemble',
+        ':modules:modelling:modelUnitTest',
+        ':modules:iris-compat:test',
+        ':modules:modelling:compileContentTestingJava',
+        ':modules:modelling:jar',
+        ':modules:modelling:sourcesJar',
+        ':modules:modelling:javadocJar',
+        ':modules:library:assemble'
+]
+def renderingPluginTest = gradle.includedBuild('gradle-plugin').task(':test')
 tasks.register('renderingReleaseCheck') {
     group = 'verification'
     description = 'Builds and verifies the custom rendering pipeline and shader DSL release surface.'
-    dependsOn(
-            gradle.includedBuild('gradle-plugin').task(':test'),
-            ':modules:shader:test',
-            ':modules:create:createCompatTest',
-            ':modules:shader:assemble',
-            ':modules:geometry:test',
-            ':modules:geometry:assemble',
-            ':modules:shader-v8:check',
-            ':modules:shader-v8:assemble',
-            ':modules:render-core:assemble',
-            ':modules:render-opengl:assemble',
-            ':modules:modelling:modelUnitTest',
-            ':modules:iris-compat:test',
-            ':modules:modelling:compileContentTestingJava',
-            ':modules:modelling:jar',
-            ':modules:modelling:sourcesJar',
-            ':modules:modelling:javadocJar',
-            ':modules:library:assemble'
-    )
+    dependsOn(renderingPluginTest)
+    dependsOn(renderingReleaseCheckModules)
+}
+tasks.register('renderingReleaseCheckMain') {
+    group = 'verification'
+    description = 'Runs the root-build portion of renderingReleaseCheck; plugin_test runs renderingPluginTest.'
+    dependsOn(renderingReleaseCheckModules)
+}
+
+def externalProjectBuildTasks = subprojects.findAll { it.path.startsWith(':external:') }
+        .collect { "${it.path}:build" }
+def mainProjectBuildTasks = subprojects.findAll { !it.path.startsWith(':external:') }
+        .collect { "${it.path}:build" }
+if ((mainProjectBuildTasks + externalProjectBuildTasks).toSet() !=
+        subprojects.collect { "${it.path}:build" }.toSet()) {
+    throw new GradleException('CI JVM build split does not cover every enabled subproject')
+}
+if (externalProjectBuildTasks.isEmpty()) {
+    throw new GradleException('CI external build split is unexpectedly empty')
+}
+tasks.register('ciBuildMain') {
+    group = 'verification'
+    description = 'Builds and exports the main JVM artifacts and non-external module builds.'
+    dependsOn(':build')
+    dependsOn(mainProjectBuildTasks)
+    dependsOn('renderingReleaseCheckMain')
+    dependsOn('publishLatticeChannel')
+}
+tasks.register('ciBuildExternal') {
+    group = 'verification'
+    description = 'Builds every external integration module with its full checks and tests.'
+    dependsOn(externalProjectBuildTasks)
 }
 
 // Publish the aggregate, public DI and consumer tools; generator stays internal.

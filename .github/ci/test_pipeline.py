@@ -1225,6 +1225,59 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(2, execute.call_count)
 
 
+    def test_build_parts_split_jvm_chain_without_dropping_export(self):
+        root = Path(__file__).resolve().parents[2]
+        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
+                'channel': 'nightly', 'repository': 'nightly', 'serial': '1',
+                'build_id': 'a' * 40, 'nightly_date': '20261221'}
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / 'base'
+            calls = []
+            with patch.object(pipeline, 'read_plan', return_value=plan), \
+                    patch.object(pipeline, 'gradle', side_effect=lambda args, **kw: calls.append((args, kw))):
+                expected = {
+                    'all': (['build', 'renderingReleaseCheck', 'publishLatticeChannel'], True),
+                    'main': (['ciBuildMain'], True),
+                    'external': (['ciBuildExternal'], False),
+                    'plugin-test': ([':gradle-plugin:test'], False),
+                }
+                for part, (tasks, publishes) in expected.items():
+                    calls.clear()
+                    pipeline.build(SimpleNamespace(plan='unused', destination=str(destination),
+                                                   part=part))
+                    self.assertEqual(1, len(calls))
+                    command, kwargs = calls[0]
+                    self.assertEqual(tasks, command[:len(tasks)], part)
+                    self.assertEqual(1, kwargs['workers'])
+                    self.assertIn(f'-PlatticeMavenNightlyUrl={destination.resolve().as_uri()}', command) \
+                        if publishes else self.assertNotIn('-PlatticeMavenNightlyUrl', ' '.join(command))
+                    self.assertTrue(destination.is_dir())
+                with self.assertRaisesRegex(ValueError, 'Unsupported build part'):
+                    pipeline.build(SimpleNamespace(plan='unused', destination=str(destination),
+                                                   part='unknown'))
+        build_gradle = (root / 'build.gradle').read_text()
+        self.assertIn('renderingReleaseCheckModules', build_gradle)
+        self.assertIn("gradle.includedBuild('gradle-plugin').task(':test')", build_gradle)
+        self.assertIn("tasks.register('renderingReleaseCheckMain')", build_gradle)
+        self.assertIn("tasks.register('ciBuildMain')", build_gradle)
+        self.assertIn("tasks.register('ciBuildExternal')", build_gradle)
+        self.assertIn("dependsOn(':build')", build_gradle)
+        self.assertIn("dependsOn('renderingReleaseCheckMain')", build_gradle)
+        self.assertIn("dependsOn('publishLatticeChannel')", build_gradle)
+        self.assertIn("it.path.startsWith(':external:')", build_gradle)
+        workflow = (root / '.github/workflows/reuse-build-jvm.yml').read_text()
+        self.assertIn('\n  jvm_export:\n', workflow)
+        self.assertIn('\n  plugin_test:\n', workflow)
+        self.assertIn('\n  external_build:\n', workflow)
+        self.assertIn('jobs.jvm_export.outputs.artifact-id', workflow)
+        self.assertEqual(1, workflow.count('name: base-maven-'))
+        self.assertEqual(1, workflow.count('--part main'))
+        self.assertEqual(1, workflow.count('--part plugin-test'))
+        self.assertEqual(1, workflow.count('--part external'))
+        self.assertIn('name: plugin-test-reports-', workflow)
+        self.assertIn('name: external-test-reports-', workflow)
+        self.assertEqual(3, workflow.count('if: always()'))
+
     def test_setup_lattice_mirror_covers_plugin_portal_and_testkit(self):
         root = Path(__file__).resolve().parents[2]
         action = (root / '.github/actions/setup-lattice/action.yml').read_text()

@@ -25,7 +25,7 @@ flowchart LR
 | 可复用文件 | 职责 |
 | --- | --- |
 | `reuse-prepare.yml` | 读取 Gradle 发布策略；冻结提交、版本、channel、仓库与 build ID（nightly/internal 文件名使用短源码 SHA）；在 ubuntu 上计算三平台原生指纹、恢复命中的原生缓存、校验 manifest 并上传正常命名的原生制品，输出动态矩阵缺失平台列表 |
-| `reuse-build-jvm.yml` | 构建、验证并导出到临时文件 Maven 仓库，不持有生产凭据 |
+| `reuse-build-jvm.yml` | 在 `prepare` 之后并行运行三个作业：`jvm_export` 构建并验证非 external 模块、主工程发布清单和 Python 回归，并作为唯一写入方导出临时文件 Maven 仓库；`plugin_test` 运行 Gradle 插件复合构建测试；`external_build` 构建五个 external 集成模块及其完整检查与测试。三个分片共用同一发布清单与缓存/镜像配置，不持有生产凭据 |
 | `reuse-native-build.yml` | 由 prepare 输出的动态矩阵展开；用 CMake 构建单个 Box3D 平台，写出带指纹与来源元数据的 manifest，并在可信的 nightly/internal 运行中保存精确键缓存 |
 | `reuse-assemble.yml` | 按命名模式收集三平台原生制品，更新 JAR 校验和并冻结清单 |
 | `reuse-consumer-check.yml` | 在独立 fixture 中解析 library、公开 inject 与插件 marker，编译资源与 shader |
@@ -37,6 +37,8 @@ flowchart LR
 | `reuse-repository-check.yml` | 不使用写凭据，通过公开 HTTPS 比较字节并重新编译 Maven 消费者 |
 
 客户端探针是独立 fixture，不进入 library。到达标题界面后，它验证运行中的 Lattice 上下文与期望适配器，并通过进程退出状态报告成功。日志、崩溃报告与原始结果保留为诊断制品。超时、提前退出或缺失成功结果会使该矩阵分支失败。这不代表完整游戏玩法或全部硬件驱动。
+
+每个使用 Gradle 的可复用作业都有稳定且唯一的作业 ID（`plan`、`jvm_export`、`plugin_test`、`external_build`、`native_compile`、`jni_probe`、`local_consumer`、`public_consumer`），`setup-gradle` 缓存键不再因旧的共享 `node` ID 冲突。`prepare` 只读恢复缓存；四路客户端共享同一键，由 `create-iris` 作为唯一常规写入者（PR 上全部只读）；纯 Python 作业使用轻量 setup，仅保留同 SHA checkout、Python 3.12 与 Gradle wrapper 校验，不恢复或保存 Gradle 状态。Pull request 始终只读。CI 中测试与校验任务禁用任务结果复用（`doNotCacheIf` 与 `upToDateWhen { false }`），确保 `FROM-CACHE` 不会跳过任何检查，同时依赖、工具和编译中间件仍可缓存。
 
 JVM 构建使用单个 Gradle worker 与 2 GiB 测试堆，测试进程 OOM 时直接退出，并将每个测试任务限制为 15 分钟。Create 的 JUnit 运行时排除 Loconautics：其持久化监听器需要一个真实世界，而 NeoForge 临时测试服务器不提供。开发运行保留该附属模组，所有测试用例保持启用。
 

@@ -25,7 +25,7 @@ flowchart LR
 | Reusable file | Responsibility |
 | --- | --- |
 | `reuse-prepare.yml` | Read the Gradle policy; freeze commit, version, channel, repository and build ID (short source SHA in nightly/internal versions); compute three native fingerprints on ubuntu, restore hit caches, validate manifests and upload normally named native artifacts, then output the missed-platform matrix |
-| `reuse-build-jvm.yml` | Build, verify and export into a temporary file Maven repository without production credentials |
+| `reuse-build-jvm.yml` | Runs three jobs in parallel after `prepare`: `jvm_export` builds and verifies non-external modules, the main release surface and Python regressions and is the sole writer of the temporary file Maven repository; `plugin_test` runs the Gradle plugin composite tests; `external_build` builds the five external integration modules with their full checks and tests. All shards share the same publication plan, cache and mirror configuration and never receive production credentials |
 | `reuse-native-build.yml` | Expand from the prepare dynamic matrix; build one Box3D platform with CMake, write a manifest with fingerprint and provenance, save the exact-key cache after success on trusted nightly/internal runs, and require the expected library |
 | `reuse-assemble.yml` | Collect the three native matrix artifacts by naming pattern, update JAR checksums and freeze a manifest |
 | `reuse-consumer-check.yml` | Resolve library, public inject and plugin markers; compile resources and shaders in a separate fixture |
@@ -37,6 +37,8 @@ flowchart LR
 | `reuse-repository-check.yml` | Use public HTTPS without write credentials, compare bytes and compile a Maven consumer again |
 
 The client probe is a separate fixture and is excluded from the library. After reaching the title screen, it verifies the running Lattice context and expected adapters, then reports success through the process exit status. Logs, crash reports and the raw result remain available as diagnostics artifacts. Timeout, premature exit or a missing success result fails that matrix branch. This does not represent full gameplay or every hardware driver.
+
+Each reusable Gradle job has a stable unique job ID (`plan`, `jvm_export`, `plugin_test`, `external_build`, `native_compile`, `jni_probe`, `local_consumer`, `public_consumer`), so `setup-gradle` cache keys no longer collide on the old shared `node` ID. `prepare` restores caches read-only; the four client jobs share one key with `create-iris` as the only regular writer (and every client read-only on pull requests); Python-only jobs use the lightweight setup path that keeps checkout, Python 3.12 and Gradle wrapper validation without restoring or saving Gradle state. Pull requests remain read-only. In CI, test and validation tasks disable task result reuse (`doNotCacheIf` and `upToDateWhen { false }`) so `FROM-CACHE` can never skip a check, while dependencies, tools and compilation intermediates remain cacheable.
 
 The JVM build uses one Gradle worker and a 2 GiB test heap, exits test processes on OOM and limits each test task to 15 minutes. Create JUnit runtime isolates Loconautics because its persistence listener requires an overworld, which NeoForge ephemeral test servers do not provide. Development runs retain the addon, and all test cases remain enabled.
 

@@ -586,11 +586,27 @@ def prepare(args):
 
 def build(args):
     plan = read_plan(args.plan)
+    part = getattr(args, 'part', 'all')
     destination = Path(args.destination).resolve()
-    destination.mkdir(parents=True, exist_ok=True)
     url_property = f'latticeMaven{plan["repository"].capitalize()}Url'
-    gradle(['build', 'renderingReleaseCheck', 'publishLatticeChannel', *properties(plan),
-            '-PlatticeCiTestHeap=2g', f'-P{url_property}={destination.as_uri()}'], workers=1)
+    common = [*properties(plan), '-PlatticeCiTestHeap=2g']
+    if part == 'all':
+        tasks = ['build', 'renderingReleaseCheck', 'publishLatticeChannel']
+        extra = [f'-P{url_property}={destination.as_uri()}']
+    elif part == 'main':
+        tasks = ['ciBuildMain']
+        extra = [f'-P{url_property}={destination.as_uri()}']
+    elif part == 'external':
+        tasks = ['ciBuildExternal']
+        extra = []
+    elif part == 'plugin-test':
+        tasks = [':gradle-plugin:test']
+        extra = []
+    else:
+        raise ValueError(f'Unsupported build part: {part}')
+    if part in ('all', 'main'):
+        destination.mkdir(parents=True, exist_ok=True)
+    gradle([*tasks, *common, *extra], workers=1)
 
 
 def native(args):
@@ -1316,6 +1332,7 @@ def main():
     parser.add_argument('--serial', default='1')
     parser.add_argument('--platform', choices=list(PLATFORMS))
     parser.add_argument('--compat', default='none')
+    parser.add_argument('--part', default='all')
     parser.add_argument('--destination')
     parser.add_argument('--repository')
     parser.add_argument('--natives', nargs='*')
