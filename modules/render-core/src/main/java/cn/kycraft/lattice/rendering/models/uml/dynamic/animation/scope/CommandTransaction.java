@@ -10,7 +10,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Stable, idempotent submission boundary for playback commands. */
+/**
+ * Orders a batch of playback commands and reuses recorded outcomes by request ID.
+ *
+ * <p>Use a distinct request ID for each logical request, and repeat that ID to reuse its outcome
+ * while it is recorded. An outcome can be reused later in the same batch or from this
+ * transaction's bounded history. Each transaction starts with an empty history and retains
+ * outcomes for up to 4,096 IDs between batches.
+ */
 public final class CommandTransaction {
 
     private static final int MAX_REMEMBERED_RESULTS = 4096;
@@ -32,6 +39,26 @@ public final class CommandTransaction {
                 }
             };
 
+    /**
+     * Processes the supplied command envelopes in one applier stage.
+     *
+     * <p>Orders envelopes by decreasing priority weight, then increasing origin ordinal,
+     * command ordinal, and request ID. For a single playback, speed, pause/resume state, and
+     * boundary policy are separate scalar fields. Each field's winner is selected before
+     * request-ID reuse: the greatest priority weight wins, then the greatest origin ordinal,
+     * command ordinal, and request ID. Request IDs are compared in natural string order.
+     *
+     * <p>For each envelope, a recorded outcome is reused instead of applying the command. Expected
+     * {@link CommandRejectedException}s from individual applications are recorded and the
+     * batch continues. Even an empty batch opens and commits a stage. On a stage runtime failure
+     * other than an individual rejection, the transaction attempts to discard the opened stage
+     * and returns an aborted result. New request outcomes enter the history after stage commit.
+     *
+     * @param envelopes non-null list of non-null command envelopes
+     * @param applier non-null applier that supplies the stage
+     * @return outcomes grouped by how each envelope was handled, or the abort result
+     * @throws NullPointerException if an argument or envelope is null
+     */
     public CommandCommit commit(
             List<CommandEnvelope> envelopes,
             PlaybackCommandApplier applier
