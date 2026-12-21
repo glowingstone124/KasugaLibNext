@@ -63,6 +63,13 @@ public final class ManagedAnimationScope implements AnimationScope {
         this.eventDefinitions = Map.copyOf(configuredEvents);
     }
 
+    /**
+     * Starts configuring a scope and its initial playback, controller, and target bindings.
+     *
+     * @param scopeId non-null identity of the scope, also used to qualify its playback IDs
+     * @param policy non-null fixed-step duration and catch-up limit for host advances
+     * @return an empty builder for that scope
+     */
     public static Builder builder(UUID scopeId, LogicalStepPolicy policy) {
         return new Builder(scopeId, policy);
     }
@@ -345,6 +352,12 @@ public final class ManagedAnimationScope implements AnimationScope {
         }
     }
 
+    /**
+     * Configures one animation scope before it starts advancing.
+     *
+     * <p>Use separate controller and target bindings for separate scopes: each scope registers
+     * the supplied binding objects and uses the state they carry.
+     */
     public static final class Builder {
 
         private final UUID scopeId;
@@ -367,30 +380,85 @@ public final class ManagedAnimationScope implements AnimationScope {
             this.policy = Objects.requireNonNull(policy, "policy");
         }
 
+        /**
+         * Registers a controller with its state binding. Controllers evaluate in registration
+         * order against the same pre-step inputs and playback view.
+         *
+         * @param binding non-null controller and state to register
+         * @return this builder
+         */
         public Builder controller(ControllerBinding<?> binding) {
             controllerBindings.add(Objects.requireNonNull(binding, "binding"));
             return this;
         }
 
+        /**
+         * Registers the evaluator, publication factory, and endpoint for one target address.
+         * Committed outputs publish in registration order and the scope closes its endpoints.
+         *
+         * @param binding non-null target binding with an address unique within the scope
+         * @return this builder
+         */
         public Builder target(TargetBinding<?> binding) {
             targetBindings.add(Objects.requireNonNull(binding, "binding"));
             return this;
         }
 
+        /**
+         * Configures an existing applier for commands emitted by controllers. The default
+         * applier rejects those commands; a registered
+         * {@linkplain #commandApplierFactory(PlaybackCommandApplierFactory) factory} takes
+         * precedence over the supplied applier.
+         *
+         * @param applier non-null command applier used when no factory is registered
+         * @return this builder
+         */
         public Builder commandApplier(PlaybackCommandApplier applier) {
             this.commandApplier = Objects.requireNonNull(applier, "applier");
             return this;
         }
 
+        /**
+         * Configures the factory that creates the command applier for each newly built scope.
+         *
+         * <p>The factory receives the owning scope's {@link PlaybackControlPort} during
+         * construction, before the initial roots are registered. Use that port in a
+         * {@linkplain PlaybackCommandApplier#begin() staged applier} such as
+         * {@link ScopedPlaybackCommandApplier}. This factory takes precedence over
+         * {@link #commandApplier(PlaybackCommandApplier)}.
+         *
+         * @param factory non-null factory that returns an applier
+         * @return this builder
+         */
         public Builder commandApplierFactory(PlaybackCommandApplierFactory factory) {
             this.commandApplierFactory = Objects.requireNonNull(factory, "factory");
             return this;
         }
 
+        /**
+         * Adds an initial root playback with no timeline events.
+         *
+         * @param definitionId non-blank playback definition identifier
+         * @param binding non-null mapping from root time to source time
+         * @return this builder
+         */
         public Builder rootPlayback(String definitionId, PlaybackBinding binding) {
             return rootPlayback(definitionId, binding, List.of());
         }
 
+        /**
+         * Adds an initial root playback and the timeline events for that instance. Each
+         * registration gets its own playback ID at build time, including repeated definition IDs.
+         *
+         * <p>Event offsets are in seconds from the start of the source window. The scope scans
+         * them on advancing steps and supplies the results to controllers, skipping crossings
+         * caused by a scope seek.
+         *
+         * @param definitionId non-blank playback definition identifier
+         * @param binding non-null mapping from root time to source time
+         * @param events non-null list of non-null event definitions, copied at registration
+         * @return this builder
+         */
         public Builder rootPlayback(
                 String definitionId,
                 PlaybackBinding binding,
@@ -404,11 +472,25 @@ public final class ManagedAnimationScope implements AnimationScope {
             return this;
         }
 
+        /**
+         * Sets the receiver for controller-emitted events. It runs after target publication
+         * for each committed step; if a callback throws a runtime exception, the scope logs
+         * it and continues dispatching later events.
+         *
+         * @param sink non-null receiver, replacing the previous receiver or the default no-op
+         * @return this builder
+         */
         public Builder controlEventSink(Consumer<ControlEvent> sink) {
             this.controlEventSink = Objects.requireNonNull(sink, "sink");
             return this;
         }
 
+        /**
+         * Creates a scope at logical time zero with the configured bindings and initial roots.
+         *
+         * @return the open, unpaused scope
+         * @throws IllegalArgumentException if a target address is repeated or a root definition ID is blank
+         */
         public ManagedAnimationScope build() {
             return new ManagedAnimationScope(this);
         }
