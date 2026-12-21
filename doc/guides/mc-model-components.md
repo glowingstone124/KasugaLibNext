@@ -162,6 +162,8 @@ Blockbench 的“Lattice：放置光源”创建原生 Locator。光源保存在
 
 用 `daylight_factor`（0–1，默认 1）设置晴天露天时保留的光源强度比例。例如，`"daylight_factor": 0.002` 让强光束在正午保留 0.2% 的强度。运行时根据天气、时刻和光源所在方块的天光调节强度；入夜或进入无天光的隧道后恢复到 `intensity`。灯面自发光材质独立于这一设置。
 
+用 `visible_when_bone` 指定骨骼名称（例如 `"visible_when_bone": "marker_lenses"`）。该实例中骨骼及祖先均可见时，挂载的灯具发光；隐藏时释放对应光源，再次显示时重新挂载。`bone` 单独控制灯具的空间锚点。
+
 物品栏、手持和掉落物渲染使用 `McModelHandle.ofPreview`，保留模型和骨骼，只在世界模型上创建光源和粒子发射器。
 世界模型实例自动安装光源模块，在现有 post-physics 附着点更新后采样骨骼变换，复用 `WorldLights`。
 光源随模型根位置和骨骼动画运动；卸载、资源重载、销毁及世界切换清理其 effect handle。

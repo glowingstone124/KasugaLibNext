@@ -50,6 +50,51 @@ class ModelLightLifecycleTest {
         }
     }
 
+    @Test void visibilityGateFollowsThisInstancesBoneAndAncestorsIndependentlyOfAttachment() {
+        JsonObject data = JsonParser.parseString(DATA).getAsJsonObject();
+        data.getAsJsonArray("bones").add(JsonParser.parseString("""
+                {"id":"switch-id","name":"switch","parent":"bone","pivot":[0,0,0]}
+                """));
+        JsonObject lamp = data.getAsJsonArray("lights").get(0).getAsJsonObject();
+        JsonObject ungated = lamp.deepCopy();
+        ungated.addProperty("id", "always");
+        data.getAsJsonArray("lights").add(ungated);
+        lamp.addProperty("visible_when_bone", "switch");
+        ModelComponents components = ModelComponents.parse(data);
+        Model model = model(components);
+        var gated = components.lights().get(0);
+        var always = components.lights().get(1);
+        try (ModelInstance first = new ModelInstance(model, null, null, null, null, null);
+             ModelInstance second = new ModelInstance(model, null, null, null, null, null)) {
+            first.tick(0);
+            second.tick(0);
+            var skeleton = first.getSkeletonInstance();
+            assertNotNull(ModelLightRuntime.frame(skeleton, gated));
+            skeleton.setBoneVisible("switch", false);
+            assertNull(ModelLightRuntime.frame(skeleton, gated));
+            assertNotNull(ModelLightRuntime.frame(second.getSkeletonInstance(), gated));
+            assertNotNull(ModelLightRuntime.frame(skeleton, always));
+            skeleton.setBoneVisible("switch", true);
+            skeleton.setBoneVisible("bone", false);
+            assertNull(ModelLightRuntime.frame(skeleton, gated));
+            assertNotNull(ModelLightRuntime.frame(skeleton, always));
+            skeleton.setBoneVisible("bone", true);
+            assertNotNull(ModelLightRuntime.frame(skeleton, gated));
+        }
+    }
+
+    @Test void visibilityGateRequiresANonblankExistingSkeletonBoneName() {
+        JsonObject data = JsonParser.parseString(DATA).getAsJsonObject();
+        JsonObject lamp = data.getAsJsonArray("lights").get(0).getAsJsonObject();
+        for (String invalid : new String[]{"null", "false", "12", "[]", "\" \""}) {
+            lamp.add("visible_when_bone", JsonParser.parseString(invalid));
+            assertThrows(IllegalArgumentException.class, () -> ModelComponents.parse(data));
+        }
+        lamp.addProperty("visible_when_bone", "missing");
+        var components = ModelComponents.parse(data);
+        assertThrows(IllegalArgumentException.class, () -> model(components));
+    }
+
     @Test void daylightDimmingIsOptInAndRequiresAFraction() {
         JsonObject data = JsonParser.parseString(DATA).getAsJsonObject();
         JsonObject lamp = data.getAsJsonArray("lights").get(0).getAsJsonObject();
