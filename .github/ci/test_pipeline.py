@@ -1375,10 +1375,43 @@ class PublicationTest(unittest.TestCase):
     def test_setup_display_retries_apt_without_swallowing_failure(self):
         root = Path(__file__).resolve().parents[2]
         action = (root / '.github/actions/setup-display/action.yml').read_text()
-        self.assertIn('for attempt in 1 2 3', action)
-        self.assertIn('exit 1', action)
-        self.assertIn('apt-get update', action)
-        self.assertIn('apt-get install', action)
+        script = (root / '.github/actions/setup-display/install.sh').read_text()
+        self.assertIn('install.sh', action)
+        self.assertIn('for attempt in 1 2 3', script)
+        self.assertIn('exit 1', script)
+        self.assertIn('apt-get update', script)
+        self.assertIn('apt-get install', script)
+
+    def test_client_prepare_warms_fixture_and_workflow_overlaps_display(self):
+        root = Path(__file__).resolve().parents[2]
+        fixture = root / '.github/ci/fixtures/client'
+        calls = []
+        with patch.object(pipeline, 'verify_bundle', return_value=({'source_sha': 'a' * 40}, {'library': 'lib/lattice.jar'})), \
+                patch.object(pipeline, 'ROOT', root), \
+                patch.object(pipeline, 'gradle', side_effect=lambda args, **kw: calls.append((args, kw))):
+            pipeline.client_prepare(SimpleNamespace(compat='create-iris', bundle=root))
+            self.assertEqual(1, len(calls))
+            arguments, kwargs = calls[0]
+            self.assertEqual(['-p', str(fixture), 'createMinecraftArtifacts', 'downloadAssets'],
+                             [str(item) if not isinstance(item, str) else item for item in arguments[:4]])
+            self.assertIn('-Pcompat=create-iris', arguments)
+            self.assertIn(f'-PlibraryJar={root / "lib/lattice.jar"}', arguments)
+            self.assertIn(f'-PsourceRoot={root}', arguments)
+            self.assertEqual(1200, kwargs['timeout'])
+            with self.assertRaisesRegex(ValueError, 'Unknown client combination'):
+                pipeline.client_prepare(SimpleNamespace(compat='bad', bundle=root))
+        workflow = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
+        self.assertNotIn('uses: ./.github/actions/setup-display', workflow)
+        self.assertIn('bash .github/actions/setup-display/install.sh &', workflow)
+        self.assertIn('display_pid=$!', workflow)
+        self.assertIn('trap ', workflow)
+        self.assertIn('client-prepare --compat "$COMPAT"', workflow)
+        self.assertIn('wait "$display_pid"', workflow)
+        self.assertIn('Display setup failed with status', workflow)
+        self.assertIn('Client preparation failed with status', workflow)
+        self.assertIn('exit "$display_status"', workflow)
+        self.assertIn('exit "$prep_status"', workflow)
+        self.assertIn('xvfb-run -a python .github/ci/pipeline.py client-check --compat "$COMPAT"', workflow)
 
     def test_distribution_jobs_keep_running_when_native_matrix_is_skipped(self):
         root = Path(__file__).resolve().parents[2]

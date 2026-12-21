@@ -36,7 +36,28 @@ jobs:
           artifact-ids: ${{ inputs.bundle-artifact-id }}
           path: build/ci-bundle
           merge-multiple: true
-      - uses: ./.github/actions/setup-display
+      - name: Setup display and warm client Gradle concurrently
+        shell: bash
+        env:
+          COMPAT: ${{ inputs.compat }}
+        run: |
+          set -uo pipefail
+          bash .github/actions/setup-display/install.sh &
+          display_pid=$!
+          trap 'kill "$display_pid" 2>/dev/null || true' EXIT
+          prep_status=0
+          python .github/ci/pipeline.py client-prepare --compat "$COMPAT" || prep_status=$?
+          display_status=0
+          wait "$display_pid" || display_status=$?
+          trap - EXIT
+          if [ "$display_status" -ne 0 ]; then
+            echo "Display setup failed with status ${display_status}" >&2
+            exit "$display_status"
+          fi
+          if [ "$prep_status" -ne 0 ]; then
+            echo "Client preparation failed with status ${prep_status}" >&2
+            exit "$prep_status"
+          fi
       - name: Start isolated client with final JAR
         shell: bash
         env:

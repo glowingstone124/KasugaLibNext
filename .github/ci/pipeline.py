@@ -1017,6 +1017,18 @@ def native_check(args):
     })
 
 
+def client_prepare(args):
+    """Validate the frozen bundle and warm the fixture's Minecraft/asset artifacts offline of X11."""
+    plan, manifest = verify_bundle(args.bundle)
+    if args.compat not in CLIENT_COMBINATIONS:
+        raise ValueError('Unknown client combination')
+    fixture = ROOT / '.github/ci/fixtures/client'
+    gradle(['-p', fixture, 'createMinecraftArtifacts', 'downloadAssets',
+            f'-Pcompat={args.compat}',
+            f'-PlibraryJar={Path(args.bundle).resolve() / manifest["library"]}',
+            f'-PsourceRoot={ROOT}'], timeout=1200)
+
+
 def client_check(args):
     plan, manifest = verify_bundle(args.bundle)
     if args.compat not in CLIENT_COMBINATIONS:
@@ -1324,7 +1336,7 @@ def repository_check(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('node', choices=['prepare', 'build', 'native', 'assemble', 'consumer', 'native-check',
-                                        'client-check', 'gate', 'publish', 'repository-check',
+                                        'client-prepare', 'client-check', 'gate', 'publish', 'repository-check',
                                         'native-keys', 'native-key', 'native-restore',
                                         'evidence-keys', 'evidence-key', 'evidence-restore'])
     parser.add_argument('--plan', default='build/ci-plan/plan.json')
@@ -1345,7 +1357,7 @@ def main():
     parser.add_argument('--hits', default='')
     parser.add_argument('--cache-root', default='')
     args = parser.parse_args()
-    if args.node not in ('client-check', 'native-key', 'evidence-key') and not args.destination:
+    if args.node not in ('client-prepare', 'client-check', 'native-key', 'evidence-key') and not args.destination:
         parser.error('--destination is required for this node')
     try:
         globals()[args.node.replace('-', '_')](args)
