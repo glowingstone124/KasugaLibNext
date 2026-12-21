@@ -18,3 +18,9 @@ dependencies {
     implementation 'io.micronaut:micronaut-inject:4.9.10'
 }
 sourceSets.main.resources.srcDir('src/compiled/resources')
+if (providers.gradleProperty('latticeCiDisableTaskCache').map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)) {
+    tasks.configureEach {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('CI consumer verification tasks must execute') { true }
+    }
+}

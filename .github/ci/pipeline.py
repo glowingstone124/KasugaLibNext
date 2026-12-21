@@ -270,7 +270,8 @@ def gradle(args, cwd=ROOT, timeout=None, workers=2):
     launcher = ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
     if os.name != 'nt':
         launcher.chmod(launcher.stat().st_mode | 0o100)
-    command = [launcher, *args, '--console=plain', f'--max-workers={workers}']
+    command = [launcher, *args, '--console=plain', f'--max-workers={workers}',
+               '-PlatticeCiDisableTaskCache=true']
     if os.name == 'nt':
         command = ['cmd.exe', '/d', '/c', *command]
     run(command, cwd, timeout)

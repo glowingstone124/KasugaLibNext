@@ -1267,6 +1267,57 @@ class PublicationTest(unittest.TestCase):
             self.assertIn("uses: ./.github/actions/setup-lattice\n        with:\n          gradle: 'false'", workflow, name)
         prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
         self.assertIn("gradle-cache-read-only: 'true'", prepare)
+        client = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
+        self.assertIn("gradle-cache-read-only: ${{ inputs.compat != 'create-iris' }}", client)
+
+    def test_reusable_jobs_use_unique_ids_and_preserve_outputs(self):
+        root = Path(__file__).resolve().parents[2] / '.github/workflows'
+        expected = {
+            'reuse-prepare.yml': 'plan',
+            'reuse-build-jvm.yml': 'jvm_export',
+            'reuse-native-build.yml': 'native_compile',
+            'reuse-native-check.yml': 'jni_probe',
+            'reuse-client-startup-check.yml': 'client_probe',
+            'reuse-consumer-check.yml': 'local_consumer',
+            'reuse-jni-cache.yml': 'jni_cache',
+            'reuse-verification-gate.yml': 'verification_gate',
+            'reuse-publish-maven.yml': 'publish_maven',
+            'reuse-assemble.yml': 'assemble_bundle',
+            'reuse-repository-check.yml': 'public_consumer',
+        }
+        self.assertEqual(len(expected), len(set(expected.values())))
+        for name, job_id in expected.items():
+            text = (root / name).read_text()
+            self.assertNotIn('\n  node:\n', text, name)
+            self.assertNotIn('jobs.node.outputs', text, name)
+            self.assertIn(f'\n  {job_id}:\n', text, name)
+            for match in __import__('re').findall(r'jobs\.(\w+)\.outputs', text):
+                self.assertEqual(job_id, match, name)
+
+    def test_ci_disables_result_reuse_for_validation_tasks(self):
+        root = Path(__file__).resolve().parents[2]
+        root_build = (root / 'build.gradle').read_text()
+        plugin_build = (root / 'modules/gradle-plugin/build.gradle').read_text()
+        self.assertIn("latticeCiDisableTaskCache", root_build)
+        self.assertIn('task instanceof Test', root_build)
+        self.assertIn('CI verification tasks must execute', root_build)
+        for task in ('checkGeometryIsolation', 'checkGraphicsApiIsolation', 'checkModelFormatIsolation',
+                     'verifyBox3DUpstream', 'buildBox3D', 'createCompatTest', 'modelUnitTest'):
+            if task in ('createCompatTest', 'modelUnitTest'):
+                self.assertIn('task instanceof Test', root_build)
+            else:
+                self.assertIn(task, root_build)
+        self.assertIn('CI verification tests must execute', plugin_build)
+        for fixture in ('client', 'consumer', 'native'):
+            text = (root / '.github/ci/fixtures' / fixture / 'build.gradle').read_text()
+            self.assertIn('latticeCiDisableTaskCache', text, fixture)
+            self.assertIn('doNotCacheIf', text, fixture)
+        render = (root / '.github/workflows/render-harness.yml').read_text()
+        self.assertEqual(2, render.count('-PlatticeCiDisableTaskCache=true'))
+        with patch.object(pipeline, 'run') as run:
+            pipeline.gradle(['help'])
+            command = run.call_args.args[0]
+            self.assertIn('-PlatticeCiDisableTaskCache=true', command)
 
     def test_setup_display_retries_apt_without_swallowing_failure(self):
         root = Path(__file__).resolve().parents[2]

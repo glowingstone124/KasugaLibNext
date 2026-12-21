@@ -86,6 +86,29 @@ subprojects {
     }
 }
 
+// CI must execute every test and validation task instead of restoring their
+// results from the Gradle build cache. Disable task result reuse only for the
+// verification tasks while keeping dependency, tool and compilation caching.
+def ciDisableTaskCache = providers.gradleProperty('latticeCiDisableTaskCache')
+        .map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)
+if (ciDisableTaskCache) {
+    def validationTaskNames = [
+            'checkGeometryIsolation', 'checkGraphicsApiIsolation', 'checkModelFormatIsolation',
+            'verifyBox3DUpstream', 'configureBox3D', 'buildBox3D',
+            'prepareProbeClient', 'prepareClientRun', 'prepareHeadlessClient',
+            'runClient', 'runInGameTests', 'modelAssemblyProbe',
+            'renderGlTest', 'renderPreview', 'renderBench', 'modelBench',
+    ] as Set
+    allprojects { project ->
+        project.tasks.configureEach { task ->
+            if (task instanceof Test || validationTaskNames.contains(task.name)) {
+                task.outputs.upToDateWhen { false }
+                task.outputs.doNotCacheIf('CI verification tasks must execute') { true }
+            }
+        }
+    }
+}
+
 tasks.named('wrapper', Wrapper).configure {
     // Define wrapper values here so as to not have to always do so when updating gradlew.properties.
     // Switching this to Wrapper.DistributionType.ALL will download the full gradle sources that comes with

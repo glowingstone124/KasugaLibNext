@@ -47,6 +47,15 @@ test {
             }).withPropertyName('compositeProcessorSources')
 }
 
+def ciDisableTaskCache = providers.gradleProperty('latticeCiDisableTaskCache')
+        .map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)
+if (ciDisableTaskCache) {
+    tasks.withType(Test).configureEach {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('CI verification tests must execute') { true }
+    }
+}
+
 gradlePlugin {
     plugins {
         latticeBuilder {

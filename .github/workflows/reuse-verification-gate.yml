@@ -19,12 +19,12 @@ on:
         required: true
     outputs:
       artifact-id:
-        value: ${{ jobs.node.outputs.artifact-id }}
+        value: ${{ jobs.verification_gate.outputs.artifact-id }}
 permissions:
   contents: read
   actions: read
 jobs:
-  node:
+  verification_gate:
     name: Verify all distribution evidence
     runs-on: ubuntu-24.04
     timeout-minutes: 90

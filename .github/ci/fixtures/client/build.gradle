@@ -43,6 +43,12 @@ neoForge {
     }
 }
 
+if (providers.gradleProperty('latticeCiDisableTaskCache').map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)) {
+    tasks.matching { it.name in ['runClient', 'prepareProbeClient', 'prepareClientRun'] }.configureEach {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('CI verification tasks must execute') { true }
+    }
+}
 tasks.register('prepareProbeClient') {
     doLast {
         def config = file('run/config/fml.toml')

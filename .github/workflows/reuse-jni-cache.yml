@@ -16,12 +16,12 @@ on:
         required: true
     outputs:
       missed-platforms:
-        value: ${{ jobs.node.outputs.missed-platforms }}
+        value: ${{ jobs.jni_cache.outputs.missed-platforms }}
 permissions:
   contents: read
   actions: read
 jobs:
-  node:
+  jni_cache:
     name: Restore cached JNI verification evidence and choose dynamic check matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 30

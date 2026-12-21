@@ -18,7 +18,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  node:
+  client_probe:
     name: Verify client startup (${{ inputs.compat }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -29,6 +29,8 @@ jobs:
         with:
           ref: ${{ inputs.source-sha }}
       - uses: ./.github/actions/setup-lattice
+        with:
+          gradle-cache-read-only: ${{ inputs.compat != 'create-iris' }}
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ inputs.bundle-artifact-id }}
