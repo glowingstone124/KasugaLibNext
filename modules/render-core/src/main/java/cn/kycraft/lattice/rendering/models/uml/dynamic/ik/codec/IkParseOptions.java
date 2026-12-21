@@ -16,6 +16,13 @@ public record IkParseOptions(
     /** 默认最大嵌套深度：64 层。 */
     public static final int DEFAULT_MAXIMUM_DEPTH = 64;
 
+    /**
+     * 创建一次 IK 资产解析所用的资源上限。
+     *
+     * @param maximumBytes 输入的 UTF-8 字节数上限
+     * @param maximumDepth JSON 对象或数组的嵌套层级上限，根对象为第 1 层
+     * @throws IllegalArgumentException 若任一上限不是正数
+     */
     public IkParseOptions {
         if (maximumBytes <= 0) {
             throw new IllegalArgumentException("maximumBytes must be positive");
@@ -25,7 +32,11 @@ public record IkParseOptions(
         }
     }
 
-    /** 单位：byte/层。模块默认值 8 MiB 与 64 层。 */
+    /**
+     * 返回 IK 资产解析的默认选项。
+     *
+     * @return 允许 8 MiB UTF-8 输入和 64 层嵌套的选项
+     */
     public static IkParseOptions defaults() {
         return new IkParseOptions(DEFAULT_MAXIMUM_BYTES, DEFAULT_MAXIMUM_DEPTH);
     }
