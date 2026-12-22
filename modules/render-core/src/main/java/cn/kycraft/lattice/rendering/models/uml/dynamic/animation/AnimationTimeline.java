@@ -24,10 +24,16 @@ public final class AnimationTimeline {
      */
     public AnimationTimeline() { this(false); }
     private AnimationTimeline(boolean owned) { this.owned = owned; }
-    /** Creates a compatibility view whose ticks belong to an owning Scope adapter. */
+    /**
+     * Creates a compatibility view whose ticks belong to an owning Scope adapter.
+     *
+     * @return a new idle timeline that accepts the adapter's {@linkplain #mirrorOwned mirrored snapshots}
+     */
     public static AnimationTimeline owned() { return new AnimationTimeline(true); }
     /**
      * Returns whether an owning adapter advances this clock rather than calls to {@link #tick(float)}.
+     *
+     * @return {@code true} for an owned timeline, or {@code false} for a host-driven clock
      */
     public boolean isOwned() { return owned; }
 
@@ -67,14 +73,20 @@ public final class AnimationTimeline {
     public synchronized void stop() { snapshot = null; notifyObservers(); }
     /**
      * Returns the last published clock state, or {@code null} before playback starts or after it stops.
+     *
+     * @return the current immutable snapshot reference, or {@code null} while the clock has no snapshot
      */
     public Snapshot snapshot() { return snapshot; }
     /**
      * Returns whether the current snapshot is marked playing. A speed of zero does not pause it.
+     *
+     * @return {@code true} when a snapshot exists and its playing flag is set
      */
     public boolean isPlaying() { var current = snapshot; return current != null && current.playing(); }
     /**
      * Returns the current elapsed time in seconds, or zero when idle. Looping time is not wrapped.
+     *
+     * @return elapsed seconds from the last published snapshot, or zero when absent
      */
     public double currentTime() { var current = snapshot; return current == null ? 0 : current.seconds(); }
 
