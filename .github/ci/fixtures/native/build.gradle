@@ -6,3 +6,9 @@ dependencies {
     runtimeOnly 'org.slf4j:slf4j-api:2.0.16'
 }
 application.mainClass = 'probe.NativeProbe'
+if (providers.gradleProperty('latticeCiDisableTaskCache').map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)) {
+    tasks.matching { it.name == 'run' }.configureEach {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('CI native probe must execute') { true }
+    }
+}

@@ -16,12 +16,12 @@ on:
         required: true
     outputs:
       artifact-id:
-        value: ${{ jobs.node.outputs.artifact-id }}
+        value: ${{ jobs.public_consumer.outputs.artifact-id }}
 permissions:
   contents: read
   actions: read
 jobs:
-  node:
+  public_consumer:
     name: Verify public Maven repository
     runs-on: ubuntu-24.04
     timeout-minutes: 90

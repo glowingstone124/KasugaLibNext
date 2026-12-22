@@ -25,7 +25,7 @@ flowchart LR
 | Reusable file | Responsibility |
 | --- | --- |
 | `reuse-prepare.yml` | Read the Gradle policy; freeze commit, version, channel, repository and build ID (short source SHA in nightly/internal versions); compute three native fingerprints on ubuntu, restore hit caches, validate manifests and upload normally named native artifacts, then output the missed-platform matrix |
-| `reuse-build-jvm.yml` | Build, verify and export into a temporary file Maven repository without production credentials |
+| `reuse-build-jvm.yml` | Runs three jobs in parallel after `prepare`: `jvm_export` builds and verifies non-external modules, the main release surface and Python regressions and is the sole writer of the temporary file Maven repository; `plugin_test` runs the Gradle plugin composite tests; `external_build` builds the five external integration modules with their full checks and tests. All shards share the same publication plan, cache and mirror configuration and never receive production credentials |
 | `reuse-native-build.yml` | Expand from the prepare dynamic matrix; build one Box3D platform with CMake, write a manifest with fingerprint and provenance, save the exact-key cache after success on trusted nightly/internal runs, and require the expected library |
 | `reuse-assemble.yml` | Collect the three native matrix artifacts by naming pattern, update JAR checksums and freeze a manifest |
 | `reuse-consumer-check.yml` | Resolve library, public inject and plugin markers; compile resources and shaders in a separate fixture |
@@ -38,6 +38,8 @@ flowchart LR
 
 The client probe is a separate fixture and is excluded from the library. After reaching the title screen, it verifies the running Lattice context and expected adapters, then reports success through the process exit status. Logs, crash reports and the raw result remain available as diagnostics artifacts. Timeout, premature exit or a missing success result fails that matrix branch. This does not represent full gameplay or every hardware driver.
 
+Each reusable Gradle job has a stable unique job ID (`plan`, `jvm_export`, `plugin_test`, `external_build`, `native_compile`, `jni_probe`, `local_consumer`, `public_consumer`), so `setup-gradle` cache keys no longer collide on the old shared `node` ID. `prepare` restores caches read-only; the four client jobs share one key with `create-iris` as the only regular writer (and every client read-only on pull requests); Python-only jobs use the lightweight setup path that keeps checkout, Python 3.12 and Gradle wrapper validation without restoring or saving Gradle state. Pull requests remain read-only. In CI, test and validation tasks disable task result reuse (`doNotCacheIf` and `upToDateWhen { false }`) so `FROM-CACHE` can never skip a check, while dependencies, tools and compilation intermediates remain cacheable.
+
 The JVM build uses one Gradle worker and a 2 GiB test heap, exits test processes on OOM and limits each test task to 15 minutes. Create JUnit runtime isolates Loconautics because its persistence listener requires an overworld, which NeoForge ephemeral test servers do not provide. Development runs retain the addon, and all test cases remain enabled.
 
 ## Maven Mirror and Transient Download Retries
@@ -48,13 +50,13 @@ CI `setup-lattice` copies `.github/ci/maven-mirror.gradle` into the Gradle user 
 
 The nightly entry explicitly maps `KUAYUE_MAVEN_USERNAME` and `KUAYUE_MAVEN_PASSWORD` to the Reposilite token name and secret for HTTP Basic. The reusable call chain forwards these as reposilite-name/token only to publication. Build and test nodes receive no Maven write credentials.
 
-Organization secret access must include the KasugaLibGroup/KasugaLibNext repository. Reposilite routes must cover `cn/kycraft/lattice/`, `lattice/build/` and `builder/lattice/` under the selected repository. The publisher requires rw to verify uploads, without MANAGER privileges.
+Organization secret access must include the LatticeTeam/Lattice repository. Reposilite routes must cover `cn/kycraft/lattice/`, `lattice/build/` and `builder/lattice/` under the selected repository. The publisher requires rw to verify uploads, without MANAGER privileges.
 
 ## Publication Guarantees and Retries
 
 The publisher uploads verified artifact bytes without running Gradle again. The primary coordinate remains `cn.kycraft.lattice:lattice:<full-version>`, with identical Maven and download JAR bytes. No final filename includes the GitHub Run ID or Attempt; POM build IDs are stable for the source SHA, while Run ID/Attempt remain only in CI verification and publication receipts. The server generates the md5, sha1, sha256 and sha512 sidecars for uploaded content, so CI does not treat those generated files as fixed uploads. Generator stays internal; the Gradle implementation and plugin markers are published together.
 
-Identical existing files are reused; different files fail. A 409, connection timeout or gateway error such as Cloudflare 524 requires a download comparison. The server may have stored the body before the response timed out; matching content allows publication to continue. A failed receipt records partial publication; retries use the same plan, bundle and evidence to upload missing files. Failures do not automatically delete published versions.
+Identical existing files are reused; different files fail. A 409, connection timeout or gateway error such as Cloudflare 524 requires a download comparison. The server may have stored the body before the response timed out; matching content allows publication to continue. A failed receipt records partial publication; retries use the same plan, bundle and evidence to upload missing files. Failures do not automatically delete published versions. Read-only preflight conflict checks and public verification downloads use up to four concurrent readers; all reads must pass before the original write order or public consumer runs, and conflict or missing-file errors still report in the original path order with unchanged write order, metadata and receipt semantics.
 
 Standard Reposilite PUT has no transaction across publications, so files may be partially visible during upload. After fixed files are complete, the publisher merges maven-metadata.xml and preserves prior versions. An offline index containing only this build must not replace repository history. Publication is serialized per repository group, and this CI should be the sole writer for Lattice coordinates to avoid metadata races across systems. Keep redeployment=false.
 
@@ -62,10 +64,10 @@ Standard Reposilite PUT has no transaction across publications, so files may be 
 
 The three platforms (`linux-x86_64`, `windows-x86_64`, `macos-aarch64`) share one exact-key caching contract. Native-library caching and JNI verification-evidence caching are independent:
 
-- **Native input fingerprint `native_input_hash`**: computed from the files under `modules/modelling/src/main/native/` that actually participate in compilation (`lattice_box3d_jni.c`, C/H/inl under `box3d/src/**` and `box3d/include/**`, all CMakeLists.txt), platform identity, compile/link configuration (`Release` build type, library name `lattice_box3d`, macOS `CMAKE_OSX_ARCHITECTURES=arm64`, classifier) and `NATIVE_INPUT_SCHEMA=2`, including the actual parameters and task implementation inside the `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` sections of `modules/modelling/build.gradle`; unrelated edits outside those sections do not invalidate caches. `README.md`, `BOX3D_SOURCES.json` and `box3d/LICENSE` are excluded (they do not change the binary; upstream integrity remains enforced by `verifyBox3DUpstream`). Cache key: `lattice-native-<platform>-v1-<hash>`.
-- **Evidence fingerprint `evidence_fingerprint(platform, bundle_jar)`**: computed from the assembled aggregate JAR's native library bytes for that platform, JNI binding class bytes (`NativeBox3D.class` and `Box3DBackend.class`), probe content under `.github/ci/fixtures/native/**` (ignoring `build`/`.gradle`) and the `VERIFICATION_VERSION` / fingerprint schema constants. Cache key: `lattice-evidence-<platform>-v1-<fingerprint>`.
+- **Native input fingerprint `native_input_hash`**: computed from the files under `modules/modelling/src/main/native/` that actually participate in compilation (`lattice_box3d_jni.c`, C/H/inl under `box3d/src/**` and `box3d/include/**`, all CMakeLists.txt), platform identity, compile/link configuration (`Release` build type, library name `lattice_box3d`, macOS `CMAKE_OSX_ARCHITECTURES=arm64`, classifier) and `NATIVE_INPUT_SCHEMA=2`, including the actual parameters and task implementation inside the `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` sections of `modules/modelling/build.gradle`; unrelated edits outside those sections do not invalidate caches. `README.md`, `BOX3D_SOURCES.json` and `box3d/LICENSE` are excluded (they do not change the binary; upstream integrity remains enforced by `verifyBox3DUpstream`). Cache key: `lattice-native-<platform>-v1-<repository-code>-<hash>`, where `<repository-code>` is the full SHA-256 of the normalized (lowercase) repository `owner/name`; the retired alias `KasugaLibGroup/KasugaLibNext` is rejected and legacy keys are neither read nor overwritten.
+- **Evidence fingerprint `evidence_fingerprint(platform, bundle_jar)`**: computed from the assembled aggregate JAR's native library bytes for that platform, JNI binding class bytes (`NativeBox3D.class` and `Box3DBackend.class`), probe content under `.github/ci/fixtures/native/**` (ignoring `build`/`.gradle`) and the `VERIFICATION_VERSION` / fingerprint schema constants. Cache key: `lattice-evidence-<platform>-v1-<repository-code>-<fingerprint>`, carrying the same current-repository code; retired aliases and legacy keys are always misses.
 - Both caches use exact keys only, with no `restore-keys`; only successful jobs save caches, and exact keys are immutable.
-- Windows native and JNI evidence caches are saved on Windows runners and restored by the ubuntu prepare/jni-cache jobs, so those steps explicitly set `actions/cache`'s `enableCrossOsArchive: true` and use a Windows-only `v2` key suffix (Linux/macOS stay on `v1` without cross-OS mode, leaving existing caches valid); legacy Windows `v1` entries count as expired misses.
+- Windows native and JNI evidence caches are saved on Windows runners and restored by the ubuntu prepare/jni-cache jobs, so those steps explicitly set `actions/cache`'s `enableCrossOsArchive: true` and use a Windows-only `v2` key version (Linux/macOS stay on `v1` without cross-OS mode); both cache families embed the repository cache code between the version and fingerprint, so the first use of the new keys rebuilds cold while legacy keys (including Windows `v1`) count as expired misses and are not modified.
 
 ### Trust Boundary and TTL
 
@@ -89,7 +91,7 @@ JNI evidence reuse has a 30-day TTL counted from the original fresh verification
 ## Manual Execution and Local Checks
 
 ```bash
-gh workflow run build-nightly-lattice.yml --repo KasugaLibGroup/KasugaLibNext --ref dev/pipeline
+gh workflow run build-nightly-lattice.yml --repo LatticeTeam/Lattice --ref chore/publish-check
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint .github/workflows/reuse-*.yml .github/workflows/build-nightly-lattice.yml
 ```

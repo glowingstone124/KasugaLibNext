@@ -40,7 +40,7 @@ jobs:
       - name: Install display and software OpenGL
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils
       - name: Run production GL regression without Minecraft
-        run: xvfb-run -a ./gradlew :modules:modelling:renderGlTest --console=plain
+        run: xvfb-run -a ./gradlew -PlatticeCiDisableTaskCache=true :modules:modelling:renderGlTest --console=plain
       - name: Upload correctness report and failure images
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,4 +64,4 @@ jobs:
           gradle-home-cache-strict-match: false
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Compile standalone entry points and run logic tests
-        run: ./gradlew :modules:modelling:renderHarnessClasses :modules:modelling:jmhClasses :modules:modelling:modelUnitTest --console=plain
+        run: ./gradlew -PlatticeCiDisableTaskCache=true :modules:modelling:renderHarnessClasses :modules:modelling:jmhClasses :modules:modelling:modelUnitTest --console=plain

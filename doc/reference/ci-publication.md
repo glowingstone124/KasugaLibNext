@@ -25,7 +25,7 @@ flowchart LR
 | 可复用文件 | 职责 |
 | --- | --- |
 | `reuse-prepare.yml` | 读取 Gradle 发布策略；冻结提交、版本、channel、仓库与 build ID（nightly/internal 文件名使用短源码 SHA）；在 ubuntu 上计算三平台原生指纹、恢复命中的原生缓存、校验 manifest 并上传正常命名的原生制品，输出动态矩阵缺失平台列表 |
-| `reuse-build-jvm.yml` | 构建、验证并导出到临时文件 Maven 仓库，不持有生产凭据 |
+| `reuse-build-jvm.yml` | 在 `prepare` 之后并行运行三个作业：`jvm_export` 构建并验证非 external 模块、主工程发布清单和 Python 回归，并作为唯一写入方导出临时文件 Maven 仓库；`plugin_test` 运行 Gradle 插件复合构建测试；`external_build` 构建五个 external 集成模块及其完整检查与测试。三个分片共用同一发布清单与缓存/镜像配置，不持有生产凭据 |
 | `reuse-native-build.yml` | 由 prepare 输出的动态矩阵展开；用 CMake 构建单个 Box3D 平台，写出带指纹与来源元数据的 manifest，并在可信的 nightly/internal 运行中保存精确键缓存 |
 | `reuse-assemble.yml` | 按命名模式收集三平台原生制品，更新 JAR 校验和并冻结清单 |
 | `reuse-consumer-check.yml` | 在独立 fixture 中解析 library、公开 inject 与插件 marker，编译资源与 shader |
@@ -38,6 +38,8 @@ flowchart LR
 
 客户端探针是独立 fixture，不进入 library。到达标题界面后，它验证运行中的 Lattice 上下文与期望适配器，并通过进程退出状态报告成功。日志、崩溃报告与原始结果保留为诊断制品。超时、提前退出或缺失成功结果会使该矩阵分支失败。这不代表完整游戏玩法或全部硬件驱动。
 
+每个使用 Gradle 的可复用作业都有稳定且唯一的作业 ID（`plan`、`jvm_export`、`plugin_test`、`external_build`、`native_compile`、`jni_probe`、`local_consumer`、`public_consumer`），`setup-gradle` 缓存键不再因旧的共享 `node` ID 冲突。`prepare` 只读恢复缓存；四路客户端共享同一键，由 `create-iris` 作为唯一常规写入者（PR 上全部只读）；纯 Python 作业使用轻量 setup，仅保留同 SHA checkout、Python 3.12 与 Gradle wrapper 校验，不恢复或保存 Gradle 状态。Pull request 始终只读。CI 中测试与校验任务禁用任务结果复用（`doNotCacheIf` 与 `upToDateWhen { false }`），确保 `FROM-CACHE` 不会跳过任何检查，同时依赖、工具和编译中间件仍可缓存。
+
 JVM 构建使用单个 Gradle worker 与 2 GiB 测试堆，测试进程 OOM 时直接退出，并将每个测试任务限制为 15 分钟。Create 的 JUnit 运行时排除 Loconautics：其持久化监听器需要一个真实世界，而 NeoForge 临时测试服务器不提供。开发运行保留该附属模组，所有测试用例保持启用。
 
 ## Maven 镜像与瞬时下载重试
@@ -48,13 +50,13 @@ CI 的 `setup-lattice` 将 `.github/ci/maven-mirror.gradle` 复制到 Gradle 用
 
 nightly 入口显式将 `KUAYUE_MAVEN_USERNAME` 与 `KUAYUE_MAVEN_PASSWORD` 映射为 Reposilite 的令牌名与令牌值作为 HTTP Basic。可复用调用链只向发布作业转发 `reposilite-name` / `reposilite-token`。构建与测试节点不接收 Maven 写凭据。
 
-组织密钥的可访问范围必须包含 `KasugaLibGroup/KasugaLibNext` 仓库。Reposilite 路由必须覆盖所选仓库下的 `cn/kycraft/lattice/`、`lattice/build/` 与 `builder/lattice/`。发布器需要读写权限以校验上传，但不需要 MANAGER 权限。
+组织密钥的可访问范围必须包含 `LatticeTeam/Lattice` 仓库。Reposilite 路由必须覆盖所选仓库下的 `cn/kycraft/lattice/`、`lattice/build/` 与 `builder/lattice/`。发布器需要读写权限以校验上传，但不需要 MANAGER 权限。
 
 ## 发布保证与重试
 
 发布器直接上传已验证的制品字节，不再运行 Gradle。主坐标保持 `cn.kycraft.lattice:lattice:<完整版本>`，Maven 与下载 JAR 字节一致。最终文件名不包含 GitHub Run ID 或 Attempt；POM build ID 稳定于源码 SHA，Run ID/Attempt 只保留在 CI 验证和发布回执中。服务器为上传内容生成 md5、sha1、sha256 与 sha512 sidecar，因此 CI 不把服务器生成的校验文件视作固定上传内容。Generator 保持内部；Gradle 插件实现与各插件 marker 一并发布。
 
-内容相同的已有文件会复用，不同则失败。遇到 409、连接超时或网关错误（如 Cloudflare 524）需要重新下载比较。服务器可能在响应超时前已经保存请求体；内容一致即可继续发布。失败的回执记录部分发布状态；重试使用相同计划、发行包与证据上传缺失文件。失败不会自动删除已发布版本。
+内容相同的已有文件会复用，不同则失败。遇到 409、连接超时或网关错误（如 Cloudflare 524）需要重新下载比较。服务器可能在响应超时前已经保存请求体；内容一致即可继续发布。失败的回执记录部分发布状态；重试使用相同计划、发行包与证据上传缺失文件。失败不会自动删除已发布版本。发布前的固定文件冲突预检与公开复核的只读下载使用最多 4 路并发，全部通过后才按原顺序写入或执行公共 consumer；冲突与缺失仍按原路径顺序报错，写入顺序、元数据和回执语义保持不变。
 
 标准 Reposilite PUT 不提供跨制品的事务，因此上传期间文件可能部分可见。固定文件完成后，发布器合并 `maven-metadata.xml` 并保留历史版本。仅包含本次构建的离线索引不得覆盖仓库历史。发布按仓库组串行化，本 CI 应是 Lattice 坐标的唯一写入方，以避免跨系统的元数据竞争。保持 `redeployment=false`。
 
@@ -62,10 +64,10 @@ nightly 入口显式将 `KUAYUE_MAVEN_USERNAME` 与 `KUAYUE_MAVEN_PASSWORD` 映�
 
 三平台（`linux-x86_64`、`windows-x86_64`、`macos-aarch64`）共用同一套精确键缓存逻辑，原生库缓存与 JNI 验证证据缓存彼此独立：
 
-- **原生库输入指纹 `native_input_hash`**：由 `modules/modelling/src/main/native/` 下真正参与编译的文件（`lattice_box3d_jni.c`、`box3d/src/**` 与 `box3d/include/**` 的 C/H/inl、各级 CMakeLists.txt）、平台标识与编译配置（`Release` 构建类型、库名 `lattice_box3d`、macOS 的 `CMAKE_OSX_ARCHITECTURES=arm64`、classifier）以及 `NATIVE_INPUT_SCHEMA=2` 常量组成，还包括 `modules/modelling/build.gradle` 中 `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` 标记区间的实际参数和任务实现；区间外无关修改不失效缓存。`README.md`、`BOX3D_SOURCES.json` 和 `box3d/LICENSE` 不参与指纹（二进制不变；上游完整性仍由 `verifyBox3DUpstream` 保证）。缓存键为 `lattice-native-<platform>-v1-<hash>`。
-- **验证证据指纹 `evidence_fingerprint(platform, bundle_jar)`**：由当前组装后的通用 JAR 内该平台原生库字节哈希、JNI 绑定相关类字节（`NativeBox3D.class` 与 `Box3DBackend.class`）、`.github/ci/fixtures/native/**` 探针内容（忽略 `build`/`.gradle`）以及 `VERIFICATION_VERSION` / 指纹 schema 常量组成。缓存键为 `lattice-evidence-<platform>-v1-<fingerprint>`。
+- **原生库输入指纹 `native_input_hash`**：由 `modules/modelling/src/main/native/` 下真正参与编译的文件（`lattice_box3d_jni.c`、`box3d/src/**` 与 `box3d/include/**` 的 C/H/inl、各级 CMakeLists.txt）、平台标识与编译配置（`Release` 构建类型、库名 `lattice_box3d`、macOS 的 `CMAKE_OSX_ARCHITECTURES=arm64`、classifier）以及 `NATIVE_INPUT_SCHEMA=2` 常量组成，还包括 `modules/modelling/build.gradle` 中 `LATTICE NATIVE CLASSIFIER` / `LATTICE NATIVE BUILD` 标记区间的实际参数和任务实现；区间外无关修改不失效缓存。`README.md`、`BOX3D_SOURCES.json` 和 `box3d/LICENSE` 不参与指纹（二进制不变；上游完整性仍由 `verifyBox3DUpstream` 保证）。缓存键为 `lattice-native-<platform>-v1-<repository-code>-<hash>`，其中 `<repository-code>` 是规范化仓库 `owner/name`（小写）的完整 SHA-256；旧仓库别名 `KasugaLibGroup/KasugaLibNext` 不再被接受，旧键条目也不会被读取或覆盖。
+- **验证证据指纹 `evidence_fingerprint(platform, bundle_jar)`**：由当前组装后的通用 JAR 内该平台原生库字节哈希、JNI 绑定相关类字节（`NativeBox3D.class` 与 `Box3DBackend.class`）、`.github/ci/fixtures/native/**` 探针内容（忽略 `build`/`.gradle`）以及 `VERIFICATION_VERSION` / 指纹 schema 常量组成。缓存键为 `lattice-evidence-<platform>-v1-<repository-code>-<fingerprint>`，同样带当前仓库的 `<repository-code>`；旧仓库别名与旧键条目一律视为未命中。
 - 两个缓存都只使用精确键，不使用 `restore-keys`；只有成功作业才保存缓存，精确键不可覆盖。
-- Windows 的 native 与 JNI 证据缓存由 Windows runner 保存、由 ubuntu 的 prepare/jni-cache 恢复，因此这些步骤显式开启 `actions/cache` 的 `enableCrossOsArchive: true`，并使用仅限 Windows 的 `v2` 键后缀（Linux/macOS 保持 `v1` 且不使用跨 OS 模式，现有缓存不受影响）；旧的 Windows `v1` 条目视为过期未命中。
+- Windows 的 native 与 JNI 证据缓存由 Windows runner 保存、由 ubuntu 的 prepare/jni-cache 恢复，因此这些步骤显式开启 `actions/cache` 的 `enableCrossOsArchive: true`，并使用仅限 Windows 的 `v2` 键版本（Linux/macOS 保持 `v1` 且不使用跨 OS 模式）；两个缓存族都在版本与指纹之间嵌入仓库缓存代号，首次换键按冷态重建，旧键条目（含旧 Windows `v1`）视为过期未命中且不改写。
 
 ### 信任边界与 TTL
 
@@ -89,7 +91,7 @@ JNI 证据复用有 30 天 TTL（从最初新鲜验证的 `verified_at` 起算�
 ## 手动执行与本地检查
 
 ```bash
-gh workflow run build-nightly-lattice.yml --repo KasugaLibGroup/KasugaLibNext --ref dev/pipeline
+gh workflow run build-nightly-lattice.yml --repo LatticeTeam/Lattice --ref chore/publish-check
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint .github/workflows/reuse-*.yml .github/workflows/build-nightly-lattice.yml
 ```
