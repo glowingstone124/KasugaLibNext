@@ -16,6 +16,20 @@ import java.util.Objects;
  */
 public final class PoseOutputInterpolator {
 
+    /**
+     * Resolves a pose for a render frame from the supplied active or cleared state.
+     *
+     * <p>A cleared state yields the shared empty pose. An active state uses its current
+     * pose directly when there is no previous output or when the selected continuity
+     * does not request interpolation. Otherwise it blends the two poses using the
+     * frame fraction as a float; endpoint fractions reuse the corresponding pose.
+     *
+     * @param outputState non-null active or cleared pose state
+     * @param interpolationAlpha finite frame fraction from zero through one, inclusive
+     * @return the selected or blended pose, or the shared empty pose for a cleared state
+     * @throws IllegalArgumentException if the frame fraction is non-finite or outside [0, 1]
+     * @throws NullPointerException if the output state is null
+     */
     public Pose interpolate(OutputState<PoseOutput> outputState, double interpolationAlpha) {
         Objects.requireNonNull(outputState, "outputState");
         if (!Double.isFinite(interpolationAlpha)
