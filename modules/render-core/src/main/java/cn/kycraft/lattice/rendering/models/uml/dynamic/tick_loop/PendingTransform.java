@@ -108,13 +108,20 @@ public class PendingTransform {
         return input;
     }
 
+    /**
+     * Extracts pending components from the transform's position matrix.
+     * The affine translation column supplies the offsets, and rotation is stored as XYZ Euler angles in radians.
+     *
+     * @param transform the source transform to read
+     * @return a new pending transform with the extracted components
+     */
     public static PendingTransform fromTransform(Transform transform) {
         PendingTransform pt = new PendingTransform();
         Matrix4f mat = transform.transform();
 
-        pt.offsetX = mat.m03();
-        pt.offsetY = mat.m13();
-        pt.offsetZ = mat.m23();
+        pt.offsetX = mat.m30();
+        pt.offsetY = mat.m31();
+        pt.offsetZ = mat.m32();
 
         Quaternionf q = mat.getNormalizedRotation(new Quaternionf());
         Vector3f euler = q.getEulerAnglesXYZ(new Vector3f());
