@@ -494,6 +494,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
             return currentLocation();
         }
 
+        public boolean active() {
+            return !closed && context.monitorOwners.get(id) == this && epoch == context.epoch;
+        }
+
         public UUID deviceId() {
             return id;
         }
@@ -685,8 +689,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         var contexts = contexts();
         if (contexts.isEmpty()) {
             conflict = false;
-            return execution =
+            Resolution empty =
                     trainView() ? uncontrolledResolution() : local.resolve(local.masterAtZero());
+            requested = execution = empty;
+            return empty;
         }
 
         var inputs = new ArrayList<ArbitratedInput>();
@@ -874,6 +880,9 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                     d.latched |= d.input.emergency();
                     d.input = CabInput.idle();
                     d.hasCabInput = false;
+                    d.connected = false;
+                } else if (d.role == Role.MONITOR) {
+                    d.latched |= d.output.emergency();
                     d.connected = false;
                 }
             }

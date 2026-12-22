@@ -74,6 +74,7 @@ public final class CarriageDeviceManager {
     void unbind(TrainDeviceManager previous) {
         if (train != previous) return;
         drivingControl = null;
+        equipment = null;
         circuit.invalidateRoute();
         information.discardPending();
         security.invalidateRoute();

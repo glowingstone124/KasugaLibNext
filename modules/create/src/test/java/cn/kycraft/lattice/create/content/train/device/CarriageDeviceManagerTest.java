@@ -3,6 +3,7 @@ package cn.kycraft.lattice.create.content.train.device;
 import static org.junit.jupiter.api.Assertions.*;
 
 import cn.kycraft.lattice.create.compat.createconsist.CarriageDeviceState;
+import cn.kycraft.lattice.create.compat.createconsist.CarriageIdentity;
 import cn.kycraft.lattice.create.compat.drive.NativeTdsCarrier;
 import cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.*;
 import cn.kycraft.lattice.create.content.train.drive.*;
@@ -153,6 +154,10 @@ class CarriageDeviceManagerTest {
         var next = TrainDeviceManager.getManager(target);
         var moving = old.carriages().getFirst();
         var oldCab = master(moving, CabCommand.Reverser.FORWARD);
+        old.prepareControl(null, 1);
+        assertTrue(old.circuit().resolution().controlled());
+        assertEquals(1.0, old.circuit().resolution().command().traction(), 1e-10);
+
         target.carriages.add(moving.carriage());
         moving.carriage().setTrain(target);
         next.remapConsistIfNeeded();
@@ -161,6 +166,130 @@ class CarriageDeviceManagerTest {
         assertSame(moving, next.findCarriage(moving.id()));
         assertSame(next, moving.trainManager());
         assertFalse(oldCab.active());
+
+        old.prepareControl(null, 2);
+        assertFalse(old.circuit().resolution().controlled());
+        assertEquals(0.0, old.circuit().resolution().command().traction(), 1e-10);
+        old.circuit().refreshActuators();
+        assertFalse(old.circuit().resolution().controlled());
+        assertEquals(0.0, old.circuit().resolution().command().traction(), 1e-10);
+    }
+
+    @Test
+    void duplicateIdentityIsolatesOldCarriagesAndPreservesStoreUntilRecovered() {
+        var type =
+                CarriageSystemReg.create(
+                        ResourceLocation.parse("lattice_test:identity_isolation"), car -> new Probe());
+        type.register(false);
+        var t = train(2);
+        var manager = TrainDeviceManager.getManager(t);
+        var a = manager.carriages().get(0);
+        var b = manager.carriages().get(1);
+        var probeA = type.get(a);
+        var probeB = type.get(b);
+        manager.prepareControl(null, 1);
+        assertEquals(1, probeA.cycles);
+        assertEquals(1, probeB.cycles);
+
+        // Equal-length replacement: replace B with C whose UUID duplicates A.
+        var cCarriage =
+                new Carriage(new CarriageBogey(AllBlocks.SMALL_BOGEY.get(), false, null), null, 0);
+        ((CarriageIdentity) cCarriage).lattice$setCarriageId(a.id());
+        cCarriage.setTrain(t);
+        t.carriages.set(1, cCarriage);
+        manager.markConsistDirty();
+
+        manager.prepareControl(null, 2);
+        assertNull(manager.findCarriage(b.id()));
+        assertNull(manager.findCarriage(a.id()));
+        assertTrue(manager.carriages().isEmpty());
+        assertEquals(1, probeA.cycles, "A must not run while consist identities are invalid");
+        assertEquals(1, probeB.cycles, "departed B must not receive callbacks");
+
+        // Recover C to a unique UUID: routing rebuilds and A's Store state is preserved.
+        UUID cId = UUID.randomUUID();
+        ((CarriageIdentity) cCarriage).lattice$setCarriageId(cId);
+        manager.markConsistDirty();
+        manager.prepareControl(null, 3);
+        assertNull(manager.findCarriage(b.id()));
+        assertSame(a, manager.findCarriage(a.id()));
+        assertNotNull(manager.findCarriage(cId));
+        assertEquals(2, probeA.cycles);
+        assertEquals(1, probeB.cycles);
+        var savedA = a.store().write();
+        var loaded = TrainDeviceManager.getManager(NativeTdsCarrier.create(a.id(), UUID.randomUUID()));
+        ((CarriageDeviceState) loaded.getTrain().carriages.getFirst())
+                .lattice$deviceState()
+                .read(savedA);
+        assertEquals(2, type.get(loaded.findCarriage(a.id())).cycles);
+        var savedB = b.store().write();
+        var loadedB = TrainDeviceManager.getManager(NativeTdsCarrier.create(b.id(), UUID.randomUUID()));
+        ((CarriageDeviceState) loadedB.getTrain().carriages.getFirst())
+                .lattice$deviceState()
+                .read(savedB);
+        assertEquals(1, type.get(loadedB.findCarriage(b.id())).cycles);
+    }
+
+    @Test
+    void automaticEmergencyLatchDoesNotAutoReleaseAfterReconsistUntilMonitorReconnects() {
+        var source = train(1);
+        var target = train(1);
+        var old = TrainDeviceManager.getManager(source);
+        var next = TrainDeviceManager.getManager(target);
+        var car = old.carriages().getFirst();
+        UUID monitorId = UUID.randomUUID();
+        var mon = car.circuit().registerMonitor(car.location(BlockPos.ZERO), monitorId, "LKJ");
+
+        // Latch an automatic emergency brake while moving, then withdraw the request in motion.
+        source.speed = 0.5;
+        mon.drive(new MonitorOutput(true, 1.0, true, true));
+        old.prepareControl(null, 1);
+        assertTrue(car.circuit().resolution().emergency());
+
+        mon.drive(MonitorOutput.clear());
+        old.prepareControl(null, 2);
+        assertTrue(car.circuit().resolution().emergency(), "latch holds while moving");
+
+        // Move carriage to target without reconnecting the monitor; come to a stop.
+        target.carriages.add(car.carriage());
+        car.carriage().setTrain(target);
+        target.speed = 0.0;
+        next.remapConsistIfNeeded();
+        old.remapConsistIfNeeded();
+        assertFalse(mon.active());
+
+        next.prepareControl(null, 3);
+        assertTrue(
+                car.circuit().resolution().emergency(),
+                "un-reconnected monitor must keep automatic emergency brake latched at standstill");
+
+        // Re-register monitor and confirm withdrawal at standstill -> latch releases.
+        var monNext = car.circuit().registerMonitor(car.location(BlockPos.ZERO), monitorId, "LKJ");
+        monNext.drive(MonitorOutput.clear());
+        next.prepareControl(null, 4);
+        assertFalse(
+                car.circuit().resolution().emergency(),
+                "reconnected monitor confirming clear at standstill should release automatic latch");
+    }
+
+    @Test
+    void unbindClearsStaleEquipmentSoMovedCarriageDoesNotCarryOldGradeOrMassToNewTrain() {
+        var source = train(1);
+        var target = train(1);
+        var old = TrainDeviceManager.getManager(source);
+        var next = TrainDeviceManager.getManager(target);
+        var moving = old.carriages().getFirst();
+        moving.reportDynamics(
+                new TrainDynamicsSystem.CarEquipment(
+                        50_000, List.of(new TrainDynamicsSystem.Axle(0, 100_000)), 0, 0, -20_000));
+        assertNotNull(moving.equipment());
+
+        target.carriages.add(moving.carriage());
+        moving.carriage().setTrain(target);
+        next.remapConsistIfNeeded();
+        old.remapConsistIfNeeded();
+
+        assertNull(moving.equipment(), "moving carriage to another train must clear stale CarEquipment");
     }
 
     @Test

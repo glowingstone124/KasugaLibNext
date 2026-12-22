@@ -694,7 +694,15 @@ public class TrainDeviceManager {
         }
         var ids = TrainAssemblies.carriageIds(train);
         consistDirty = false;
-        if (describeIdentityProblem(ids) == null) indexCarriages(ids);
+        if (describeIdentityProblem(ids) == null) {
+            indexCarriages(ids);
+        } else if (!ordered.isEmpty() || !byCarriage.isEmpty()) {
+            for (var previous : ordered) previous.unbind(this);
+            byCarriage = Map.of();
+            ordered = List.of();
+            consistDirty = false;
+            preparedControlTick = Long.MIN_VALUE;
+        }
         observeConsist(train.id, ids);
     }
 
