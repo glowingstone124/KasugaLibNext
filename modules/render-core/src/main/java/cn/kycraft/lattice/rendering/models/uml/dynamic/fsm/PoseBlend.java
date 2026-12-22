@@ -6,13 +6,9 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Cross-fade blend of two {@link Pose}s at alpha {@code [0,1]}. Pure function shared by the main-thread pose
- * composition ({@link Layer#activePose()}) and the render-thread sampler ({@code FsmPoseDriver#sample}) so both
- * paths produce identical cross-fades.
- *
- * <p>Morphs/bones are linearly interpolated; frames and IK switches snap to the nearer end (there is no meaningful
- * interpolation between material-frame indices). Bone visibility also snaps at the midpoint,
- * releasing an override when the selected pose omits it.
+ * Cross-fades two {@link Pose} channel snapshots for tick-time composition and render-time sampling.
+ * Interior samples interpolate morphs and shared bone transforms. Material frame selections,
+ * IK enable switches, and bone visibility prefer one endpoint on either side of the midpoint.
  */
 public final class PoseBlend {
 
@@ -20,9 +16,24 @@ public final class PoseBlend {
     }
 
     /**
-     * Blend {@code from} → {@code to} by {@code alpha}. {@code alpha<=0} returns {@code from}; {@code alpha>=1}
-     * returns {@code to}; otherwise a new interpolated pose. Channels present on only one side pass through
-     * (the missing side reads as the identity: morph value 0 / factor 1, bone transform from the present side).
+     * Blends two poses, retaining the original endpoint object at or beyond its endpoint.
+     * Between endpoints, this builds a new pose using the following channel rules:
+     * <ul>
+     *   <li>Ordinary morph values and factors interpolate separately; an absent contribution
+     *       supplies value zero and factor one. When either contribution is a linear weight,
+     *       the result interpolates the effective weights ({@code value * factor}).</li>
+     *   <li>Shared bone transforms use {@link TransformLerp} and the destination's apply mode.
+     *       A bone present at only one endpoint keeps a copy of that endpoint's transform and mode.</li>
+     *   <li>Material frames and IK switches prefer the source below {@code 0.5} and the destination
+     *       at or above it, using the other endpoint for keys absent on the preferred side.</li>
+     *   <li>Bone visibility carries exactly the explicit overrides in the preferred endpoint's map.</li>
+     * </ul>
+     *
+     * @param from source pose
+     * @param to destination pose
+     * @param alpha cross-fade fraction, from zero at the source to one at the destination
+     * @return {@code from} if {@code alpha <= 0}, {@code to} if {@code alpha >= 1},
+     *         or a new channel snapshot in between
      */
     public static Pose blend(Pose from, Pose to, float alpha) {
         if (alpha <= 0f) {
@@ -97,6 +108,14 @@ public final class PoseBlend {
         return builder.build();
     }
 
+    /**
+     * Linearly interpolates or extrapolates two scalar values without clamping the fraction.
+     *
+     * @param a value at fraction zero
+     * @param b value at fraction one
+     * @param t interpolation fraction
+     * @return {@code a + (b - a) * t}
+     */
     public static float lerp(float a, float b, float t) {
         return a + (b - a) * t;
     }
