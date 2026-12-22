@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.rendering.models.mc;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -50,6 +51,7 @@ import net.neoforged.fml.ModLoader;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.RenderTypeGroup;
 import net.neoforged.neoforge.client.event.*;
+import org.lwjgl.opengl.GL;
 import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
@@ -71,6 +73,18 @@ public class Constants {
     private static final RenderPipelineScope CLIENT_RENDER_PIPELINES = RenderPipelineScope.create(
             ResourceLocation.fromNamespaceAndPath(Lattice.MODID, "client_render_lifetime")
     );
+    private static final RenderStateShard.LightmapStateShard MODEL_LIGHTMAP = new RenderStateShard.LightmapStateShard(true) {
+        @Override
+        public void setupRenderState() {
+            if (IrisCompat.isUsingShaderPack() && !GL.getCapabilities().OpenGL45
+                    && !GL.getCapabilities().GL_ARB_direct_state_access) {
+                // Iris can bind a different 2D texture without updating Blaze3D's cache.
+                // Force the lightmap bind before vanilla writes its linear filters.
+                RenderSystem.bindTexture(0);
+            }
+            super.setupRenderState();
+        }
+    };
     private static boolean renderPipelineRegistrationPosted;
 
     @SubscribeEvent
@@ -279,7 +293,7 @@ public class Constants {
                                 : RenderStateShard.NO_TRANSPARENCY)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderStateShard.MAIN_TARGET)
@@ -305,7 +319,7 @@ public class Constants {
                                 : RenderStateShard.NO_TRANSPARENCY)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderStateShard.MAIN_TARGET)
@@ -327,7 +341,7 @@ public class Constants {
                         .setTransparencyState(RenderState.EMISSIVE_TRANSPARENCY)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderStateShard.MAIN_TARGET)
@@ -348,7 +362,7 @@ public class Constants {
                         .setTransparencyState(transparency)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderState.OIT_TARGET)
@@ -371,7 +385,7 @@ public class Constants {
                         .setTransparencyState(transparency)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderState.OIT_TARGET)
