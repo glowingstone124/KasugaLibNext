@@ -168,21 +168,39 @@ public class Transform {
         return this;
     }
 
+    /**
+     * Composes a local-space translation using this transform's current position basis.
+     *
+     * @param x displacement along the local X axis
+     * @param y displacement along the local Y axis
+     * @param z displacement along the local Z axis
+     * @return this transform after translation
+     */
     public Transform translate(float x, float y, float z) {
         transform.translate(x, y, z);
         return this;
     }
 
+    /**
+     * Composes a local-space translation using the vector's current components.
+     * The position basis converts the displacement to world space.
+     *
+     * @param vec the local displacement to read
+     * @return this transform after translation
+     */
     public Transform translate(Vector3f vec) {
         transform.translate(vec);
         return this;
     }
 
     /**
-     * Moves this transform in world space without changing its rotation or scale.
+     * Adds a world-space displacement directly to the stored translation.
+     * The displacement is applied as given, regardless of the current rotation or scale.
+     * Use {@link #translate(Vector3f)} for movement along the transform's local axes.
      *
-     * <p>This differs from {@link #translate(Vector3f)}, which composes a local-space
-     * translation and is therefore affected by the transform's current rotation and scale.</p>
+     * @param delta the world-space displacement to add
+     * @return this transform after translation
+     * @throws NullPointerException if {@code delta} is {@code null}
      */
     public Transform translateWorld(Vector3f delta) {
         Objects.requireNonNull(delta, "delta");
@@ -194,28 +212,68 @@ public class Transform {
         return this;
     }
 
-    /** Replaces only the world-space translation component. */
+    /**
+     * Replaces the stored world-space translation, keeping the current rotation, scale and normal matrix.
+     *
+     * @param position the world-space position to copy
+     * @return this transform with the new translation
+     * @throws NullPointerException if {@code position} is {@code null}
+     */
     public Transform setPosition(Vector3f position) {
         transform.setTranslation(Objects.requireNonNull(position, "position"));
         return this;
     }
 
+    /**
+     * Post-multiplies the position and normal matrices by the same quaternion rotation.
+     *
+     * @param quaternion the rotation to compose
+     * @return this transform after rotation
+     */
     public Transform mul(Quaternionf quaternion) {
         transform.rotate(quaternion);
         normal.rotate(quaternion);
         return this;
     }
 
+    /**
+     * Post-multiplies both matrices by the Euler rotation product {@code Rx * Ry * Rz}.
+     *
+     * @param x angle about the X axis
+     * @param y angle about the Y axis
+     * @param z angle about the Z axis
+     * @param degrees whether to interpret the angles as degrees rather than radians
+     * @return this transform after rotation
+     */
     public Transform rotate(float x, float y, float z, boolean degrees) {
         Quaternionf quaternion = QuaternionHelper.fromXYZAngle(x, y, z, degrees);
         return mul(quaternion);
     }
 
+    /**
+     * Post-multiplies both matrices by {@code Rx * Ry * Rz}, using angles read from the vector.
+     *
+     * @param rotation the X, Y and Z angles
+     * @param degrees whether to interpret the angles as degrees rather than radians
+     * @return this transform after rotation
+     */
     public Transform rotate(Vector3f rotation, boolean degrees) {
         Quaternionf quaternionf = QuaternionHelper.fromXYZAngle(rotation.x(), rotation.y(), rotation.z(), degrees);
         return mul(quaternionf);
     }
 
+    /**
+     * Composes a local-space scale and adjusts the normal matrix.
+     * When all factors are nonzero, the normal matrix uses inverse scales with a shared normalization factor.
+     * One zero factor uses normalized cofactors for the surviving plane's normal. With two or more zero
+     * factors, the normal matrix keeps its current value.
+     *
+     * @param x the scale factor along the local X axis
+     * @param y the scale factor along the local Y axis
+     * @param z the scale factor along the local Z axis
+     * @return this transform after scaling
+     * @throws IllegalArgumentException if any scale factor is not finite
+     */
     public Transform scale(float x, float y, float z) {
         if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
             throw new IllegalArgumentException("Scale components must be finite");
@@ -241,12 +299,22 @@ public class Transform {
         return this;
     }
 
+    /**
+     * Resets both backing matrices to identity in place.
+     *
+     * @return this transform after the reset
+     */
     public Transform setIdentity() {
         transform.identity();
         normal.identity();
         return this;
     }
 
+    /**
+     * Compares the position matrix with identity element by element.
+     *
+     * @return whether each position matrix element differs from identity by less than {@code 1e-6}
+     */
     public boolean isIdentity() {
         return close(transform.m00(), 1.0f) &&
                 close(transform.m01(), 0.0f) &&
@@ -270,6 +338,14 @@ public class Transform {
         return Math.abs(a - b) < 1.0e-6f;
     }
 
+    /**
+     * Creates a homogeneous 4&times;4 matrix with scale factors along its diagonal.
+     *
+     * @param x scale along X
+     * @param y scale along Y
+     * @param z scale along Z
+     * @return a new matrix with diagonal {@code (x, y, z, 1)}
+     */
     public static Matrix4f createScalingMatrix(float x, float y, float z) {
         Matrix4f scalingMatrix = new Matrix4f();
         scalingMatrix.m00(x);
@@ -279,6 +355,14 @@ public class Transform {
         return scalingMatrix;
     }
 
+    /**
+     * Creates a 3&times;3 matrix with scale factors along its diagonal.
+     *
+     * @param x scale along X
+     * @param y scale along Y
+     * @param z scale along Z
+     * @return a new matrix with diagonal {@code (x, y, z)}
+     */
     public static Matrix3f createScalingMatrix3f(float x, float y, float z) {
         Matrix3f scalingMatrix = new Matrix3f();
         scalingMatrix.m00(x);
@@ -287,6 +371,12 @@ public class Transform {
         return scalingMatrix;
     }
 
+    /**
+     * Estimates the reciprocal cube root using a float approximation.
+     *
+     * @param pNumber the positive finite input
+     * @return an estimate of {@code 1 / cbrt(pNumber)}
+     */
     public static float fastInvCubeRoot(float pNumber) {
         int i = Float.floatToIntBits(pNumber);
         i = 1419967116 - i / 3;
@@ -295,10 +385,21 @@ public class Transform {
         return 0.6666667F * f + 1.0F / (3.0F * f * f * pNumber);
     }
 
+    /**
+     * Reads the world-space translation stored in the position matrix.
+     *
+     * @return a new vector containing the current translation
+     */
     public Vector3f getPosition() {
         return transform.getTranslation(new Vector3f());
     }
 
+    /**
+     * Extracts the rotation from the position matrix with
+     * {@link Matrix4f#getUnnormalizedRotation(Quaternionf)} and normalizes the result.
+     *
+     * @return a new quaternion containing the extracted rotation
+     */
     public Quaternionf getRotation() {
         // Matrix4f#getNormalizedRotation assumes that the 3x3 basis already
         // has unit length. Model manifests and glTF roots commonly carry a
@@ -308,6 +409,11 @@ public class Transform {
         return transform.getUnnormalizedRotation(new Quaternionf()).normalize();
     }
 
+    /**
+     * Encodes the extracted rotation and translation of the position matrix as a dual quaternion.
+     *
+     * @return a new dual quaternion for the rotation and translation
+     */
     public DualQuaternion toDualQuaternion() {
         return new DualQuaternion(this.transform);
     }
