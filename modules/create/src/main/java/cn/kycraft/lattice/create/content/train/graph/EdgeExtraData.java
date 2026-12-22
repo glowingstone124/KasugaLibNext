@@ -9,8 +9,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Graph;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public class EdgeExtraData {
@@ -76,7 +79,7 @@ public class EdgeExtraData {
     }
 
     public void setBoundaryFeature(ResourceLocation featureName, UUID segmentId) {
-        if(segmentId == passiveBoundaryGroup){
+        if(Objects.equals(segmentId, passiveBoundaryGroup)){
             setBoundaryFeaturePassive(featureName);
             return;
         }
@@ -89,10 +92,19 @@ public class EdgeExtraData {
 
     public UUID getEffectiveBoundaryFeature(TrackGraph graph, ResourceLocation featureName) {
         UUID id = customBoundaryGroups.get(featureName);
-        if(id == null || id == passiveBoundaryGroup){
+        if(id == null || passiveBoundaryGroup.equals(id)){
             return graph.id;
         }
         return id;
+    }
+
+    void collectReferencedSegments(Map<ResourceLocation, Set<UUID>> referenced) {
+        for (Map.Entry<ResourceLocation, UUID> entry : customBoundaryGroups.entrySet()) {
+            UUID id = entry.getValue();
+            if (id != null && !passiveBoundaryGroup.equals(id)) {
+                referenced.computeIfAbsent(entry.getKey(), k -> new HashSet<>()).add(id);
+            }
+        }
     }
 
     public void setBoundaryFeaturePassive(ResourceLocation featureName) {

@@ -71,7 +71,10 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
             if(shouldUpdate(i)){
                nbt.putBoolean("ShouldUpdate" + (i ? "Front" : "Back"), true);
             }
-            nbt.putUUID("SignalGroup"+ (i ? "Front" : "Back"), sidedSegments.get(i));
+            UUID segmentId = sidedSegments.get(i);
+            if (segmentId != null) {
+                nbt.putUUID("SignalGroup" + (i ? "Front" : "Back"), segmentId);
+            }
         }
     }
 
@@ -79,8 +82,14 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
     public void read(CompoundTag nbt, HolderLookup.Provider provider, boolean migration, DimensionPalette dimensions) {
         super.read(nbt, provider, migration, dimensions);
         for (boolean i : Iterate.trueAndFalse){
-            this.dirty.put(i,nbt.getBoolean("ShouldUpdate" + (i ? "Front" : "Back")));
-            this.sidedSegments.put(i, nbt.getUUID("SignalGroup"+ (i ? "Front" : "Back")));
+            this.dirty.put(i, nbt.getBoolean("ShouldUpdate" + (i ? "Front" : "Back")));
+            String key = "SignalGroup" + (i ? "Front" : "Back");
+            if (nbt.hasUUID(key)) {
+                this.sidedSegments.put(i, nbt.getUUID(key));
+            } else {
+                this.sidedSegments.remove(i);
+                this.dirty.put(i, true);
+            }
         }
     }
 
