@@ -16,18 +16,18 @@ on:
         default: false
     outputs:
       artifact-id:
-        value: ${{ jobs.node.outputs.artifact-id }}
+        value: ${{ jobs.plan.outputs.artifact-id }}
       version:
-        value: ${{ jobs.node.outputs.version }}
+        value: ${{ jobs.plan.outputs.version }}
       repository:
-        value: ${{ jobs.node.outputs.repository }}
+        value: ${{ jobs.plan.outputs.repository }}
       native-platforms:
-        value: ${{ jobs.node.outputs.native-platforms }}
+        value: ${{ jobs.plan.outputs.native-platforms }}
 permissions:
   contents: read
   actions: read
 jobs:
-  node:
+  plan:
     name: Prepare publication plan and restore cached natives (${{ inputs.channel }}, serial ${{ inputs.serial }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -43,6 +43,8 @@ jobs:
         with:
           ref: ${{ inputs.source-sha }}
       - uses: ./.github/actions/setup-lattice
+        with:
+          gradle-cache-read-only: 'true'
       - id: plan
         shell: bash
         env:

@@ -18,7 +18,19 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
 
     public record ProviderStatus(UUID id, String label, boolean selected, boolean bypassed) {}
 
+    /**
+     * Selects a passive event endpoint or a candidate source of train acquisition data.
+     *
+     * @param label display label for this device
+     * @param provider acquisition provider, or {@code null} for an event endpoint
+     */
     public record Capability(String label, TrainSignalProvider provider) {
+        /**
+         * Creates a capability for a device that publishes or subscribes to carriage events.
+         *
+         * @param label display label for this endpoint
+         * @return endpoint capability
+         */
         public static Capability endpoint(String label) {
             return new Capability(label, null);
         }
@@ -118,6 +130,15 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         return c;
     }
 
+    /**
+     * Registers an endpoint or acquisition source for one carriage. An active matching
+     * registration can be reused and its routing metadata refreshed.
+     *
+     * @param location current device position and route
+     * @param id device identifier scoped to the carriage
+     * @param capability endpoint or provider capability to register
+     * @return the connection to close when the device detaches
+     */
     @Override
     public DeviceConnection register(TrainDeviceLocation location, UUID id, Capability capability) {
         return registerInternal(location, id, capability);
@@ -145,6 +166,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         return result;
     }
 
+    /** Owns a device registration and its carriage event bus port. */
     public final class DeviceConnection implements ITrainDeviceRegistration.Connection {
         private final Context context;
         private final Capability capability;
@@ -188,6 +210,16 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             return port.subscribe(type, listener);
         }
 
+        /**
+         * Queues an event on this carriage. Speed, vehicle model and insulated-joint data are
+         * accepted from the selected acquisition provider while it is active and enabled.
+         *
+         * @param type event type
+         * @param value payload matching the type
+         * @param tick server tick when the event originated
+         * @param <T> payload type
+         * @throws IllegalStateException if the connection is stale
+         */
         public <T> void emit(CarriageEventBus.Type<T> type, T value, long tick) {
             if (!active()) throw new IllegalStateException("Stale device connection");
             boolean acquisition =

@@ -12,7 +12,7 @@ Lattice 自有代码、资源和文档（含本地 JNI 桥接代码）采用 [MI
 | --- | --- | --- | --- |
 | Box3D（提交 `336263320469e5e9febfe18697ab562488f7e97a`） | MIT License（Copyright (c) 2026 Erin Catto） | 源码位于 `modules/modelling/src/main/native/box3d/`，许可位于 `box3d/LICENSE`；打包进 JAR 的 `META-INF/THIRD_PARTY_NOTICES.md` 与 `META-INF/licenses/box3d-LICENSE.txt` | 保持上游文件不可变（由 `:modules:modelling:verifyBox3DUpstream` 校验），静态链接至 `lattice_box3d` |
 | Caliko `1.3.8` | MIT License（Copyright (c) 2016-2020 Alastair Lansley / Federation University Australia） | `modules/render-core/libs/caliko-1.3.8.jar` 与 `caliko-LICENSE.txt`；打包进 `render-core`、`modelling` 与 `library` JAR 的 `META-INF/licenses/caliko-LICENSE.txt` | 未修改的官方 `1.3.8` core jar（SHA-256 记录于 `modules/render-core/libs/README.md`） |
-| JetBrains Mono 字体 | SIL Open Font License 1.1 | `modules/modelling/src/contentTesting/resources/assets/lattice_demo/font/OFL-JetBrainsMono.txt` | 仅位于 `contentTesting` 源集，不进入发布的生产 JAR |
+| JetBrains Mono 字体 | SIL Open Font License 1.1 | [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos/blob/main/packs/cinematics-client/assets/lattice_demo/font/OFL-JetBrainsMono.txt) | 随可选 cinematics 客户端资源包分发 |
 
 ## `shadowJar` 内嵌与外部运行时依赖边界
 
@@ -27,7 +27,7 @@ Lattice 自有代码、资源和文档（含本地 JNI 桥接代码）采用 [MI
    - **Iris 与 Sodium**：`modules/modelling/build.gradle` 明确从 `shadowJar` 中排除了 `libs:iris:.*` 与 `libs:sodium:.*`，仅在运行期通过 `modules/iris-compat` 可选适配。
    - **Sable / Aeronautics、Create、CC:Tweaked、LDLib2、LDLib2 Compose、ModernUI**：均由玩家环境或外部适配模组自行提供，不内嵌进 `lattice-library`。
    - **Javet V8 原生库**（`external/slp/javet`）：模组仅声明 Java 端 `javet:5.0.1`（及开发期 `httpclient:4.5.13`），各平台 V8 原生动态库在首次启动时由 `JavetDownloader` 从 Maven 镜像下载到游戏目录 `native-libraries/javet/`，不随模组 JAR 跨平台打包。
-   - **GraalJS**（`modules/shader-graal`）：`polyglot`、`js-language`、`truffle-runtime` 作为普通 Maven 依赖声明，不打入 `lattice-library`。
+   - **Shader DSL · V8**（`modules/shader-v8`）：Javet 作为普通 Maven 依赖声明，由宿主提供匹配的 V8 原生库；两者均不打入 `lattice-library`。
    - **GraalPy**（`external/slp/graalpy`）：配套模组的 `shadowJar` 打包 `polyglot`、`python-language`、`truffle-runtime` 和传递依赖。平台构件 `python-isolate-<os>-<arch>` 独立部署。
 3. **JPMS 模块层与单包冲突约束**：
    - 基于 ModDevGradle / FML 的 JPMS 模块层要求同一个 Java 包不能由多个独立的 `GAMELIBRARY` / 模组 JAR 同时导出。外部工程使用 `lattice-library` 的 shadowed `-all` 产物时，必须避免将独立的 `lattice-utils` JAR 一并放进运行时类路径，否则会在启动早期触发 `ResolutionException`（详见 [使用方](users.md) 中的 `KuaYue` 配置）。

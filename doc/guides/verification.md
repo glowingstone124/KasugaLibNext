@@ -16,7 +16,7 @@
 ```sh
 ./gradlew :modules:modelling:modelUnitTest
 ./gradlew :modules:formula:test
-./gradlew :modules:shader-graal:check :modules:shader-graal:assemble :modules:shader:test
+./gradlew :modules:shader-v8:check :modules:shader-v8:assemble :modules:shader:test
 ./gradlew renderingReleaseCheck
 ```
 
@@ -24,9 +24,9 @@
 配置了本平台 CMake 时包含 Box3D 原生测试；没有原生构建能力时会排除相应标签。
 本地 PMX/glTF 资产测试还依赖本机 fixture，可选资产缺失时的 skipped 不能算作真实资产验证。
 
-`shader-graal:check` 在 Java 21 普通 JVM 中使用真实 GraalJS，比较脚本与 Java 构造的 IR、GLSL、JSON 和参数 schema，并检查错误、访问限制、语句预算及上下文独立性；无需启动 Minecraft。
+`shader-v8:check` 在 Java 21 下通过 Javet 使用真实 V8 引擎，比较脚本与 Java 构造的 IR、GLSL、JSON 和参数 schema，并检查错误、访问限制、执行超时及运行时独立性；无需启动 Minecraft。
 
-`renderingReleaseCheck` 包含 Gradle 插件测试、shader 测试/assemble、shader-graal check/assemble、render-core/render-opengl assemble、
+`renderingReleaseCheck` 包含 Gradle 插件测试、shader 测试/assemble、shader-v8 check/assemble、render-core/render-opengl assemble、
 modelling JVM 测试、contentTesting 编译及 jar/source/javadoc 产物，以及 library assemble。
 该任务不等于运行真实 Minecraft 世界或执行全部独立 GL 回归。
 
@@ -40,6 +40,37 @@ modelling JVM 测试、contentTesting 编译及 jar/source/javadoc 产物，以�
 `ModelPoseTargetBenchmark` 测量单次渲染采样和写入的耗时分布及分配量，覆盖空姿态、单骨骼、双骨骼，以及清空、保持、插值和骨骼集合切换的混合负载。输入已预先生成，计时不含动画求值或绘制。
 `StateMachineBenchmark` 比较 0 个与 32 个持久参数下的逐 tick 更新和事件处理。
 耗时和每次操作的分配量见 `modules/modelling/build/reports/jmh/results.json`。
+
+## 变换转换与对象复用
+
+建议每个工作线程在循环外创建一组目标对象，每次写入后立即使用结果。
+平移、旋转和带符号缩放（TRS）用 `PendingTransform`，需要保留剪切时用 `AffineDecomposition`。
+相对剪切超过 1e-6 时，`setFromTransform` 会抛出异常。需要独立快照时可用 `fromTransform` 或 `from`。
+模型 tick 已复用局部变换并通过 `process` 应用限制。每个线程首次转换或旋转时会初始化临时存储。
+
+```java
+PendingTransform pose = new PendingTransform();
+AffineDecomposition factors = new AffineDecomposition();
+Transform output = new Transform();
+
+for (Transform input : frames) {
+    if (allowShear) {
+        factors.set(input.transform()).toTransform(output);
+    } else {
+        pose.setFromTransform(input).toTransform(output);
+    }
+    consume(output);
+}
+```
+
+```sh
+./gradlew :modules:modelling:modelBench '-PlatticeBenchmark=.*TransformConversionBenchmark.*'
+```
+
+在 `modules/modelling/build/reports/jmh/results.json` 中比较 `gc.alloc.rate.norm`（B/op）和平均耗时（ns/op）。
+名称以 `Reuse` 结尾的方法写回已有对象，`process` 将预先计算的姿态应用到已有局部变换。
+`regular` 使用正值非均匀缩放。`mixed` 加入反射、退化轴和 XYZ 欧拉角奇异位置，仿射输入还包含剪切。
+每个线程循环读取 1,024 组预先生成的输入，往返测试包含法线矩阵重建。
 
 ## ByteBuffer 与上传前的准备工作
 
@@ -106,7 +137,7 @@ Quick Play 的存档需预先存在于隔离目录 `saves/` 下，使用专用�
 | 摄像机、共享时间轴与窗口 | [Camera Animation](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.output.camera.CameraAnimationPlayer)、[多机位](https://lib.kycraft.cn/docs/reference/README) |
 | Alpha/OIT 提交顺序与调试缓冲 | [Alpha/OIT](https://lib.kycraft.cn/docs/reference/README) |
 | 世界 UI 自由光标、文本、滚轮和拖拽 | [World UI Input](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.mc.backend.ui.WorldUiInputRouter) |
-| GraalJS shader 生成、真实世界像素与参数面板 | [Shader DSL](shader-dsl.md)，`-PlatticeTestGraalShader=true`；检查 `debug/graal-shader/report.json` |
+| V8 shader 生成、真实世界像素与参数面板 | [Shader DSL](shader-dsl.md)，`-PlatticeTestV8Shader=true`；检查 `debug/v8-shader/report.json` |
 | 多层天空与单云 | [体积云](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.cloud.SkyCloudSettings) |
 
 ## 记录验证范围

@@ -1,5 +1,5 @@
 """Release regressions: preserve metadata, resume uploads, reject conflicting content."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import struct
 import tempfile
+import threading
+import time
 from threading import Thread
 import unittest
 from unittest.mock import patch
@@ -194,7 +196,7 @@ class PublicationTest(unittest.TestCase):
             pipeline.write_json(root / 'manifest.json', {})
             pipeline.write_json(root / 'verification.json', {'success': True,
                                 'bundle_sha256': pipeline.digest(root / 'manifest.json')})
-            plan = {'version': '1.0.0-nightly-aaaaaaaaaaaa', 'repository': 'nightly', 'source_sha': 'a' * 40}
+            plan = {'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa', 'repository': 'nightly', 'source_sha': 'a' * 40}
             manifest = {'library': 'maven/probe.jar', 'files': {'maven/probe.jar': {'sha256': pipeline.digest(file)}}}
             remote = pipeline.Reposilite('nightly')
             with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
@@ -213,8 +215,8 @@ class PublicationTest(unittest.TestCase):
     def test_republish_same_version_reuses_fixed_files_and_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            version = '1.0.0-nightly-aaaaaaaaaaaa'
-            base = 'maven/cn/kycraft/lattice/lattice/1.0.0-nightly-aaaaaaaaaaaa'
+            version = '1.0.0-nightly-20261221-aaaaaaaaaaaa'
+            base = 'maven/cn/kycraft/lattice/lattice/1.0.0-nightly-20261221-aaaaaaaaaaaa'
             jar = f'{base}/lattice-{version}.jar'
             pom = f'{base}/lattice-{version}.pom'
             metadata_path = 'maven/cn/kycraft/lattice/lattice/maven-metadata.xml'
@@ -378,6 +380,25 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(merged, pipeline.merge_metadata(merged, rebuilt))
         self.assertGreater(pipeline.version_key('1.0.0-beta.10'), pipeline.version_key('1.0.0-beta.9'))
 
+    def test_nightly_metadata_latest_follows_publication_order(self):
+        old_version = '1.0.0-nightly-20261217-e23e3a57a829'
+        new_version = '1.0.0-nightly-20261221-7f9a7ec69220'
+        old = metadata(old_version).replace(b'20261130000000', b'20261217035400')
+        template = metadata(new_version).replace(b'20261130000000', b'20261220235600')
+        merged = pipeline.merge_metadata(old, template)
+        root = ET.fromstring(merged)
+        self.assertEqual(new_version, root.findtext('versioning/latest'))
+        self.assertEqual(new_version, root.findtext('versioning/release'))
+        self.assertEqual([old_version, new_version],
+                         [n.text for n in root.findall('versioning/versions/version')])
+        self.assertEqual('20261220235600', root.findtext('versioning/lastUpdated'))
+        # Republishing the already-present older nightly keeps latest at new.
+        replayed = pipeline.merge_metadata(merged, metadata(old_version))
+        self.assertEqual(merged, replayed)
+        self.assertEqual(new_version, ET.fromstring(replayed).findtext('versioning/latest'))
+        # Republishing the same version is idempotent.
+        self.assertEqual(merged, pipeline.merge_metadata(merged, template))
+
     def test_metadata_rejects_another_coordinate(self):
         with self.assertRaises(ValueError):
             pipeline.merge_metadata(metadata('1.0.0-beta.1'),
@@ -391,13 +412,125 @@ class PublicationTest(unittest.TestCase):
             'resource-compiler': 'resource-compiler',
             'shader': 'shader',
         }, pipeline.LIB_LATTICE_ARTIFACTS)
-        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-abcdef123456'}
+        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-abcdef123456',
+                'channel': 'nightly', 'serial': '1', 'build_id': '105.1-abcdef123456',
+                'nightly_date': '20261221'}
         self.assertEqual(
-            'cn/kycraft/lattice/lattice/1.0.0-nightly-abcdef123456/'
-            'lattice-1.0.0-nightly-abcdef123456.jar',
+            'cn/kycraft/lattice/lattice/1.0.0-nightly-20261221-abcdef123456/'
+            'lattice-1.0.0-nightly-20261221-abcdef123456.jar',
             pipeline.library_path(plan))
-        self.assertIn('-PlatticeSourceSha=' + plan['source_sha'], pipeline.properties(
-            dict(plan, channel='nightly', serial='1', build_id='105.1-abcdef123456')))
+        self.assertIn('-PlatticeSourceSha=' + plan['source_sha'], pipeline.properties(plan))
+        self.assertIn('-PlatticeNightlyDate=20261221', pipeline.properties(plan))
+        for channel in ('alpha', 'beta', 'rc', 'release'):
+            channel_properties = pipeline.properties(dict(plan, channel=channel))
+            self.assertNotIn('-PlatticeNightlyDate=20261221', channel_properties)
+
+    def test_nightly_version_and_plan_require_utc_build_date(self):
+        self.assertTrue(pipeline.is_nightly_version('1.0.0-nightly-20261221-abcdef123456'))
+        self.assertGreater(
+            pipeline.version_key('1.0.0-nightly-20261221-000000000000'),
+            pipeline.version_key('1.0.0-nightly-20261220-ffffffffffff'))
+        for invalid in (
+                '1.0.0-nightly-abcdef123456',
+                '1.0.0-nightly-2026122-abcdef123456',
+                '1.0.0-nightly-20260230-abcdef123456',
+                '1.0.0-nightly-20261221-ABCDEF123456',
+                '1.0.0-internal-20261221-abcdef123456'):
+            self.assertFalse(pipeline.is_nightly_version(invalid), invalid)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = 'a' * 40
+
+            def write_plan(**overrides):
+                plan = {'channel': 'nightly', 'repository': 'nightly', 'source_sha': head,
+                        'version': f'1.0.0-nightly-20261221-{head[:12]}',
+                        'build_id': head, 'serial': '1', 'nightly_date': '20261221'}
+                plan.update(overrides)
+                path = root / 'plan.json'
+                pipeline.write_json(path, plan)
+                return path
+
+            with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'):
+                self.assertEqual(pipeline.read_plan(write_plan())['nightly_date'], '20261221')
+                internal = write_plan(channel='internal', repository='internal',
+                                      version=f'1.0.0-internal-20261221-{head[:12]}')
+                self.assertEqual(pipeline.read_plan(internal)['channel'], 'internal')
+                for overrides in (
+                        {'version': '1.0.0-nightly-aaaaaaaaaaaa'},
+                        {'version': '1.0.0-nightly-20260230-aaaaaaaaaaaa', 'nightly_date': '20260230'},
+                        {'nightly_date': '20261220'},
+                        {'nightly_date': '20260230'},
+                        {'version': '1.0.0-nightly-20261221-bbbbbbbbbbbb'},
+                        {'channel': 'internal', 'repository': 'internal',
+                         'version': '1.0.0-internal-aaaaaaaaaaaa'}):
+                    with self.assertRaises(ValueError, msg=str(overrides)):
+                        pipeline.read_plan(write_plan(**overrides))
+
+                plan = {'channel': 'nightly', 'serial': '1', 'build_id': head,
+                        'source_sha': head, 'nightly_date': '20261221'}
+                self.assertIn('-PlatticeNightlyDate=20261221', pipeline.properties(plan))
+                with self.assertRaises(ValueError):
+                    pipeline.properties(dict(plan, nightly_date='20260230'))
+                with self.assertRaises(ValueError):
+                    pipeline.properties({key: value for key, value in plan.items() if key != 'nightly_date'})
+
+    def test_prepare_computes_utc_date_once_and_passes_it_to_gradle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            head = 'a' * 40
+            calls = []
+
+            def fake_gradle(args, **kwargs):
+                calls.append(args)
+                properties = {}
+                for arg in args:
+                    if arg.startswith('-P') and '=' in arg:
+                        key, value = arg[2:].split('=', 1)
+                        properties[key] = value
+                date = properties.get('latticeNightlyDate')
+                pipeline.write_json(Path(properties['latticeCiPlanFile']), {
+                    'version': f'1.0.0-nightly-{date}-{head[:12]}',
+                    'channel': properties['channel'],
+                    'repository': pipeline.REPOSITORIES[properties['channel']],
+                    'nightly_date': date,
+                })
+
+            output_file = root / 'github-output'
+            args = SimpleNamespace(channel='nightly', serial='1', destination=str(root / 'plan'))
+            with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'), \
+                    patch.object(pipeline, 'gradle', side_effect=fake_gradle), \
+                    patch.object(pipeline, 'utc_now',
+                                 return_value=datetime(2026, 12, 21, 23, 59, 59, tzinfo=timezone.utc)), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file)}):
+                pipeline.prepare(args)
+            self.assertEqual(len(calls), 1)
+            self.assertIn('-PlatticeNightlyDate=20261221', calls[0])
+            plan = json.loads((root / 'plan/plan.json').read_text())
+            self.assertEqual(plan['version'], '1.0.0-nightly-20261221-aaaaaaaaaaaa')
+            self.assertEqual(plan['nightly_date'], '20261221')
+            self.assertFalse((root / 'plan/gradle-plan.json').exists())
+
+            def outdated_gradle(args, **kwargs):
+                properties = {}
+                for arg in args:
+                    if arg.startswith('-P') and '=' in arg:
+                        key, value = arg[2:].split('=', 1)
+                        properties[key] = value
+                pipeline.write_json(Path(properties['latticeCiPlanFile']), {
+                    'version': f'1.0.0-nightly-{head[:12]}',
+                    'channel': properties['channel'],
+                    'repository': pipeline.REPOSITORIES[properties['channel']],
+                    'nightly_date': properties['latticeNightlyDate'],
+                })
+
+            with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'), \
+                    patch.object(pipeline, 'gradle', side_effect=outdated_gradle), \
+                    patch.object(pipeline, 'utc_now',
+                                 return_value=datetime(2026, 12, 21, 23, 59, 59, tzinfo=timezone.utc)):
+                with self.assertRaisesRegex(ValueError, 'UTC build date'):
+                    pipeline.prepare(SimpleNamespace(channel='nightly', serial='1',
+                                                     destination=str(root / 'bad-plan')))
 
     def test_channels_use_current_repository_slugs(self):
         self.assertEqual({
@@ -599,10 +732,12 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(probe_hash, pipeline.probe_fingerprint(root))
             (probe_dir / 'build.gradle').write_text("plugins { id 'java' }\n")
             self.assertNotEqual(probe_hash, pipeline.probe_fingerprint(root))
+            repository_code = pipeline.repository_cache_code()
+            self.assertEqual(64, len(repository_code))
             self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith(
-                'lattice-native-linux-x86_64-v1-'))
+                f'lattice-native-linux-x86_64-v1-{repository_code}-'))
             self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith(
-                'lattice-native-windows-x86_64-v2-'))
+                f'lattice-native-windows-x86_64-v2-{repository_code}-'))
             self.assertEqual(64, len(pipeline.native_cache_key('linux-x86_64').rsplit('-', 1)[1]))
             self.assertEqual(64, len(pipeline.native_cache_key('windows-x86_64').rsplit('-', 1)[1]))
 
@@ -630,12 +765,13 @@ class PublicationTest(unittest.TestCase):
             self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
             with patch.object(pipeline, 'VERIFICATION_VERSION', pipeline.VERIFICATION_VERSION + 1):
                 self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
+            repository_code = pipeline.repository_cache_code()
             self.assertTrue(pipeline.evidence_cache_key('macos-aarch64', base).startswith(
-                'lattice-evidence-macos-aarch64-v1-'))
+                f'lattice-evidence-macos-aarch64-v1-{repository_code}-'))
             self.assertTrue(pipeline.evidence_cache_key('linux-x86_64', base).startswith(
-                'lattice-evidence-linux-x86_64-v1-'))
+                f'lattice-evidence-linux-x86_64-v1-{repository_code}-'))
             self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', base).startswith(
-                'lattice-evidence-windows-x86_64-v2-'))
+                f'lattice-evidence-windows-x86_64-v2-{repository_code}-'))
 
     def test_native_restore_validates_manifest_and_reuses_provenance(self):
         platform = 'linux-x86_64'
@@ -649,7 +785,7 @@ class PublicationTest(unittest.TestCase):
             file.write_bytes(data)
             manifest = {
                 'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'platform': platform,
-                'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa',
+                'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
                 'sha256': pipeline.bytes_digest(data), 'native_input_hash': fingerprint,
                 'fingerprint': fingerprint, 'reused': False, 'source_commit': 'a' * 40,
                 'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/7',
@@ -703,7 +839,7 @@ class PublicationTest(unittest.TestCase):
                 'source_repository': pipeline.source_repository(),
                 'source_event': 'schedule', 'source_trusted': True,
                 'verified_at': pipeline.utc_timestamp(), 'source_sha': 'a' * 40,
-                'version': '1.0.0-nightly-aaaaaaaaaaaa',
+                'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
             })
             output_file = root / 'github-output.txt'
             args = SimpleNamespace(destination=str(root / 'restored'), cache_root=str(root / 'cache'),
@@ -742,7 +878,9 @@ class PublicationTest(unittest.TestCase):
             for platform, entry in result['natives'].items():
                 self.assertEqual(64, len(entry['native_input_hash']))
                 version = 'v2' if platform == 'windows-x86_64' else 'v1'
-                self.assertEqual(f'lattice-native-{platform}-{version}-{entry["native_input_hash"]}', entry['key'])
+                self.assertEqual(
+                    f'lattice-native-{platform}-{version}-{pipeline.repository_cache_code()}-{entry["native_input_hash"]}',
+                    entry['key'])
             values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
             self.assertEqual(result['natives']['linux-x86_64']['key'], values['key_linux_x86_64'])
 
@@ -754,7 +892,7 @@ class PublicationTest(unittest.TestCase):
             bundle.mkdir()
             (bundle / 'manifest.json').write_text('{}')
             jar = write_bundle_jar(bundle / 'library.jar')
-            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa'}
+            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'}
             manifest = {'library': 'library.jar'}
             platform = 'linux-x86_64'
             fingerprint = pipeline.evidence_fingerprint(platform, jar)
@@ -815,7 +953,7 @@ class PublicationTest(unittest.TestCase):
         (bundle / 'manifest.json').write_text('{}')
         natives = {p: synthetic_native(p) for p in pipeline.PLATFORMS}
         jar = write_bundle_jar(bundle / 'library.jar', natives=natives)
-        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa'}
+        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'}
         manifest = {'library': 'library.jar'}
         return bundle, jar, plan, manifest, natives
 
@@ -943,7 +1081,7 @@ class PublicationTest(unittest.TestCase):
             destination = root / 'evidence-keys.json'
             args = SimpleNamespace(bundle=str(root), destination=str(destination))
             with patch.object(pipeline, 'verify_bundle',
-                              return_value=({'source_sha': 'a' * 40, 'version': '1.0.0-nightly-aaaaaaaaaaaa'},
+                              return_value=({'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'},
                                             {'library': 'library.jar'})), \
                     patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file)}):
                 pipeline.evidence_keys(args)
@@ -954,7 +1092,9 @@ class PublicationTest(unittest.TestCase):
             for platform, entry in result['evidence'].items():
                 self.assertEqual(pipeline.evidence_fingerprint(platform, jar), entry['fingerprint'])
                 version = 'v2' if platform == 'windows-x86_64' else 'v1'
-                self.assertEqual(f'lattice-evidence-{platform}-{version}-{entry["fingerprint"]}', entry['key'])
+                self.assertEqual(
+                    f'lattice-evidence-{platform}-{version}-{pipeline.repository_cache_code()}-{entry["fingerprint"]}',
+                    entry['key'])
             values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
             self.assertEqual(result['evidence']['macos-aarch64']['key'], values['key_macos_aarch64'])
 
@@ -978,6 +1118,192 @@ class PublicationTest(unittest.TestCase):
             pipeline.validate_native_binary('linux-x86_64', bytes(linux))
 
 
+    def test_cache_namespace_follows_repository_rename_without_accepting_old_alias(self):
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
+            self.assertEqual('latticeteam/lattice', pipeline.source_repository())
+            code = pipeline.repository_cache_code()
+            self.assertEqual(64, len(code))
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'latticeteam/lattice'}):
+            self.assertEqual(code, pipeline.repository_cache_code())
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
+            current = pipeline.native_cache_key('linux-x86_64', 'a' * 64)
+            self.assertNotEqual(
+                f'lattice-native-linux-x86_64-v1-{"a" * 64}', current)
+            self.assertTrue(current.endswith('-' + 'a' * 64))
+        for retired in ('KasugaLibGroup/KasugaLibNext', 'kasugalibgroup/kasugalibnext'):
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': retired}):
+                with self.assertRaisesRegex(ValueError, 'retired|Retired'):
+                    pipeline.source_repository()
+                with self.assertRaisesRegex(ValueError, 'retired|Retired'):
+                    pipeline.repository_cache_code()
+        # Cached records from the retired repository alias are never accepted.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle, jar, plan, manifest, natives = self._gate_bundle(root)
+            record = self._reused_evidence('linux-x86_64', jar, natives,
+                                           source_repository='KasugaLibGroup/KasugaLibNext')
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
+                with self.assertRaisesRegex(ValueError, 'repository'):
+                    pipeline.validate_source_provenance(record)
+        # Another repository produces a distinct key for identical inputs.
+        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'OtherTeam/Lattice'}):
+            self.assertNotEqual(code, pipeline.repository_cache_code())
+            self.assertNotEqual(current, pipeline.native_cache_key('linux-x86_64', 'a' * 64))
+
+    def test_publish_preflights_files_concurrently_before_any_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = {'library': 'maven/zz.jar', 'files': {}}
+            for name in ('a.jar', 'b.jar', 'c.jar', 'd.jar', 'zz.jar'):
+                path = root / 'maven' / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(('body-' + name).encode())
+                manifest['files']['maven/' + name] = {'sha256': pipeline.digest(path)}
+            pipeline.write_json(root / 'manifest.json', manifest)
+            pipeline.write_json(root / 'verification.json', {
+                'success': True, 'bundle_sha256': pipeline.digest(root / 'manifest.json')})
+            plan = {'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa', 'repository': 'nightly', 'source_sha': 'a' * 40}
+            state = {'active': 0, 'started': 0, 'max_active': 0, 'events': [], 'written': {}}
+            lock = threading.Lock()
+            condition = threading.Condition(lock)
+
+            class Remote:
+                base = 'https://maven.example/maven/nightly/'
+
+                def get(self, path):
+                    with condition:
+                        state['active'] += 1
+                        state['started'] += 1
+                        state['max_active'] = max(state['max_active'], state['active'])
+                        if state['started'] == 1:
+                            condition.wait_for(lambda: state['active'] >= 2, timeout=5)
+                        condition.notify_all()
+                    existing = state['written'].get(path)
+                    time.sleep(0.05)
+                    with condition:
+                        state['active'] -= 1
+                        state['events'].append(('get', path))
+                        condition.notify_all()
+                    return existing
+
+                def put(self, path, data, mutable=False):
+                    with condition:
+                        state['events'].append(('put', path))
+                        state['written'][path] = data
+                    return 'uploaded'
+
+            remote = Remote()
+            args = SimpleNamespace(bundle=root, verification=root / 'verification.json',
+                                   repository='nightly', destination=root / 'receipt.json')
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=remote), \
+                    patch.dict(os.environ, {'REPOSILITE_NAME': 'fixture', 'REPOSILITE_TOKEN': 'fixture'}):
+                pipeline.publish(args)
+            self.assertGreaterEqual(state['max_active'], 2)
+            fixed = sorted(manifest['files'])
+            first_writes = [index for index, event in enumerate(state['events']) if event[0] == 'put']
+            self.assertEqual(5, len(first_writes))
+            self.assertTrue(all(event[0] == 'get' for event in state['events'][:5]))
+            self.assertEqual('complete', json.loads(args.destination.read_text())['status'])
+            # A conflicting file still fails deterministically before writing anything,
+            # reporting the earliest conflict in the original sorted path order.
+            state['events'].clear()
+            state['written'] = {'c.jar': b'conflict-later', 'b.jar': b'conflict-first'}
+            for path in ('maven/b.jar', 'maven/c.jar'):
+                manifest['files'][path] = {'sha256': '0' * 64}
+            pipeline.write_json(root / 'manifest.json', manifest)
+            pipeline.write_json(root / 'verification.json', {
+                'success': True, 'bundle_sha256': pipeline.digest(root / 'manifest.json')})
+            failing = Remote()
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=failing), \
+                    patch.dict(os.environ, {'REPOSILITE_NAME': 'fixture', 'REPOSILITE_TOKEN': 'fixture'}):
+                with self.assertRaisesRegex(ValueError, 'maven/b.jar'):
+                    pipeline.publish(args)
+            self.assertFalse(any(event[0] == 'put' for event in state['events']))
+            self.assertEqual('failed-preflight', json.loads(args.destination.read_text())['status'])
+
+    def test_repository_check_reads_public_files_and_metadata_concurrently(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version = '1.0.0-nightly-20261221-aaaaaaaaaaaa'
+            jar_path = 'maven/cn/kycraft/lattice/lattice/lattice.jar'
+            pom_path = 'maven/cn/kycraft/lattice/lattice/lattice.pom'
+            metadata_path = 'maven/cn/kycraft/lattice/lattice/maven-metadata.xml'
+            contents = {
+                jar_path.removeprefix('maven/'): b'jar-body',
+                pom_path.removeprefix('maven/'): b'pom-body',
+                metadata_path.removeprefix('maven/'): metadata(version),
+            }
+            manifest = {'library': jar_path, 'files': {
+                jar_path: {'sha256': pipeline.bytes_digest(b'jar-body')},
+                pom_path: {'sha256': pipeline.bytes_digest(b'pom-body')},
+                metadata_path: {'sha256': pipeline.bytes_digest(contents[metadata_path.removeprefix('maven/')])},
+                jar_path + '.sha256': {'sha256': 'ignored-sidecar'},
+            }}
+            pipeline.write_json(root / 'manifest.json', manifest)
+            receipt = {'status': 'complete', 'bundle_sha256': pipeline.digest(root / 'manifest.json'),
+                       'files': {jar_path: 'uploaded', metadata_path: {'sha256': 'x'}}}
+            receipt_path = root / 'receipt.json'
+            pipeline.write_json(receipt_path, receipt)
+            plan = {'version': version, 'repository': 'nightly', 'source_sha': 'a' * 40}
+            state = {'active': 0, 'started': 0, 'max_active': 0}
+            lock = threading.Lock()
+            condition = threading.Condition(lock)
+
+            class Remote:
+                base = 'https://maven.example/maven/nightly/'
+
+                def __init__(self, overrides=None):
+                    self.overrides = overrides or {}
+
+                def get(self, path):
+                    with condition:
+                        state['active'] += 1
+                        state['started'] += 1
+                        state['max_active'] = max(state['max_active'], state['active'])
+                        if state['started'] == 1:
+                            condition.wait_for(lambda: state['active'] >= 2, timeout=5)
+                        condition.notify_all()
+                    try:
+                        time.sleep(0.05)
+                        return self.overrides.get(path, contents.get(path))
+                    finally:
+                        with condition:
+                            state['active'] -= 1
+                            condition.notify_all()
+
+            gradle_calls = []
+            evidence_calls = []
+            args = SimpleNamespace(bundle=root, receipt=receipt_path, destination=root / 'check.json')
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=Remote()), \
+                    patch.object(pipeline, 'gradle', side_effect=lambda *a, **kw: gradle_calls.append((a, kw))), \
+                    patch.object(pipeline, 'evidence', side_effect=lambda *a, **kw: evidence_calls.append((a, kw))):
+                pipeline.repository_check(args)
+            self.assertGreaterEqual(state['max_active'], 2)
+            self.assertEqual(1, len(gradle_calls))
+            self.assertEqual(1, len(evidence_calls))
+            self.assertIn('--refresh-dependencies', gradle_calls[0][0][0])
+            state.update(active=0, started=0, max_active=0)
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=Remote({jar_path.removeprefix('maven/'): b'wrong'})), \
+                    patch.object(pipeline, 'gradle') as gradle, \
+                    patch.object(pipeline, 'evidence') as evidence:
+                with self.assertRaisesRegex(ValueError, 'Public Maven file differs'):
+                    pipeline.repository_check(args)
+                gradle.assert_not_called()
+                evidence.assert_not_called()
+            state.update(active=0, started=0, max_active=0)
+            stale = metadata('1.0.0-nightly-20261220-bbbbbbbbbbbb')
+            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
+                    patch.object(pipeline, 'Reposilite', return_value=Remote({metadata_path.removeprefix('maven/'): stale})), \
+                    patch.object(pipeline, 'gradle') as gradle, \
+                    patch.object(pipeline, 'evidence') as evidence:
+                with self.assertRaisesRegex(ValueError, 'missing from public Maven metadata'):
+                    pipeline.repository_check(args)
+                gradle.assert_not_called()
+
     def test_windows_cache_cross_os_wiring(self):
         root = Path(__file__).resolve().parents[2]
         prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
@@ -993,10 +1319,12 @@ class PublicationTest(unittest.TestCase):
         self.assertIn("enableCrossOsArchive: ${{ inputs.platform == 'windows-x86_64' }}", native_build)
         self.assertIn("enableCrossOsArchive: ${{ inputs.platform == 'windows-x86_64' }}", native_check)
         # Windows keys are bumped to v2; Linux/macOS stay on v1.
-        self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith('lattice-native-linux-x86_64-v1-'))
-        self.assertTrue(pipeline.native_cache_key('macos-aarch64').startswith('lattice-native-macos-aarch64-v1-'))
-        self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith('lattice-native-windows-x86_64-v2-'))
-        self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', 'a' * 64).startswith('lattice-evidence-windows-x86_64-v2-'))
+        code = pipeline.repository_cache_code()
+        self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith(f'lattice-native-linux-x86_64-v1-{code}-'))
+        self.assertTrue(pipeline.native_cache_key('macos-aarch64').startswith(f'lattice-native-macos-aarch64-v1-{code}-'))
+        self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith(f'lattice-native-windows-x86_64-v2-{code}-'))
+        self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', 'a' * 64).startswith(
+            f'lattice-evidence-windows-x86_64-v2-{code}-'))
 
     def test_run_retries_transient_download_failure_then_succeeds(self):
         outputs = [
@@ -1053,6 +1381,59 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(2, execute.call_count)
 
 
+    def test_build_parts_split_jvm_chain_without_dropping_export(self):
+        root = Path(__file__).resolve().parents[2]
+        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
+                'channel': 'nightly', 'repository': 'nightly', 'serial': '1',
+                'build_id': 'a' * 40, 'nightly_date': '20261221'}
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / 'base'
+            calls = []
+            with patch.object(pipeline, 'read_plan', return_value=plan), \
+                    patch.object(pipeline, 'gradle', side_effect=lambda args, **kw: calls.append((args, kw))):
+                expected = {
+                    'all': (['build', 'renderingReleaseCheck', 'publishLatticeChannel'], True),
+                    'main': (['ciBuildMain'], True),
+                    'external': (['ciBuildExternal'], False),
+                    'plugin-test': ([':gradle-plugin:test'], False),
+                }
+                for part, (tasks, publishes) in expected.items():
+                    calls.clear()
+                    pipeline.build(SimpleNamespace(plan='unused', destination=str(destination),
+                                                   part=part))
+                    self.assertEqual(1, len(calls))
+                    command, kwargs = calls[0]
+                    self.assertEqual(tasks, command[:len(tasks)], part)
+                    self.assertEqual(1, kwargs['workers'])
+                    self.assertIn(f'-PlatticeMavenNightlyUrl={destination.resolve().as_uri()}', command) \
+                        if publishes else self.assertNotIn('-PlatticeMavenNightlyUrl', ' '.join(command))
+                    self.assertTrue(destination.is_dir())
+                with self.assertRaisesRegex(ValueError, 'Unsupported build part'):
+                    pipeline.build(SimpleNamespace(plan='unused', destination=str(destination),
+                                                   part='unknown'))
+        build_gradle = (root / 'build.gradle').read_text()
+        self.assertIn('renderingReleaseCheckModules', build_gradle)
+        self.assertIn("gradle.includedBuild('gradle-plugin').task(':test')", build_gradle)
+        self.assertIn("tasks.register('renderingReleaseCheckMain')", build_gradle)
+        self.assertIn("tasks.register('ciBuildMain')", build_gradle)
+        self.assertIn("tasks.register('ciBuildExternal')", build_gradle)
+        self.assertIn("dependsOn(':build')", build_gradle)
+        self.assertIn("dependsOn('renderingReleaseCheckMain')", build_gradle)
+        self.assertIn("dependsOn('publishLatticeChannel')", build_gradle)
+        self.assertIn("it.path.startsWith(':external:')", build_gradle)
+        workflow = (root / '.github/workflows/reuse-build-jvm.yml').read_text()
+        self.assertIn('\n  jvm_export:\n', workflow)
+        self.assertIn('\n  plugin_test:\n', workflow)
+        self.assertIn('\n  external_build:\n', workflow)
+        self.assertIn('jobs.jvm_export.outputs.artifact-id', workflow)
+        self.assertEqual(1, workflow.count('name: base-maven-'))
+        self.assertEqual(1, workflow.count('--part main'))
+        self.assertEqual(1, workflow.count('--part plugin-test'))
+        self.assertEqual(1, workflow.count('--part external'))
+        self.assertIn('name: plugin-test-reports-', workflow)
+        self.assertIn('name: external-test-reports-', workflow)
+        self.assertEqual(3, workflow.count('if: always()'))
+
     def test_setup_lattice_mirror_covers_plugin_portal_and_testkit(self):
         root = Path(__file__).resolve().parents[2]
         action = (root / '.github/actions/setup-lattice/action.yml').read_text()
@@ -1078,13 +1459,115 @@ class PublicationTest(unittest.TestCase):
             self.assertNotIn('.withArguments(', source.replace(
                 '.withArguments(CiMirror.argumentsWithInitScript(', ''), name)
 
+    def test_setup_lattice_lightweight_nodes_keep_wrapper_validation(self):
+        root = Path(__file__).resolve().parents[2]
+        action = (root / '.github/actions/setup-lattice/action.yml').read_text()
+        self.assertIn("inputs:\n  gradle:", action)
+        self.assertIn("if: ${{ inputs.gradle == 'true' }}", action)
+        self.assertIn("uses: actions/setup-python@v5", action)
+        self.assertIn("uses: actions/setup-java@v4", action)
+        self.assertIn("uses: gradle/actions/setup-gradle@v4", action)
+        self.assertIn("uses: gradle/actions/wrapper-validation@v4", action)
+        self.assertIn("if: ${{ inputs.gradle != 'true' }}", action)
+        self.assertIn("if: ${{ inputs.gradle == 'true' }}\n      shell: bash", action)
+        for name in ('reuse-assemble.yml', 'reuse-jni-cache.yml',
+                     'reuse-verification-gate.yml', 'reuse-publish-maven.yml'):
+            workflow = (root / '.github/workflows' / name).read_text()
+            self.assertIn("uses: ./.github/actions/setup-lattice\n        with:\n          gradle: 'false'", workflow, name)
+        prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
+        self.assertIn("gradle-cache-read-only: 'true'", prepare)
+        client = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
+        self.assertIn("gradle-cache-read-only: ${{ inputs.compat != 'create-iris' }}", client)
+
+    def test_reusable_jobs_use_unique_ids_and_preserve_outputs(self):
+        root = Path(__file__).resolve().parents[2] / '.github/workflows'
+        expected = {
+            'reuse-prepare.yml': 'plan',
+            'reuse-build-jvm.yml': 'jvm_export',
+            'reuse-native-build.yml': 'native_compile',
+            'reuse-native-check.yml': 'jni_probe',
+            'reuse-client-startup-check.yml': 'client_probe',
+            'reuse-consumer-check.yml': 'local_consumer',
+            'reuse-jni-cache.yml': 'jni_cache',
+            'reuse-verification-gate.yml': 'verification_gate',
+            'reuse-publish-maven.yml': 'publish_maven',
+            'reuse-assemble.yml': 'assemble_bundle',
+            'reuse-repository-check.yml': 'public_consumer',
+        }
+        self.assertEqual(len(expected), len(set(expected.values())))
+        for name, job_id in expected.items():
+            text = (root / name).read_text()
+            self.assertNotIn('\n  node:\n', text, name)
+            self.assertNotIn('jobs.node.outputs', text, name)
+            self.assertIn(f'\n  {job_id}:\n', text, name)
+            for match in __import__('re').findall(r'jobs\.(\w+)\.outputs', text):
+                self.assertEqual(job_id, match, name)
+
+    def test_ci_disables_result_reuse_for_validation_tasks(self):
+        root = Path(__file__).resolve().parents[2]
+        root_build = (root / 'build.gradle').read_text()
+        plugin_build = (root / 'modules/gradle-plugin/build.gradle').read_text()
+        self.assertIn("latticeCiDisableTaskCache", root_build)
+        self.assertIn('task instanceof Test', root_build)
+        self.assertIn('CI verification tasks must execute', root_build)
+        for task in ('checkGeometryIsolation', 'checkGraphicsApiIsolation', 'checkModelFormatIsolation',
+                     'verifyBox3DUpstream', 'buildBox3D', 'createCompatTest', 'modelUnitTest'):
+            if task in ('createCompatTest', 'modelUnitTest'):
+                self.assertIn('task instanceof Test', root_build)
+            else:
+                self.assertIn(task, root_build)
+        self.assertIn('CI verification tests must execute', plugin_build)
+        for fixture in ('client', 'consumer', 'native'):
+            text = (root / '.github/ci/fixtures' / fixture / 'build.gradle').read_text()
+            self.assertIn('latticeCiDisableTaskCache', text, fixture)
+            self.assertIn('doNotCacheIf', text, fixture)
+        render = (root / '.github/workflows/render-harness.yml').read_text()
+        self.assertEqual(2, render.count('-PlatticeCiDisableTaskCache=true'))
+        with patch.object(pipeline, 'run') as run:
+            pipeline.gradle(['help'])
+            command = run.call_args.args[0]
+            self.assertIn('-PlatticeCiDisableTaskCache=true', command)
+
     def test_setup_display_retries_apt_without_swallowing_failure(self):
         root = Path(__file__).resolve().parents[2]
         action = (root / '.github/actions/setup-display/action.yml').read_text()
-        self.assertIn('for attempt in 1 2 3', action)
-        self.assertIn('exit 1', action)
-        self.assertIn('apt-get update', action)
-        self.assertIn('apt-get install', action)
+        script = (root / '.github/actions/setup-display/install.sh').read_text()
+        self.assertIn('install.sh', action)
+        self.assertIn('for attempt in 1 2 3', script)
+        self.assertIn('exit 1', script)
+        self.assertIn('apt-get update', script)
+        self.assertIn('apt-get install', script)
+
+    def test_client_prepare_warms_fixture_and_workflow_overlaps_display(self):
+        root = Path(__file__).resolve().parents[2]
+        fixture = root / '.github/ci/fixtures/client'
+        calls = []
+        with patch.object(pipeline, 'verify_bundle', return_value=({'source_sha': 'a' * 40}, {'library': 'lib/lattice.jar'})), \
+                patch.object(pipeline, 'ROOT', root), \
+                patch.object(pipeline, 'gradle', side_effect=lambda args, **kw: calls.append((args, kw))):
+            pipeline.client_prepare(SimpleNamespace(compat='create-iris', bundle=root))
+            self.assertEqual(1, len(calls))
+            arguments, kwargs = calls[0]
+            self.assertEqual(['-p', str(fixture), 'createMinecraftArtifacts', 'downloadAssets'],
+                             [str(item) if not isinstance(item, str) else item for item in arguments[:4]])
+            self.assertIn('-Pcompat=create-iris', arguments)
+            self.assertIn(f'-PlibraryJar={root / "lib/lattice.jar"}', arguments)
+            self.assertIn(f'-PsourceRoot={root}', arguments)
+            self.assertEqual(1200, kwargs['timeout'])
+            with self.assertRaisesRegex(ValueError, 'Unknown client combination'):
+                pipeline.client_prepare(SimpleNamespace(compat='bad', bundle=root))
+        workflow = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
+        self.assertNotIn('uses: ./.github/actions/setup-display', workflow)
+        self.assertIn('bash .github/actions/setup-display/install.sh &', workflow)
+        self.assertIn('display_pid=$!', workflow)
+        self.assertIn('trap ', workflow)
+        self.assertIn('client-prepare --compat "$COMPAT"', workflow)
+        self.assertIn('wait "$display_pid"', workflow)
+        self.assertIn('Display setup failed with status', workflow)
+        self.assertIn('Client preparation failed with status', workflow)
+        self.assertIn('exit "$display_status"', workflow)
+        self.assertIn('exit "$prep_status"', workflow)
+        self.assertIn('xvfb-run -a python .github/ci/pipeline.py client-check --compat "$COMPAT"', workflow)
 
     def test_distribution_jobs_keep_running_when_native_matrix_is_skipped(self):
         root = Path(__file__).resolve().parents[2]

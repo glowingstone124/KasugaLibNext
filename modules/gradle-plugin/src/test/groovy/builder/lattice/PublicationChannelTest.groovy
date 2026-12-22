@@ -64,9 +64,9 @@ class PublicationChannelTest {
     void channelsPublishToTheFourRepositoriesWithDistinctVersions() {
         def directory = fixture()
         def sourceSha = 'abcdef1234567890abcdef1234567890abcdef12'
-        def channels = [nightly: '2.3.4-nightly-abcdef123456', alpha: '2.3.4-alpha.3',
+        def channels = [nightly: '2.3.4-nightly-20261221-abcdef123456', alpha: '2.3.4-alpha.3',
                         beta: '2.3.4-beta.3', rc: '2.3.4-rc.3',
-                        internal: '2.3.4-internal-abcdef123456', release: '2.3.4-release']
+                        internal: '2.3.4-internal-20261221-abcdef123456', release: '2.3.4-release']
         def destinations = [nightly: 'nightly', alpha: 'snapshots', beta: 'snapshots',
                             rc: 'snapshots', internal: 'internal', release: 'releases']
         def repositories = ['nightly', 'snapshots', 'releases', 'internal'].collectEntries { name ->
@@ -77,6 +77,7 @@ class PublicationChannelTest {
         }
         channels.each { channel, version ->
             def arguments = ['publish', "-Pchannel=${channel}".toString(), '-Psnapshot_serial=3',
+                             '-PlatticeNightlyDate=20261221',
                              '-PlatticeBuildId=105.2-run-attempt', "-PlatticeSourceSha=${sourceSha}".toString()] + urls
             runner(directory, arguments, true).build()
             if (channel == 'nightly') {
@@ -163,8 +164,9 @@ class PublicationChannelTest {
             }
         """.stripIndent()
         def repository = temporary.resolve('artifact-repository').toFile()
-        def version = '2.3.4-nightly-abcdef123456'
+        def version = '2.3.4-nightly-20261221-abcdef123456'
         runner(directory, coordinates.keySet().collect { ":modules:${it}:publish".toString() } + [
+                '-PlatticeNightlyDate=20261221',
                 '-PlatticeBuildId=105.2-run-attempt',
                 '-PlatticeSourceSha=abcdef1234567890abcdef1234567890abcdef12',
                 "-PlatticeMavenNightlyUrl=${repository.toURI()}".toString()
@@ -231,11 +233,11 @@ class PublicationChannelTest {
             }
         '''.stripIndent())
         def repository = temporary.resolve('stable-repository').toFile()
-        def shared = ['publish', '--rerun-tasks', '-Pchannel=nightly',
+        def shared = ['publish', '--rerun-tasks', '-Pchannel=nightly', '-PlatticeNightlyDate=20261221',
                       '-PlatticeSourceSha=abcdef1234567890abcdef1234567890abcdef12',
                       "-PlatticeMavenNightlyUrl=${repository.toURI()}".toString()]
         runner(directory, shared + ['-PlatticeBuildId=100.1-abcdef123456', '-PmarkerTime=946684800000']).build()
-        def versionFolder = new File(repository, 'cn/kycraft/lattice/probe/2.3.4-nightly-abcdef123456')
+        def versionFolder = new File(repository, 'cn/kycraft/lattice/probe/2.3.4-nightly-20261221-abcdef123456')
         def before = [:]
         versionFolder.eachFile { file -> before[file.name] = file.bytes }
         runner(directory, shared + ['-PlatticeBuildId=101.2-abcdef123456', '-PmarkerTime=1767225600000']).build()
@@ -260,6 +262,8 @@ class PublicationChannelTest {
                 [arguments: ['help', '-Pchannel=rc', '-Psnapshot_serial=-1'], error: 'non-negative integer'],
                 [arguments: ['help', '-Pchannel=nightly', '-PlatticeBuildId=invalid/path'], error: 'Nightly/internal latticeBuildId'],
                 [arguments: ['help', '-Pchannel=internal', '-PlatticeBuildId=invalid/path'], error: 'Nightly/internal latticeBuildId'],
+                [arguments: ['help', '-Pchannel=nightly', '-PlatticeNightlyDate=20261301'], error: 'latticeNightlyDate must be a valid calendar date'],
+                [arguments: ['help', '-Pchannel=internal', '-PlatticeNightlyDate=2026122'], error: 'latticeNightlyDate must be an 8-digit UTC date'],
                 [arguments: ['help', '-PlatticeSourceSha=not-a-sha'], error: 'full 40-character Git commit SHA'],
                 [arguments: ['publish', '-Pchannel=release'], error: 'Set latticeMavenReleasesUrl'],
                 [arguments: ['publish', '-Pchannel=alpha'], error: 'Set latticeMavenSnapshotsUrl'],

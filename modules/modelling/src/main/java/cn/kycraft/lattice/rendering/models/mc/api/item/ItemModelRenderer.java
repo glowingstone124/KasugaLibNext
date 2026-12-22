@@ -32,7 +32,8 @@ import java.util.Map;
  * "minecraft:builtin/entity"}} produces). One instance is shared by every mapped item; the model is
  * resolved per {@link Item} through {@link ItemModelRenderers#binding}.
  *
- * <p>Each mapped item owns one {@link ModelInstance} at the origin, scheduled as
+ * <p>Each mapped item owns one preview {@link ModelInstance} at the origin, with world lights and
+ * particle emitters omitted at creation. The instance is scheduled as
  * {@code VANILLA_RENDERER} so the world pass skips it, then marked for this frame and drawn through
  * {@link MCBackend#renderInstance}. The caller's {@link PoseStack} provides placement, so the same code
  * serves GUI icons, first/third person and dropped items.
@@ -65,8 +66,7 @@ public final class ItemModelRenderer extends BlockEntityWithoutLevelRenderer {
         if (backend == null) return;
 
         McModelHandle handle = handles.computeIfAbsent(stack.getItem(),
-                item -> McModelHandle.of(binding.model(), binding.modelName(), instanceLoc(item), null)
-                        .scheduleVanillaRenderer());
+                item -> McModelHandle.ofPreview(binding.model(), binding.modelName(), instanceLoc(item)));
         if (!handle.mount()) return;                 // model not published yet: retry on the next frame
         ModelInstance instance = handle.instance();
         if (instance == null) return;

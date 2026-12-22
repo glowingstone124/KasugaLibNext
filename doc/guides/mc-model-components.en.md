@@ -25,7 +25,7 @@ Adds a `lattice` object to existing model JSON files. This object does not repla
 }
 ```
 
-The example above shows placement only; complete editable projects, Java/Bedrock examples, and the JSON Schema live in `examples/model-components/`. Unknown fields inside the extension are preserved by the plugin. When the extension is absent, the legacy model loading path is used; unknown versions are preserved verbatim and blocked from editing in the plugin, and the game loader raises a version error.
+The example above shows placement only; complete editable projects, Java/Bedrock examples, and the JSON Schema live in [`examples/model-components/`](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/examples/model-components). Unknown fields inside the extension are preserved by the plugin. When the extension is absent, the legacy model loading path is used; unknown versions are preserved verbatim and blocked from editing in the plugin, and the game loader raises a version error.
 
 ## Bones and References
 
@@ -151,9 +151,19 @@ Blockbench's "Lattice: Place Light" ("Lattice：放置光源") action creates a 
 }]
 ```
 
-Types are `point`, `area`, and `volumetric`. Colors are sRGB HEX and are converted to linear RGB on load. Optional `temperature` accepts `1000–40000` K; when present it overrides `color`, and deleting that field restores the HEX color. `position` is relative to the bound bone, and `rotation` uses local ZYX degrees; an area light at zero rotation faces `+Z` with its rectangular surface in the XY plane. `range`, `width`, and `height` are in pixels (`16` = `1` block). Medium density is per block, and anisotropy ranges from `-0.9` to `0.9`.
+Types are `point`, `area`, `volumetric`, and `spot`. A spot at zero rotation points along `+Z`; set `inner_angle` and `outer_angle` to cone half-angles in degrees (defaults: 15° and 25°). The outer angle must be greater than zero and less than 90°, and the inner angle can be zero but cannot exceed the outer angle. Set `"shadows": false` to disable terrain and model shadows for that spot. Colors are sRGB HEX and are converted to linear RGB on load. Optional `temperature` accepts `1000–40000` K; when present it overrides `color`, and deleting that field restores the HEX color. `position` is relative to the bound bone, and `rotation` uses local ZYX degrees; an area light at zero rotation faces `+Z` with its rectangular surface in the XY plane. `range`, `width`, and `height` are in pixels (`16` = `1` block). Medium density is per block, and anisotropy ranges from `-0.9` to `0.9`.
 
-Model instances automatically install the light module, sample bone transforms after the existing post-physics attachment update, and reuse `WorldLights`. Lights follow the model's root position and bone animation; unloading, resource reload, destruction, and world changes clean up their effect handles. Legacy models without `lights` keep their existing path. See [World-Space Lights](https://lib.kycraft.cn/en/docs/reference/README) for surface lighting and volumetric range, occlusion, and limitations.
+For a `spot`, `base_radius` gives the aperture radius in pixels. Set `"beam_profile": "gaussian"` to fade both the shaft and the surface footprint from the center out and soften scattering near the aperture. Use `"surface_lighting": false` for a scatter-only glow.
+
+Spots and volumes accept `rain_density` (0–100 per block). The renderer interpolates linearly from `density` to `rain_density` using the world's rain strength. For example, `"density": 0.0006, "rain_density": 0.00195` makes the shaft more visible in rain. Omitting `rain_density` uses `density` in all weather.
+
+Set `daylight_factor` (0–1, default 1) to the fraction of light intensity retained in full sun. For example, `"daylight_factor": 0.002` keeps a strong beam at 0.2% intensity outdoors at noon. The runtime adjusts intensity with weather, time of day and skylight at the light's world position. At night or inside a tunnel with zero skylight, the light returns to its authored `intensity`. Emissive lens materials stay independent of this setting.
+
+Set `visible_when_bone` to a skeleton bone name (for example, `"visible_when_bone": "marker_lenses"`). The light emits while that bone and its ancestors are visible on this instance. Hiding the bone releases the light; showing it mounts the light again. The separate `bone` field sets the spatial attachment.
+
+Inventory, held and dropped items use `McModelHandle.ofPreview` to render geometry and bones while reserving lights and particle emitters for world models.
+
+World model instances automatically install the light module, sample bone transforms after the existing post-physics attachment update, and reuse `WorldLights`. Lights follow the model's root position and bone animation; unloading, resource reload, destruction, and world changes clean up their effect handles. Legacy models without `lights` keep their existing path. See [World-Space Lights](world-lights.en.md) for surface lighting and volumetric range, occlusion, and limitations.
 
 ## Particle Emitters
 

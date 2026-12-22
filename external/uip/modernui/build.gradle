@@ -26,18 +26,6 @@ neoForge {
     }
     runs {
         client { client() }
-        clientModelDemo {
-            client()
-            gameDirectory = file('run/model-demo')
-            programArguments.addAll '--width', '1280', '--height', '900'
-            systemProperty 'lattice.modernModelDemo', 'true'
-            def capture = providers.gradleProperty('latticeModelCapture')
-            if (capture.isPresent()) {
-                systemProperty 'lattice.modelDemo.capture', file(capture.get()).absolutePath
-                systemProperty 'lattice.headless', 'hidden'
-                systemProperty 'java.awt.headless', 'true'
-            }
-        }
     }
     mods {
         lattice_modernui {
@@ -60,16 +48,4 @@ dependencies {
     }
 }
 
-tasks.register('prepareModelDemo') {
-    def config = file('run/model-demo/config/fml.toml')
-    doLast {
-        config.parentFile.mkdirs()
-        def text = config.exists() ? config.getText('UTF-8') : ''
-        text = text.replaceAll(/(?m)^\s*earlyWindowControl\s*=.*$/, '')
-        config.setText(text + '\nearlyWindowControl = false\n', 'UTF-8')
-    }
-}
-tasks.matching { it.name in ['runClientModelDemo', 'prepareClientModelDemoRun'] }.configureEach {
-    dependsOn 'prepareModelDemo'
-}
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

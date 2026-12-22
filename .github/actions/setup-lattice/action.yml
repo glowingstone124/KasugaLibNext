@@ -1,9 +1,19 @@
 name: Setup Lattice build tools
 description: JDK 21, Python and the repository Gradle wrapper cache
+inputs:
+  gradle:
+    description: Configure JDK 21, the Gradle cache and Maven Central mirror. Set false for Python-only nodes.
+    required: false
+    default: 'true'
+  gradle-cache-read-only:
+    description: Set true to restore Gradle state without saving new cache entries. Pull requests are always read-only.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
     - uses: actions/setup-java@v4
+      if: ${{ inputs.gradle == 'true' }}
       with:
         java-version: '21'
         distribution: temurin
@@ -11,12 +21,16 @@ runs:
       with:
         python-version: '3.12'
     - uses: gradle/actions/setup-gradle@v4
+      if: ${{ inputs.gradle == 'true' }}
       with:
-        cache-read-only: ${{ github.event_name == 'pull_request' }}
+        cache-read-only: ${{ inputs.gradle-cache-read-only == 'true' || github.event_name == 'pull_request' }}
+    - uses: gradle/actions/wrapper-validation@v4
+      if: ${{ inputs.gradle != 'true' }}
     # CI-only Maven Central mirror. Written to the Gradle user home init.d so
     # every Gradle invocation (modules, composite builds and fixtures) uses it
     # without changing repository declarations in the project.
     - name: Configure Maven Central mirror
+      if: ${{ inputs.gradle == 'true' }}
       shell: bash
       run: |
         GRADLE_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"

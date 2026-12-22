@@ -11,6 +11,7 @@ Java API 的方法签名和成员说明见 [Javadoc](https://lib.kycraft.cn/docs
 | [内容接入：方块与物品的模型资源](model-content.md) | blockstate 变体规则、占位模型的作用、item model 两种写法、BEWLR 三步接入与显示变换表 |
 | [把内容接入 Proxy Kernel](proxy-integration.md) | 定义 Port、组装 Composition、注册 Session、自动挂载、生命周期和故障排查 |
 | [蓝图与可嵌套世界显示](world-display.md) | `WorldDisplayTarget`、`ModelDisplayTarget`、蓝图导入、层级面板与嵌套显示场景 |
+| [Canvas2D 文字与图形](canvas2d.md) | 高清世界面板与屏幕界面、字体加载、坐标和纹理复用 |
 | [世界空间光源](world-lights.md) | 动态点光源、矩形面光源、聚光灯、自定义体积光与实机演示 |
 | [模型碰撞、区块生命周期与远景](world-model-collision-and-lod.md) | 带动画的实体碰撞、区块卸载重连、Create Contraption LOD 与验收入口 |
 | [离屏输出与多机位渲染](offline-rendering.md) | 接口、启动与操作参考，独立窗口与 FBO 消费 |
@@ -24,7 +25,7 @@ Java API 的方法签名和成员说明见 [Javadoc](https://lib.kycraft.cn/docs
 | [Testkit 游戏内测试](testkit.md) | 单实例与多人的测试骨架、fixture 存档、断言与证据、报告读取和常见失败 |
 | [Modelling 与资源格式](modelling.md) | 模型格式选择、加载与运行时使用 |
 | [Minecraft 模型附加组件](mc-model-components.md) | Blockbench 导出数据格式及游戏端加载约定 |
-| [Shader DSL](shader-dsl.md) | Java 与 GraalJS 着色器定义及构建流程 |
+| [Shader DSL](shader-dsl.md) | Java 与 JavaScript（V8） 着色器定义及构建流程 |
 | [数据驱动格式与扩展](data-driven/schema.md) | JSON schema、方块状态属性、形状和状态机格式 |
 | [MMD 与 glTF 布娃娃](mmd-ragdoll.md) | 资源配置与游戏内接入流程 |
 | [内置效果](builtin-effects.md) | 后处理、水体效果、空间音频及诊断入口 |

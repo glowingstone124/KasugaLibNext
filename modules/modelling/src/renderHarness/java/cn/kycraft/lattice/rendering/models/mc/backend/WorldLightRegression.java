@@ -24,7 +24,11 @@ import static cn.kycraft.lattice.rendering.models.mc.backend.GlFixture.*;
 final class WorldLightRegression {
     private static final int WIDTH = 192;
     private static final int HEIGHT = 128;
-    private static final String ROOT = "/assets/lattice/shaders/core/lighting/world_lights";
+    private static final String LIGHTING = "/assets/lattice/shaders/core/lighting/";
+    private static final String ROOT = LIGHTING + "world_lights";
+    private static final int TILE = 32;
+    private static final int ATLAS_WIDTH = TILE * 3;
+    private static final int ATLAS_HEIGHT = TILE * 2;
 
     private static final LightSource POINT = LightSource.point(0, 0, 0).build();
     private static final LightSource PANEL = LightSource.area(0, 0, 0, .6f, .4f).twoSided(true).build();
@@ -56,6 +60,8 @@ final class WorldLightRegression {
         integer(program, "SceneSampler", 0);
         integer(program, "DepthSampler", 1);
         integer(program, "LightSampler", 8);
+        GL20.glUniform4i(GL20.glGetUniformLocation(program, "ShadowLights"), -1, -1, -1, -1);
+        GL20.glUniform2i(GL20.glGetUniformLocation(program, "ExtraShadowLights"), -1, -1);
         return new Scene(program, target, depth, projection);
     }
 
@@ -63,6 +69,16 @@ final class WorldLightRegression {
         int vertices = GL15.glGenBuffers();
         try (GlFixture fixture = new GlFixture();
              TBOBuffer lights = new TBOBuffer(() -> 8, LightBuffer.BYTES_PER_LIGHT * 64L, GL15.GL_DYNAMIC_DRAW)) {
+            LightSource shaft = LightSource.spot(0, 0, -4).rotation(180, 0).cone(25, 45)
+                    .baseRadius(1).range(8).intensity(24).medium(.6f, .2f).surfaceLighting(false).build();
+            int terrain = terrainAtlas(fixture, vertices, shaft, -4);
+            // Aim 220 blocks along a flat surface. The center sample lies half a pixel
+            // off the optical axis of the 60-degree camera at a distance of 50 blocks.
+            double offset = 50 * Math.tan(Math.toRadians(30)) / HEIGHT;
+            double angle = Math.toRadians(1.1);
+            LightSource grazing = LightSource.spot(offset - 220 * Math.cos(angle), offset, -50 + 220 * Math.sin(angle))
+                    .rotation(91.1f, 0).cone(.01f, .02f).intensity(1_000_000).range(352).medium(0, 0).build();
+            int ground = terrainAtlas(fixture, vertices, grazing, -50);
             Scene scene = setup(fixture, vertices, WIDTH, HEIGHT);
             int program = scene.program;
             int target = scene.target;
@@ -107,6 +123,53 @@ final class WorldLightRegression {
             identical(baseline, draw(program, lights, target, depth, volume.toBuilder().position(0, 0, -10).build()), "Volume behind wall");
             float[] skyFog = draw(program, lights, target, depth(fixture, projection, 100), volume);
             require(center(skyFog, 2) > .16, "Sky rays lost volume");
+            // A blocker between the old cone rim and the widened beam must still shadow the rim.
+            // The spot faces the wall from z = -5.75 with a 45-degree outer slope and a 1-block
+            // aperture, so the virtual apex sits one block behind the emitter and the wall
+            // receiver behind screen pixel (114, 64) has apex-relative depth 1.25.
+            LightSource beam = LightSource.spot(0, 0, -5.75).rotation(180, 0).cone(25, 45)
+                    .baseRadius(1).intensity(20).range(8).medium(0, 0).build();
+            bindTexture(2, blocker(fixture, 0));
+            integer(program, "SolidShadow", 2);
+            bindTexture(3, blocker(fixture, 0));
+            integer(program, "FirstShadow", 3);
+            bindTexture(4, blocker(fixture, 0));
+            integer(program, "SecondShadow", 4);
+            GL20.glUniform4i(GL20.glGetUniformLocation(program, "ShadowLights"), 0, -1, -1, -1);
+            float[] unblocked = draw(program, lights, target, depth, beam);
+            require(pixel(unblocked, 114, 64) > pixel(baseline, 114, 64) + .01,
+                    "Widened beam does not reach the outer rim");
+            bindTexture(2, blocker(fixture, 1.1f));
+            float[] blocked = draw(program, lights, target, depth, beam);
+            require(pixel(unblocked, 114, 64) - pixel(blocked, 114, 64) > .02,
+                    "Outer-rim blocker is missing from the shadow atlas");
+            expect(pixel(blocked, 114, 64), pixel(baseline, 114, 64), 1e-4, "Blocked rim still receives light");
+            image(output.resolve("world-light-aperture.png"), WIDTH, HEIGHT, unblocked);
+            image(output.resolve("world-light-aperture-shadow.png"), WIDTH, HEIGHT, blocked);
+            GL20.glUniform4i(GL20.glGetUniformLocation(program, "ShadowLights"), -1, -1, -1, -1);
+            // The two additional tiles belong to the last two shadowed lights. Switching
+            // the same shaft between an empty tile and the terrain tile must remove both
+            // scattering and extinction, leaving the original scene color and alpha.
+            bindTexture(2, terrain);
+            int extra = GL20.glGetUniformLocation(program, "ExtraShadowLights");
+            GL20.glUniform2i(extra, 0, -1);
+            float[] openShaft = draw(program, lights, target, depth, shaft);
+            require(center(openShaft, 0) > center(baseline, 0) + .05, "Adjacent shadow tile occluded the shaft");
+            GL20.glUniform2i(extra, -1, 0);
+            float[] closedShaft = draw(program, lights, target, depth, shaft);
+            expect(center(closedShaft, 0), center(baseline, 0), 1e-5, "Terrain did not stop volumetric light");
+            expect(center(closedShaft, 3), .75, 1e-6, "Terrain changed scene alpha");
+            GL20.glUniform2i(extra, -1, -1);
+            // A few millimeters of reconstruction error at grazing incidence used to
+            // extinguish the entire headlight footprint as the eye moved.
+            int farDepth = depth(fixture, projection, 50.006f);
+            bindTexture(2, ground);
+            float[] free = draw(program, lights, target, farDepth, grazing);
+            require(center(free, 0) > .13, "Grazing beam missed the receiver");
+            GL20.glUniform2i(extra, -1, 0);
+            float[] shadowed = draw(program, lights, target, farDepth, grazing);
+            expect(center(shadowed, 0), center(free, 0), .001, "Flat terrain shadowed its own footprint");
+            GL20.glUniform2i(extra, -1, -1);
             float[] combined = draw(program, lights, target, depth, point, panel.toBuilder().rotation(180, 0).build(), volume);
             image(output.resolve("world-light-combined.png"), WIDTH, HEIGHT, combined);
             float[] reversed = draw(program, lights, target, depth, volume, panel.toBuilder().rotation(180, 0).build(), point);
@@ -137,6 +200,7 @@ final class WorldLightRegression {
             require(!Arrays.equals(panels, baseline), "Tilted panels did not light the surface");
             identical(panels, drawTiled(program, lights, target, depth, projection, strips),
                     "Tiled list clipped tilted panels");
+            testHeadlightTexture(fixture, scene, lights);
             noError("world lights");
         } finally {
             GL15.glDeleteBuffers(vertices);
@@ -266,6 +330,72 @@ final class WorldLightRegression {
 
     private static float center(float[] pixels, int channel) {
         return pixels[(HEIGHT / 2 * WIDTH + WIDTH / 2) * 4 + channel];
+    }
+
+    private static float pixel(float[] pixels, int x, int y) {
+        return pixels[(y * WIDTH + x) * 4];
+    }
+
+    // Cover the widened rim but leave column 0 clear. Using the old pinhole projection
+    // would clamp the receiver to that unshadowed column.
+    private static int blocker(GlFixture fixture, float depth) {
+        float[] pixels = new float[ATLAS_WIDTH * ATLAS_HEIGHT * 4];
+        for (int y = 13; y <= 18; y++) {
+            for (int x = 1; x <= 5; x++) pixels[(y * ATLAS_WIDTH + x) * 4] = depth;
+        }
+        return fixture.texture(GL30.GL_RGBA32F, GL11.GL_RGBA, ATLAS_WIDTH, ATLAS_HEIGHT, pixels);
+    }
+
+    /** Draw a flat surface into the sixth tile with the production caster shaders. */
+    private static int terrainAtlas(GlFixture fixture, int vertices, LightSource light, float z) throws Exception {
+        int program = fixture.program(resource(LIGHTING + "terrain_shadow.vsh"), resource(LIGHTING + "terrain_shadow.fsh"));
+        GL20.glUseProgram(program);
+        ByteBuffer data = MemoryUtil.memAlloc(LightBuffer.BYTES_PER_LIGHT);
+        try {
+            LightBuffer.write(data, light, 0, 0, 0);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "ModelViewMat"), false,
+                    LightBuffer.spotView(data, 0).get(new float[16]));
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "ProjMat"), false,
+                    LightBuffer.spotProjection(data, 0).get(new float[16]));
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+        int atlas = fixture.texture(GL30.GL_RGBA16F, GL11.GL_RGBA, ATLAS_WIDTH, ATLAS_HEIGHT,
+                new float[ATLAS_WIDTH * ATLAS_HEIGHT * 4]);
+        fixture.framebuffer(atlas, 0);
+        GL11.glViewport(2 * TILE, TILE, TILE, TILE);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glColorMask(true, true, true, true);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertices);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, new float[]{-32, -32, z, 32, -32, z, 0, 32, z}, GL15.GL_STATIC_DRAW);
+        int position = GL20.glGetAttribLocation(program, "Position");
+        GL20.glEnableVertexAttribArray(position);
+        GL20.glVertexAttribPointer(position, 3, GL11.GL_FLOAT, false, 0, 0L);
+        GlFixture.draw();
+        float[] pixels = read(ATLAS_WIDTH, ATLAS_HEIGHT, GL11.GL_RED, 1);
+        float hit = pixels[(TILE + TILE / 2) * ATLAS_WIDTH + 2 * TILE + TILE / 2];
+        if (light.baseRadius() > 0) expect(hit, 1, .002, "Terrain depth from virtual apex");
+        else expect(hit, 220, .4, "Grazing terrain depth");
+        return atlas;
+    }
+
+    private static void testHeadlightTexture(GlFixture fixture, Scene scene, TBOBuffer lights) {
+        // Two dark grass texels which used to hit the same gray albedo floor and clip to white.
+        float[] grass = {.04f, .08f, .02f, .75f, .08f, .16f, .04f, .75f};
+        bindTexture(0, fixture.texture(GL30.GL_RGBA32F, GL11.GL_RGBA, 2, 1, grass));
+        LightSource headlight = LightSource.spot(0, 0, -4).rotation(180, 0).cone(10, 25)
+                .range(352).intensity(1_000_000).medium(0, 0).build();
+        float[] pixels = draw(scene.program, lights, scene.target, scene.depth, headlight);
+        float green = center(pixels, 1);
+        require(green < .95 && green > center(pixels, 0) + .1, "Headlight washed out the grass color");
+        require(green > pixels[(HEIGHT / 2 * WIDTH + WIDTH / 2 - 1) * 4 + 1] + .08,
+                "Headlight erased neighboring texel contrast");
+        expect(center(pixels, 3), .75, 1e-6, "Headlight changed scene alpha");
+        float[] off = draw(scene.program, lights, scene.target, scene.depth);
+        expect(center(off, 1), .16, 1e-5, "Turning off the headlight failed to restore the texture");
     }
 
     private static void identical(float[] expected, float[] actual, String label) {

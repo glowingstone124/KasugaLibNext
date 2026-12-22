@@ -31,6 +31,9 @@ EffectHandle<WorldLight> spot = WorldLights.spawn(level,
 `rotation(0, 0)` 朝局部 +Z，正 yaw 转向 +X，pitch 为 90° 时向下。`cone(inner, outer)`
 使用从中心轴量起的半角，默认 15° 和 25°。内圈全亮，过渡区平滑衰减，外圈以外不产生照明或消光。
 角度满足 `0 ≤ inner ≤ outer < 90` 且 `outer > 0`，内外角相等为硬边。`medium(0, 0)` 只留下表面光斑。
+`baseRadius(radius)` 把锥体起点从锥点偏移成灯口处的圆孔，得到与灯罩匹配的截头锥体，消除发射端的针尖伪影；它是纯 ALU 计算并保留锥体裁剪，可与投影遮罩和阴影叠加。挂在模型或 scene 上时，灯口半径与作用范围一样按包围球比例缩放（非均匀缩放取同侧的保守比例）。带灯口的聚光灯把阴影相机移到虚拟锥点，加宽光束边缘的遮挡物仍会进入阴影图。
+
+车头主灯建议保持 `surfaceLighting(true)`：光束必须照亮轨道和道砟，而不只是空气中的光柱。给 `range` 留出超过照射距离的余量可避免远端衰减过快；散射强度用 `density` 单独调低，表面亮度用 `intensity` 提升，两者互不牵连。`surfaceLighting(false)` 只用于纯效果光或标志灯。
 
 用 `cn.kycraft.lattice.rendering.lighting.LightMask` 定义截面或三维密度。下例将聚光灯的投影改成十字，并另建一盏圆环形体积光。
 
@@ -47,28 +50,45 @@ EffectHandle<WorldLight> halo = WorldLights.spawn(level,
 
 - `projected` 仅用于聚光灯。外锥截面映射到单位圆盘，正方形网格每边 2–256 个采样点，使用双线性插值。
 - `volume` 仅用于 `volumetric`。局部坐标除以 `range` 后在单位球内采样，每轴 2–64 个点，使用三线性插值。
-- 函数在创建遮罩时对整个 `[-1, 1]` 方形或立方体采样，返回值须在 `[0, 1]` 内。遮罩同时作用于直接照明、散射和消光。复用同一实例可让多盏灯共享一次上传。每个遮罩占一个头部和每四个采样点一个 RGBA32F 纹素。
+- 函数在创建遮罩时对整个 `[-1, 1]` 方形或立方体采样，返回值须在 `[0, 1]` 内。遮罩同时作用于直接照明、散射和消光。复用同一实例可让多盏灯共享一次上传。每个遮罩占两个纹素头部（类型和紧致包围盒），随后每四个采样点一个 RGBA32F 纹素。体积遮罩会自动计算非零体素的紧致包围盒，着色器据此裁剪积分光线。
 - scene 与骨骼会带动灯轴和图案旋转。非均匀缩放或剪切时保留变换后的朝向、镜像和原始锥角，范围按包围球缩放。
 
 脚本场景使用 `type: "spot"`、`innerAngle` 和 `outerAngle`。Blockbench 的 `lattice.lights` 使用 `type: "spot"`、`inner_angle` 和 `outer_angle`，朝向由 Locator 和骨骼提供。函数遮罩通过 Java API 设置。
 
-用 `scripts/run-headless-client.sh -PlatticeFilm=spotlight -PlatticeRendererMods=false -PlatticeClientDirectory=run/spotlight` 录制[演示影片](film-capture.md)。
+用 `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)` 录制[演示影片](film-capture.md)。
 
 ![两盏追光灯、花形投影和环形体积光](images/world-lights/aperture.jpg)
 
 ### 遮罩超出容量时
 
-渲染器先按收集顺序为每盏可见灯预留 5 个纹素，再按同样的顺序写入能完整装下的遮罩。放不下的遮罩只在当前视图中跳过，灯的强度、方向、锥角和散射参数仍然有效。后面的小遮罩仍可利用剩余空间。若连灯记录都放不下，则只保留前面能写完整的记录。
+渲染器先按收集顺序为每盏可见灯预留 6 个纹素，再按同样的顺序写入能完整装下的遮罩。放不下的遮罩只在当前视图中跳过，灯的强度、方向、锥角和散射参数仍然有效。后面的小遮罩仍可利用剩余空间。若连灯记录都放不下，则只保留前面能写完整的记录。
 
-例如，64³ 体积遮罩连同头部占 65,537 个纹素。只有一盏灯时，容量为 65,536 的设备显示原始球形体积光，容量达到 65,542 时可完整显示遮罩。聚光灯丢失遮罩时恢复原始光锥。多辆车可以复用同一个 `LightMask` 实例来共享存储。
+例如，64³ 体积遮罩连同头部占 65,538 个纹素。只有一盏灯时，容量为 65,536 的设备显示原始球形体积光，容量达到 65,544 时可完整显示遮罩。聚光灯丢失遮罩时恢复原始光锥。多辆车可以复用同一个 `LightMask` 实例来共享存储。
 
-### 模型和车窗投影
+### 地形、模型和车窗投影
 
-聚光灯默认开启阴影。Java 使用 `.shadows(false)` 关闭，脚本和模型 JSON 使用 `"shadows": false`。每个视图按收集顺序为前四盏开启阴影且强度大于零的可见聚光灯分配 512×512 的阴影图。其余聚光灯照常照明和散射。
+聚光灯默认开启阴影。Java 使用 `.shadows(false)` 关闭，脚本和模型 JSON 使用 `"shadows": false`。每个视图按收集顺序为前六盏开启阴影且强度大于零的可见聚光灯分配 512×512 的阴影图。其余聚光灯照常照明和散射。
 
-模型从两侧投影，零厚度的单面也能挡光。每个采样点使用贴图和顶点的 alpha。透明区域透光，不透明区域遮光，半透明区域按 `1 − alpha` 透光。裁剪材质使用自己的 alpha 阈值。同一条光路最多计算最近两层半透明表面的透射率乘积，另存最近的不透明表面，所以玻璃后面的实墙仍能挡光。阴影会同时影响表面直射光和雾中的散射。
+模型从两侧投影，零厚度的单面也能挡光。每个采样点使用贴图和顶点的 alpha。透明区域透光，不透明区域遮光，半透明区域按 `1 − alpha` 透光。裁剪材质使用自己的 alpha 阈值。同一条光路最多计算最近两层半透明表面的透射率乘积，另存最近的不透明表面，所以玻璃后面的实墙仍能挡光。阴影同时作用于表面直射光、光束的散射和消光。
 
-下图的聚光灯没有设置遮罩。图案来自一张旋转的 `.bbmodel` 单面，灯从背面照射。用 `scripts/run-headless-client.sh -PlatticeFilm=rose -PlatticeRendererMods=false -PlatticeClientDirectory=run/rose` 录制。
+地形遮挡使用客户端已加载区块中可遮挡方块的遮挡形状。整块石头挡住整束光，台阶会按实际形状遮光，普通玻璃与草丛透光。阴影相机跟随灯口，镜头外的墙仍能挡光。启用 Iris 光影包时，模型和地形继续使用同一套聚光灯深度图。
+
+如果用两盏聚光灯分别表示落在表面的光斑和空气中的光束，请为两者都启用阴影。下面的雨夜实测仅切换两束近光的体积光阴影。上方的远光从矮墙上方通过。
+
+| 近光光束关闭阴影 | 近光光束开启阴影 |
+| --- | --- |
+| ![近光穿过矮墙](images/world-lights/shaft-off.jpg) | ![近光停在墙前，远光越过墙顶](images/world-lights/shaft-on.jpg) |
+
+聚光灯按场景原色提升暗部，压缩高亮度入射光，再按剩余亮度空间叠加。同一束强光下仍可分辨泥土和草的纹理。下图对比同一机位的旧版与当前渲染。
+
+| 场景 | 旧版 | 当前 |
+| --- | --- | --- |
+| 泥土，开启光影 | ![泥土上的高光泛白](images/world-lights/soil-before.jpg) | ![光斑内可见泥土纹理](images/world-lights/soil-after.jpg) |
+| 石墙，关闭光影 | ![光线穿墙照亮草地](images/world-lights/wall-before.jpg) | ![石墙挡住车灯](images/world-lights/wall-after.jpg) |
+
+以上车灯实测使用 [跨越](https://github.com/KuaYueTeam/KuaYue) DFH2（[资源许可](https://github.com/KuaYueTeam/KuaYue/blob/main/LICENSE-RESOURCES)）。开启光影的画面使用 Complementary Unbound r5.9.3。
+
+下图的聚光灯没有设置遮罩。图案来自一张旋转的 `.bbmodel` 单面，灯从背面照射。用 `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)` 录制。
 
 ![玫瑰窗的实心边框和两种透光率的花瓣](images/world-lights/rose.jpg)
 
@@ -95,7 +115,7 @@ WorldLightTarget light = scene.add(new WorldLightTarget(
 SceneModels models = SceneModels.open(level);
 SceneModels.Entry mount = models.add(scene, new Vec3(10, 64, 10));
 
-light.moveBy(2, 0, 0);                      // 在父 scene 坐标中移动单灯
+light.moveBy(2, 0, 0);                      // 在光源节点的局部坐标中移动单灯
 light.position(new Vec3(0, 4, 0));          // 设置单灯局部位置
 scene.transform(new Matrix4f().translation(3, 0, 0).rotateY(0.5f));
 mount.position(new Vec3(20, 64, 10));        // 移动整个世界挂载点
@@ -107,6 +127,7 @@ models.close();                           // 关闭挂载、scene 和全部子�
 
 这些 API 均在客户端渲染线程调用。`WorldDisplayScene` 和 `WorldLightTarget` 位于
 `cn.kycraft.lattice.rendering.models.mc.scene.display`；`SceneModels` 位于 `cn.kycraft.lattice.scene`。
+`light.position(...)` 和 `light.moveBy(...)` 编辑应用节点自身变换前的光源位置。节点使用默认的单位变换时，这些坐标轴与父 scene 的坐标轴一致。
 `mount.follow(host)` 可复用 `SceneHost` 跟随移动物体，每个相机只采样当前 pose，不推进场景时间。
 场景关闭、节点移除或宿主消失时，由挂载的生命周期清理光源。隐藏会移除渲染实例，再次显示时重新挂载。
 
@@ -124,6 +145,10 @@ models.close();                           // 关闭挂载、scene 和全部子�
 | `rotation(yaw, pitch)` | 度数，零角度面朝 +Z，pitch +90 向下；矩形宽度轴随 yaw 旋转 |
 | `twoSided(true)` | 矩形两面发光，默认单面；不创建可见的灯具模型 |
 | `medium(density, anisotropy)` | 聚光灯和体积光的非负散射/消光系数。各向异性范围 -0.9–0.9 |
+| `rainDensity(value)` | 世界降雨强度达到 1 时的介质密度，默认与 `medium` 设置的密度相同。降雨强度只影响空气散射和消光 |
+| `gaussianBeam(true)` | 聚光灯光斑和光柱从轴线向外按高斯曲线衰减，灯口附近的散射使用 5 方块的平滑半径 |
+| `baseRadius(radius)` | 聚光灯灯口半径（方块），默认 0（锥点）。设为灯罩半径把光锥变成截头锥体，纯 ALU 计算，无 3D 遮罩开销与体素欠采样 |
+| `surfaceLighting(bool)` | 是否照亮表面，默认 true。设为 false 只保留体积散射，避免 HDR 显示器上光柱过曝周围表面 |
 
 `LightSource` 为不可变值，更新时整体替换，避免 tick 和渲染读到一半修改的数据：
 
@@ -150,11 +175,12 @@ shader 文件位于 `assets/lattice/shaders/core/lighting/world_lights.{json,vsh
 
 这是基于场景深度的动态光照：能影响写入该深度的原版方块和 Lattice 模型，并从相邻深度重建法线。
 表面颜色近似材质反照率，没有独立 PBR 材质通道或间接反弹。缺少独立深度和法线的透明表面不能单独受光。
-聚光灯的投影源包括 Lattice 模型和接入阴影管线的缓存方块网格。原版静态区块可以接收投影，暂不作为投影源。启用 Iris 光影包时跳过这套阴影图。
+每盏投影灯从灯口附近向外搜索地形，只访问已加载区块。搜索范围按区段对齐，最大边长 1,024 格。每帧每盏灯最多检查 65,536 个方块、提交 8,192 个遮挡盒。超出预算时，近处的遮挡物优先。
 这些光源不修改原版方块光照值，不影响刷怪或游戏逻辑。开启 shader pack 时，其深度及色彩约定需要单独验证。
 
-体积光默认在球形介质内进行 48 步积分，包含平滑密度、消光和 Henyey–Greenstein 相函数；
+体积光默认以 24 步、半分辨率在球形介质内积分，包含平滑密度、消光和 Henyey–Greenstein 相函数；
 积分范围由当前视线的场景深度截断，支持相机位于介质内部。它不是 billboard。
+步进样本按像素用交错梯度噪声做分层抖动，样本始终落在裁剪区间内，较少的步数也能保持平滑。带 3D 遮罩的体积光先把视线裁剪到非零体素的紧致包围盒，稀疏遮罩可跳过绝大部分空步。
 多个体积的散射近似相加、光学厚度相加，没有完整求解重叠介质之间的多次散射。
 面光源使用 16 个采样点。可见光源达到 8 盏或存在密度大于零的体积光时，渲染器尝试按 64×64 像素分块，保留每块内的光源顺序。
 点光源、聚光灯和体积光按球体的投影轮廓计算分块范围。聚光灯在积分前还会把视线裁到外锥的包围棱锥。面光源分别投影变换后的两条半轴，再沿各裁剪坐标轴计入作用距离。
@@ -168,7 +194,7 @@ WorldLights.setVolumeQuality(new WorldLights.VolumeQuality(24, true));
 
 该设置影响所有视图。第一个参数为每条光线的积分步数（1 到 128），第二个参数开启半宽、半高的散射缓冲区。
 合成时根据深度过滤相邻样本，边缘没有可用样本时重新积分。表面照明始终保持全分辨率。
-较少步数和半分辨率可能使细节变软。传入 `new WorldLights.VolumeQuality(48, false)` 恢复默认值。
+较少步数和半分辨率可能使细节变软。默认值即 `new WorldLights.VolumeQuality(24, true)`；需要完整质量时传入 `new WorldLights.VolumeQuality(48, false)`。
 验证时可在下面的客户端命令中加 `-PlatticeTestHalfVolume=true` 启用示例配置。
 
 ## Demo 和验证

@@ -101,7 +101,9 @@ public final class UmlPreviewSource implements MinecraftModelSource {
                 if (!gpu.prepareDraw(pass, type)) continue;
                 gpu.drawPreparedBuffer(pass, context.pose().last(), type, context.modelView(), context.projection(),
                         0, instance.getAmbientLightEnhancement(), OitRenderer.NORMAL);
-                if (shadows != null && !iris) shadows.record(gpu, context.pose().last(), pass);
+                if (shadows == null) continue;
+                if (iris && !gpu.prepareDraw(pass, Types.TYPES[pass.ordinal()])) continue;
+                shadows.record(gpu, context.pose().last(), pass);
             }
         })));
     }

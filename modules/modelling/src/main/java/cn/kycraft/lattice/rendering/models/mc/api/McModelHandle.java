@@ -2,6 +2,7 @@ package cn.kycraft.lattice.rendering.models.mc.api;
 
 import cn.kycraft.lattice.rendering.models.mc.backend.schedule.ModelRenderScheduler;
 import cn.kycraft.lattice.rendering.models.mc.backend.schedule.RenderScheduleMode;
+import cn.kycraft.lattice.rendering.models.mc.component.ModelComponentsHolder;
 import cn.kycraft.lattice.rendering.models.mc.dynamic.fsm.FsmAnimatedModel;
 import cn.kycraft.lattice.rendering.models.mc.dynamic.physics.MinecraftRagdollConfig;
 import cn.kycraft.lattice.rendering.models.mc.dynamic.physics.MinecraftRagdollRuntime;
@@ -122,6 +123,22 @@ public final class McModelHandle {
                 McModelHandle::globalPipeline);
         if (pos != null) handle.setPos(pos);
         return handle;
+    }
+
+    /**
+     * Creates a display-only handle for explicit vanilla draws. Each mount, including after a
+     * resource reload, skips the model's world lights and particle emitters.
+     *
+     * @param modelLoc model resource location
+     * @param modelName internal entry for an MMD model, otherwise null
+     * @param instanceLoc owner identifier reserved for this preview, distinct from world instances
+     * @return an unmounted handle scheduled for the vanilla renderer
+     */
+    public static McModelHandle ofPreview(ResourceLocation modelLoc, @Nullable String modelName,
+                                           ResourceLocation instanceLoc) {
+        return new McModelHandle(modelLoc, modelName, instanceLoc,
+                pose -> LatticeModelPipelines.createAndBind(modelLoc, instanceLoc, modelName, pose, ModelComponentsHolder.PREVIEW),
+                McModelHandle::globalPipeline).scheduleVanillaRenderer();
     }
 
     /**

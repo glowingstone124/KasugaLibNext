@@ -82,7 +82,7 @@ description='''${mod_description}'''
     # Optional field describing why the dependency is required or why it is incompatible
     # reason="..."
     # The version range of the dependency
-    versionRange="[${neo_version},)" #mandatory
+    versionRange="${neo_version_range}" #mandatory
     # An ordering relationship for the dependency.
     # BEFORE - This mod is loaded BEFORE the dependency
     # AFTER - This mod is loaded AFTER the dependency
@@ -96,6 +96,16 @@ description='''${mod_description}'''
     type="required"
     # This version range declares a minimum of the current minecraft version up to but not including the next major version
     versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+# Create integration is optional: Lattice loads without Create, and the Create mixin config is
+# gated by requiredMods=["create"]. If Create is present, enforce the compatible API range.
+[[dependencies.${mod_id}]]
+    modId="create"
+    type="optional"
+    reason="Optional Create integration; Lattice loads without Create."
+    versionRange="${create_version_range}"
     ordering="NONE"
     side="BOTH"
 

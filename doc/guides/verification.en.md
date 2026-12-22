@@ -16,7 +16,7 @@ A standalone JVM checks missing-Create Mixin skipping, curve API selection and a
 ```sh
 ./gradlew :modules:modelling:modelUnitTest
 ./gradlew :modules:formula:test
-./gradlew :modules:shader-graal:check :modules:shader-graal:assemble :modules:shader:test
+./gradlew :modules:shader-v8:check :modules:shader-v8:assemble :modules:shader:test
 ./gradlew renderingReleaseCheck
 ```
 
@@ -24,9 +24,9 @@ A standalone JVM checks missing-Create Mixin skipping, curve API selection and a
 When CMake is configured for the current platform, the Box3D native tests are included; without native build capability the matching tags are excluded.
 Local PMX/glTF asset tests also depend on a local fixture, so a skipped result for a missing optional asset cannot count as real-asset verification.
 
-`shader-graal:check` runs real GraalJS on a plain Java 21 JVM. It compares scripted and Java-built IR, GLSL, JSON, and parameter schemas, and checks diagnostics, access restrictions, statement limits, and context isolation without starting Minecraft.
+`shader-v8:check` runs JavaScript on V8 via Javet on Java 21. It compares scripted and Java-built IR, GLSL, JSON, and parameter schemas, and checks diagnostics, access restrictions, execution timeouts, and runtime isolation without starting Minecraft.
 
-`renderingReleaseCheck` covers Gradle plugin tests, shader tests/assemble, shader-graal check/assemble, render-core/render-opengl assemble, the modelling JVM tests, contentTesting compilation and the jar/source/javadoc artifacts, plus library assemble.
+`renderingReleaseCheck` covers Gradle plugin tests, shader tests/assemble, shader-v8 check/assemble, render-core/render-opengl assemble, the modelling JVM tests, contentTesting compilation and the jar/source/javadoc artifacts, plus library assemble.
 That task is not the same as running a real Minecraft world or running every standalone GL regression.
 
 ## Animation logic benchmarks
@@ -39,6 +39,37 @@ That task is not the same as running a real Minecraft world or running every sta
 `ModelPoseTargetBenchmark` measures time percentiles and allocations for one render sample and write. It covers empty, one-bone and two-bone poses, plus a mix of clears, holds, interpolation and bone-set changes. Inputs are precomputed, so measurements exclude clip evaluation and drawing.
 `StateMachineBenchmark` runs ticks and events with 0 or 32 persistent variables.
 Compare time and allocation per operation in `modules/modelling/build/reports/jmh/results.json`.
+
+## Transform conversion and reuse
+
+Allocate one set of destinations per worker before the loop. Consume each result before the next write.
+Use `PendingTransform` for translation, rotation and signed scale (TRS), or `AffineDecomposition` to retain shear.
+`setFromTransform` rejects relative shear above 1e-6. For an independent snapshot use `fromTransform` or `from`.
+The tick loop already reuses the local transform and applies limits through `process`. The first conversion or rotation initializes per-thread scratch space.
+
+```java
+PendingTransform pose = new PendingTransform();
+AffineDecomposition factors = new AffineDecomposition();
+Transform output = new Transform();
+
+for (Transform input : frames) {
+    if (allowShear) {
+        factors.set(input.transform()).toTransform(output);
+    } else {
+        pose.setFromTransform(input).toTransform(output);
+    }
+    consume(output);
+}
+```
+
+```sh
+./gradlew :modules:modelling:modelBench '-PlatticeBenchmark=.*TransformConversionBenchmark.*'
+```
+
+Compare `gc.alloc.rate.norm` (B/op) and mean time (ns/op) in `modules/modelling/build/reports/jmh/results.json`.
+Methods ending in `Reuse` overwrite existing objects. `process` applies a prepared pose to an existing local transform.
+`regular` uses positive nonuniform scales. `mixed` adds reflections, collapsed axes and XYZ poles, with shear in the affine stream.
+Each worker cycles through 1,024 precomputed inputs. Round trips also rebuild the normal matrix.
 
 ## ByteBuffer and upload preparation
 
@@ -104,7 +135,7 @@ A Quick Play save must already exist under `saves/` in the isolated directory; u
 | Cameras, shared timeline and windows | [Camera Animation](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.output.camera.CameraAnimationPlayer), [multi-camera](https://lib.kycraft.cn/en/docs/reference/README) |
 | Alpha/OIT submit order and debug buffers | [Alpha/OIT](https://lib.kycraft.cn/en/docs/reference/README) |
 | World UI free cursor, text, scrolling, and dragging | [World UI Input](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.models.mc.backend.ui.WorldUiInputRouter) |
-| GraalJS shader generation, world pixels, and parameter editor | [Shader DSL](shader-dsl.md), `-PlatticeTestGraalShader=true`; check `debug/graal-shader/report.json` |
+| V8 shader generation, world pixels, and parameter editor | [Shader DSL](shader-dsl.md), `-PlatticeTestV8Shader=true`; check `debug/v8-shader/report.json` |
 | Multi-layer sky and a single cloud | [Volumetric clouds](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.cloud.SkyCloudSettings) |
 
 ## Recording The Verification Scope

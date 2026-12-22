@@ -7,7 +7,7 @@ import cn.kycraft.lattice.rendering.models.mc.backend.RenderState;
 import cn.kycraft.lattice.rendering.models.mc.java_and_bedrock.IdentifierHelper;
 import cn.kycraft.lattice.rendering.models.mc.java_and_bedrock.data.MCTexture;
 import cn.kycraft.lattice.rendering.models.mc.java_and_bedrock.data.MCTextureData;
-import cn.kycraft.lattice.rendering.models.mc.source.texture.LatticeTextureManager;
+import cn.kycraft.lattice.rendering.models.mc.source.texture.CombinedTextureManager;
 import cn.kycraft.lattice.rendering.models.uml.loaders.MaterialSetBuilder;
 import cn.kycraft.lattice.rendering.models.uml.loaders.ModelLoader;
 import cn.kycraft.lattice.rendering.models.uml.loaders.sources.SourceManager;
@@ -44,28 +44,64 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Loads Blockbench's native .bbmodel JSON format into the UML model structure. */
+import static cn.kycraft.lattice.rendering.models.mc.typo.bbmodel.BbModelFaceMaterials.MISSING_TEXTURE;
+
+/**
+ * Loads native Blockbench {@code .bbmodel} JSON into the UML model structure.
+ * The textured loader uses the Minecraft client's texture services and reuses
+ * a material builder; do not run concurrent loads on one loader instance.
+ */
 public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocation, Integer> {
-    private static final int MISSING_TEXTURE = -1;
     private final String name;
     private final MaterialSetBuilder<Integer> materialSetBuilder;
     private final HashMap<SourceType, HashMap<String, SourceManager<?>>> sidedSources;
 
+    /**
+     * Creates a textured loader with its own material builder.
+     *
+     * @param name loader name
+     */
     public KsgBbModelLoader(String name) {
         this.name = name;
         this.materialSetBuilder = new MaterialSetBuilder<>(this);
         this.sidedSources = new HashMap<>();
     }
 
+    /**
+     * Decodes model geometry and textures for rendering with the client texture services.
+     *
+     * <p>Embedded image data and resource sprite paths use the client texture manager. Model
+     * UVs are normalized using the declared UV canvas, not the decoded image size. A face
+     * without a resolvable texture index uses a white fallback material.
+     *
+     * <p>Faces on mixed-alpha sheets whose UV bounds contain only solid texels and holes use
+     * the depth-writing cutout pass. Faces that may sample partial alpha keep blending.
+     *
+     * <p>For textures with {@code render_mode} set to {@code emissive}, alpha zero is a cutout.
+     * Alpha 1 through 255 gives solid coverage and an emission strength of {@code (255 - alpha) / 255}.
+     *
+     * @param identifier resource key to use for the model
+     * @param input complete Blockbench model JSON
+     * @return an immutable map containing one model under the supplied identifier
+     * @throws IllegalArgumentException if model parsing fails
+     */
     @Override
     public Map<ResourceLocation, Model> load(ResourceLocation identifier, String input) {
         BbModelDefinition definition = parse(identifier, input);
-        Map<Integer, Material> materials = buildMaterials(identifier, definition);
-        Model model = buildSkeletonAndGeometry(definition, materials, materialSetBuilder.endMaterialSet());
+        BbModelFaceMaterials materials = buildMaterials(identifier, definition);
+        Model model = buildSkeletonAndGeometry(definition, materials, materials.finish(materialSetBuilder));
         return Map.of(identifier, model);
     }
 
-    /** Uses the rendering loader's geometry, bind pose and clips without decoding images or accessing an atlas. */
+    /**
+     * Builds geometry, bind pose, clips and model components using placeholder materials. Does not
+     * decode images or access the client texture manager or atlas.
+     *
+     * @param identifier resource key included in parse errors
+     * @param input complete Blockbench model JSON
+     * @return a model with placeholder materials and raw pixel UVs, not suitable for textured rendering
+     * @throws IllegalArgumentException if model parsing fails
+     */
     public static Model loadGeometry(ResourceLocation identifier, String input) {
         BbModelDefinition definition = parse(identifier, input);
         Material placeholder = new Material(new Texture[0], null);
@@ -94,6 +130,11 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
      */
     static Model buildSkeletonAndGeometry(BbModelDefinition definition, Map<Integer, Material> materials,
                                           MaterialSet materialSet) {
+        return buildSkeletonAndGeometry(definition, new BbModelFaceMaterials(materials), materialSet);
+    }
+
+    static Model buildSkeletonAndGeometry(BbModelDefinition definition, BbModelFaceMaterials materials,
+                                          MaterialSet materialSet) {
         List<Vertex> vertices = new ArrayList<>();
         List<Mesh> meshes = new ArrayList<>();
         var components = cn.kycraft.lattice.rendering.models.mc.component.ModelComponents.parse(definition.components());
@@ -103,7 +144,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
 
         if (definition.outliner().isEmpty()) {
             for (BbModelDefinition.Element element : definition.elements().values()) {
-                appendElement(element, BlockBenchTransform.IDENTITY, true, definition, materials, root, vertices, meshes);
+                appendElement(element, BlockBenchTransform.IDENTITY, true, materials, root, vertices, meshes);
             }
         } else {
             // Pass 1: resolve each group's pivot in Blockbench pixels — explicit origin, else the average
@@ -189,18 +230,19 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
                 parent.setChildren(children.toArray(new Bone[0])));
     }
 
-    private Map<Integer, Material> buildMaterials(ResourceLocation identifier, BbModelDefinition definition) {
-        Map<Integer, Material> result = new HashMap<>();
+    private BbModelFaceMaterials buildMaterials(ResourceLocation identifier, BbModelDefinition definition) {
+        BbModelFaceMaterials result = new BbModelFaceMaterials(new HashMap<>());
         for (BbModelDefinition.Texture texture : definition.textures()) {
             int textureReference = textureReference(texture);
             BufferedImage image = textureImage(identifier, texture);
-            MCTexture modelTexture = createTexture(identifier, texture, definition, image);
-            materialSetBuilder.registerTexture(textureReference, modelTexture)
-                    .useTexture(textureReference)
-                    .setMaterialData(BbModelMaterialData.from(image))
-                    .addSpriteBuildingFunc((builder, sprites, material) -> sprites.textureId(textureReference).endSprite())
-                    .endMaterial(textureReference);
-            result.put(textureReference, materialSetBuilder.getNamedMaterial(textureReference));
+            BufferedImage specular = null;
+            if (texture.emissive() && image != null) {
+                BbModelMaterialData.EmissiveMaps maps = BbModelMaterialData.splitEmission(image);
+                image = maps.albedo();
+                specular = maps.specular();
+            }
+            MCTexture modelTexture = createTexture(identifier, texture, definition, image, specular);
+            result.add(textureReference, modelTexture, image, materialSetBuilder);
         }
         if (definition.textures().isEmpty()) {
             LogUtils.getLogger().warn("Blockbench model {} declares no textures; faces fall back to default white material",
@@ -220,18 +262,8 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
         MCTexture defaultTexture = new MCTexture("default_white",
                 () -> new net.minecraft.client.resources.model.Material(RenderState.KSG_LAYER_0, defaultTextureId),
                 16, 16, new MCTextureData(defaultSource, Constants.TEXTURE_BASIC, true));
-        materialSetBuilder.registerTexture(MISSING_TEXTURE, defaultTexture)
-                .useTexture(MISSING_TEXTURE)
-                .setMaterialData(BbModelMaterialData.from(defaultImage))
-                .addSpriteBuildingFunc((builder, sprites, m) -> sprites.textureId(MISSING_TEXTURE).endSprite())
-                .endMaterial(MISSING_TEXTURE);
-        result.put(MISSING_TEXTURE, materialSetBuilder.getNamedMaterial(MISSING_TEXTURE));
+        result.add(MISSING_TEXTURE, defaultTexture, defaultImage, materialSetBuilder);
         return result;
-    }
-
-    private static @Nullable Material resolveMaterial(Map<Integer, Material> materials, int textureIndex) {
-        Material material = materials.get(textureIndex);
-        return material != null ? material : materials.get(MISSING_TEXTURE);
     }
 
     static int textureReference(BbModelDefinition.Texture texture) {
@@ -240,19 +272,21 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
     }
 
     private MCTexture createTexture(ResourceLocation modelIdentifier, BbModelDefinition.Texture texture,
-                                    BbModelDefinition definition, @Nullable BufferedImage image) {
-        LatticeTextureManager textureManager = Constants.TEXTURE_BASIC;
+                                    BbModelDefinition definition, @Nullable BufferedImage image,
+                                    @Nullable BufferedImage specular) {
+        CombinedTextureManager textureManager = Constants.TEXTURE_BASIC;
         Object sourceIdentifier;
         ResourceLocation textureIdentifier;
         int[] canvas = uvCanvas(texture, definition);
-        if (texture.source().startsWith("data:image/")) {
+        if (specular != null || texture.source().startsWith("data:image/")) {
             textureIdentifier = embeddedTextureLocation(modelIdentifier, texture.index());
             sourceIdentifier = Pair.of(textureIdentifier, image);
         } else {
             textureIdentifier = resolveTextureLocation(modelIdentifier, texture.source(), texture.name());
             sourceIdentifier = textureIdentifier;
         }
-        textureManager.load(sourceIdentifier);
+        // Keep all atlas layers on the same sprite key, including model-local variants of shared images.
+        textureManager.load(sourceIdentifier, null, specular == null ? null : Pair.of(textureIdentifier, specular));
         net.minecraft.client.resources.model.Material material =
                 new net.minecraft.client.resources.model.Material(RenderState.KSG_LAYER_0, textureIdentifier);
         // The MCTexture size is the divisor normalizePixelUv() uses, so it must be the UV canvas — never the
@@ -302,14 +336,14 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
      * nearest named ancestor's pivot in Blockbench pixels, used for the relative bind offset.
      */
     private static void appendOutline(BbModelDefinition.OutlineNode node, BlockBenchTransform parentTransform, boolean parentVisible,
-                               BbModelDefinition definition, Map<Integer, Material> materials,
+                               BbModelDefinition definition, BbModelFaceMaterials materials,
                                Map<BbModelDefinition.GroupNode, Vector3f> pivots, Bone bindTarget,
                                Vector3f parentBonePivotPx, @Nullable BlockBenchTransform parentBoneTransform,
                                List<Bone> bones, List<Vertex> vertices, List<Mesh> meshes) {
         if (node instanceof BbModelDefinition.ElementNode elementNode) {
             BbModelDefinition.Element element = definition.elements().get(elementNode.elementId());
             if (element != null) {
-                appendElement(element, parentTransform, parentVisible, definition, materials, bindTarget, vertices, meshes);
+                appendElement(element, parentTransform, parentVisible, materials, bindTarget, vertices, meshes);
             }
             return;
         }
@@ -347,7 +381,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
     }
 
     private static void appendElement(BbModelDefinition.Element element, BlockBenchTransform parentTransform, boolean parentVisible,
-                               BbModelDefinition definition, Map<Integer, Material> materials, Bone bindTarget,
+                               BbModelFaceMaterials materials, Bone bindTarget,
                                List<Vertex> vertices, List<Mesh> meshes) {
         if (!parentVisible || !element.visible()) return;
         boolean mesh = "mesh".equals(element.type());
@@ -357,46 +391,44 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
                 ? parentTransform.child(element.origin(), QuaternionHelper.fromXYZDegrees(element.rotation()))
                 : parentTransform.child(element.origin(), element.rotation());
         if (mesh) {
-            appendMeshElement(element, transform, definition, materials, bindTarget, vertices, meshes);
+            appendMeshElement(element, transform, materials, bindTarget, vertices, meshes);
         } else {
-            appendCubeElement(element, transform, definition, materials, bindTarget, vertices, meshes);
+            appendCubeElement(element, transform, materials, bindTarget, vertices, meshes);
         }
     }
 
-    private static void appendCubeElement(BbModelDefinition.Element element, BlockBenchTransform transform, BbModelDefinition definition,
-                                   Map<Integer, Material> materials, Bone bindTarget, List<Vertex> vertices, List<Mesh> meshes) {
+    private static void appendCubeElement(BbModelDefinition.Element element, BlockBenchTransform transform,
+                                   BbModelFaceMaterials materials, Bone bindTarget, List<Vertex> vertices, List<Mesh> meshes) {
         Vector3f from = new Vector3f(element.from()).sub(element.origin()).mul(1.0f / 16.0f);
         Vector3f to = new Vector3f(element.to()).sub(element.origin()).mul(1.0f / 16.0f);
         for (Map.Entry<cn.kycraft.lattice.rendering.models.mc.util.Direction, BbModelDefinition.Face> entry : element.cubeFaces().entrySet()) {
-            Material material = resolveMaterial(materials, entry.getValue().texture());
-            if (material == null) continue;
             Vector3f[] positions = cubeFacePositions(entry.getKey(), from, to);
             Vector2f[] uvs = rectangularUvs(entry.getValue().uv(), entry.getValue().rotation());
-            appendFace(positions, uvs, transform, material, bindTarget, vertices, meshes);
+            Material material = materials.resolve(entry.getValue().texture(), uvs);
+            if (material != null) appendFace(positions, uvs, transform, material, bindTarget, vertices, meshes);
         }
     }
 
-    private static void appendMeshElement(BbModelDefinition.Element element, BlockBenchTransform transform, BbModelDefinition definition,
-                                   Map<Integer, Material> materials, Bone bindTarget, List<Vertex> vertices, List<Mesh> meshes) {
+    private static void appendMeshElement(BbModelDefinition.Element element, BlockBenchTransform transform,
+                                   BbModelFaceMaterials materials, Bone bindTarget, List<Vertex> vertices, List<Mesh> meshes) {
         for (BbModelDefinition.MeshFace face : element.meshFaces()) {
-            Material material = resolveMaterial(materials, face.texture());
-            if (material == null || face.vertices().size() < 3) continue;
+            if (face.vertices().size() < 3) continue;
             List<String> names = face.vertices();
             if (names.size() <= 4) {
                 appendMeshFace(element, sortMeshFaceVertices(element.vertices(), names),
-                        transform, definition, face, material, bindTarget, vertices, meshes);
+                        transform, face, materials, bindTarget, vertices, meshes);
                 continue;
             }
             for (int index = 1; index < names.size() - 1; index++) {
                 appendMeshFace(element, List.of(names.get(0), names.get(index), names.get(index + 1)),
-                        transform, definition, face, material, bindTarget, vertices, meshes);
+                        transform, face, materials, bindTarget, vertices, meshes);
             }
         }
     }
 
     private static void appendMeshFace(BbModelDefinition.Element element, List<String> names,
-                                BlockBenchTransform transform, BbModelDefinition definition,
-                                BbModelDefinition.MeshFace face, Material material, Bone bindTarget,
+                                BlockBenchTransform transform, BbModelDefinition.MeshFace face,
+                                BbModelFaceMaterials materials, Bone bindTarget,
                                 List<Vertex> vertices, List<Mesh> meshes) {
         Vector3f[] positions = new Vector3f[names.size()];
         Vector2f[] uvs = new Vector2f[names.size()];
@@ -409,7 +441,8 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             // Kept in Blockbench pixels; appendFace() normalizes them by the material's UV canvas.
             uvs[index] = new Vector2f(uv);
         }
-        appendFace(positions, uvs, transform, material, bindTarget, vertices, meshes);
+        Material material = materials.resolve(face.texture(), uvs);
+        if (material != null) appendFace(positions, uvs, transform, material, bindTarget, vertices, meshes);
     }
 
     static List<String> sortMeshFaceVertices(Map<String, Vector3f> vertices, List<String> names) {
@@ -577,9 +610,37 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
         return value > 0 ? value : fallback;
     }
 
+    /**
+     * Returns the mutable material builder shared by loads on this instance.
+     *
+     * @return the same builder on each call; not an independent material snapshot
+     */
     @Override public MaterialSetBuilder<Integer> materialSetBuilder() { return materialSetBuilder; }
+    /**
+     * Returns the loader name supplied at construction.
+     *
+     * @return this loader's name
+     */
     @Override public String getName() { return name; }
+    /**
+     * Checks the Java input type without parsing the model.
+     *
+     * @param input candidate model input
+     * @return true if the value is a string, even if it is not valid model JSON
+     */
     @Override public boolean isValidInput(Object input) { return input instanceof String; }
+    /**
+     * Returns the live source-manager registry used by this loader.
+     *
+     * @return mutable registry keyed first by source type, then by manager name
+     */
     @Override public HashMap<SourceType, HashMap<String, SourceManager<?>>> getSidedSources() { return sidedSources; }
+    /**
+     * Looks up an already registered texture without decoding or loading an image.
+     *
+     * @param textureIdentifier integer material-builder key; nonnegative keys are model texture indices
+     * @return registered texture, or null if the builder has no entry for the key
+     * @throws ClassCastException if a non-null key is not an integer
+     */
     @Override public Texture loadTexture(Object textureIdentifier) { return materialSetBuilder.getTexture((Integer) textureIdentifier); }
 }

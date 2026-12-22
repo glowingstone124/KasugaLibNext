@@ -33,7 +33,7 @@
 | `modules/library` | `zxing:core:3.5.3`、Micronaut `4.9.10`、CC:Tweaked `1.116.1`、Create 生态依赖 | `shadowJar`（`-all`）聚合各子模块与 `jgltf`、`caliko`、`zxing`、`formula`、`shader` 等（注意 `jgrapht-core` 声明在 `modules/core` 而非 `modules/library` 的 `shadowLibrary` 中） |
 | `modules/generator` | `javaparser-core:3.27.1`、`javaparser-symbol-solver-core:3.27.1` | 仅构建期代码生成使用 |
 | `modules/resource-compiler` | `night-config:toml:3.6.7`、`gson:2.10.1` | 仅构建期 `compileResources` 使用 |
-| `modules/shader-graal` | `graalvm.polyglot` / `js-language` / `truffle-runtime` `24.1.2` | 可选模块；无需启动 Minecraft 即可在 JVM 验证 |
+| `modules/shader-v8` | `javet` / `javet-v8-<os>-<arch>` `5.0.1` | 可选 JavaScript 前端；Java 21 搭配对应平台的 V8 原生库即可验证，无需启动 Minecraft |
 | `external/slp/graalpy` | `polyglot` / `python-language` / `truffle-runtime` `24.1.2`，加 `python-isolate-<os>-<arch>` | 可选 Python 引擎后端；运行 Python 3.11.7（GraalVM Interpreted 模式），无需启动 Minecraft 即可在 JVM 验证 |
 
 ## 可选模组与适配兼容矩阵
@@ -47,7 +47,7 @@
 | Iris / Sodium | 本地编译依赖：Iris `1.8.14-beta.1`、Sodium `0.8.14-beta.2`（Minecraft 1.21.1） | 历史记录包含 Iris `1.8.12` + Sodium `0.6.13` 的 BSL 8.2.04 冒烟、多机位与 OIT 验证；加权 OIT 也曾在 Iris `1.8.14-beta.1` 上验证排序回退 | `modules/iris-compat`、[模型材质 Alpha 渲染](https://lib.kycraft.cn/docs/reference/README)、[换装基线](wardrobe-benchmarks.md) |
 | Sable / Aeronautics | 仅 `compileOnly` 依赖 `sable-companion-common-1.21.1:1.6.0` | macOS ARM64 上与官方 Sable `2.0.6`、航空学 `1.3.2`、Companion `1.6.0`、NeoForge `21.1.228`、Create `6.0.10-280`、Flywheel `1.0.6` 完成实机验收 | `modules/create`、[Sable 场景宿主](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.create.client.model.SableSceneHosts) |
 | Voxy | 可选客户端集成 | NeoForge `21.1.228`、Sodium `0.6.13`、Voxy NeoForge `0.6.0`、Forgified Fabric API `0.116.7+2.2.0`（要求 NeoForge >= `21.1.217`） | [模型碰撞与远景](../guides/world-model-collision-and-lod.md) |
-| LDLib2 | `external/uip/ldlib/gradle.properties` 声明 `ldlib2_version=2.2.44` 与 `neo_version=21.1.268`（模板范围 `[2.2.44,)`） | `runClientDemo` / `runClientWorldDemo` / `runClientModelDemo` 均针对 `ldlib2-neoforge-1.21.1:2.2.44:all` 运行 | `external/uip/ldlib`、[蓝图与世界显示](../guides/world-display.md) |
+| LDLib2 | `external/uip/ldlib/gradle.properties` 声明 `ldlib2_version=2.2.44` 与 `neo_version=21.1.268`（模板范围 `[2.2.44,)`） | 适配器 API 和普通模块测试保留在本仓库，交互式 demo 源码保存在 Lattice-Demos | `external/uip/ldlib`、[蓝图与世界显示](../guides/world-display.md) |
 | LDLib2 Compose | `ldlib2-compose-1.21.1:21.0.0.1:all`、Kotlin `2.1.20`、Compose `1.8.2` | 显式固定 `neoForge.version = '21.1.268'`（`neoforge.mods.toml` 要求 `lattice_ldlib2 [1.0.0,)` 与 `ldlib2_compose [21.0.0.1,)`） | `external/uip/ldlib-compose`、[世界空间 UI 输入](../explanation/world-ui-input.md) |
 | ModernUI | `modern-ui:eMf1VSQd`（`neoforge.mods.toml` 要求 `modernui [3.13.0.1,)`） | NeoForge `21.1.268`，仅客户端预览适配器 | `external/uip/modernui` |
 | Javet (`lattice_javet`) | `com.caoccao.javet:javet:5.0.1`、`httpcomponents:httpclient:4.5.13` | `JavetDownloader` 按系统拉取 `windows-x86_64`、`linux-x86_64/arm64`、`macos-x86_64/arm64` 原生库（不支持 Android） | `external/slp/javet` |

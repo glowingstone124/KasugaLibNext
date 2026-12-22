@@ -10,27 +10,38 @@ import org.joml.Vector3f;
 import org.joml.Vector3d;
 
 /**
- * Writes the shared five-vec4 light record used by the world-light shaders.
+ * Writes the shared six-vec4 light record used by the world-light shaders.
  *
  * <p>The slots contain camera-relative position/range, RGB/intensity, the first oriented
- * emitter axis/half-width, the second axis/half-height, and type/flags/medium settings.
+ * emitter axis/half-width, the second axis/half-height, type/flags/medium settings, and
+ * spot aperture, surface lighting flag, Gaussian profile flag and rain density.
+ * The aperture scales with the frame transform like the range.
  * Spots and masked volumes use the two axis slots for their oriented basis and cone slopes,
  * and the flag slot for a mask texel address. Camera subtraction precedes float conversion.</p>
  */
 public final class LightBuffer {
     /** Number of bytes in one packed light record. */
-    public static final int BYTES_PER_LIGHT = 5 * 4 * Float.BYTES;
+    public static final int BYTES_PER_LIGHT = 6 * 4 * Float.BYTES;
+    /** Number of RGBA32F texels in one packed light record. */
+    public static final int RECORD_TEXELS = BYTES_PER_LIGHT / 16;
 
     private LightBuffer() {}
 
     /** Reusable record-first allocation. Shader addresses are represented as exact floats. */
     public static final class Layout {
-        private static final int RECORD_TEXELS = BYTES_PER_LIGHT / 16;
         private final Map<LightMask, Integer> addresses = new LinkedHashMap<>();
         private int count;
         private int texels;
 
-        /** Reserve all possible records, then admit whole shared masks in collection order. */
+        /**
+         * Reserves light records in input order, then admits whole mask grids in that order.
+         * Reused mask instances take only one slot. A dropped mask leaves its light unmasked;
+         * if the records alone exceed capacity, trailing lights are omitted.
+         *
+         * @param lights ordered frames to pack
+         * @param maxTexels capacity in RGBA32F texels, clamped to the exact-address range
+         * @return required output bytes, excluding any tile suffix
+         */
         public int prepare(List<LightFrame> lights, int maxTexels) {
             addresses.clear();
             int limit = Math.clamp(maxTexels, 0, 1 << 24);
@@ -51,7 +62,15 @@ public final class LightBuffer {
         /** Actual mask storage, excluding dropped grids and duplicate references. */
         public int maskTexels() { return texels - count * RECORD_TEXELS; }
 
-        /** Write the prepared frame. Address zero retains the light's unmasked cone or sphere. */
+        /**
+         * Writes records followed by mask grids. Address zero retains the unmasked cone or sphere.
+         *
+         * @param output buffer positioned at the start of this texture-buffer slice, with enough bytes remaining
+         * @param lights the same ordered light list passed to the most recent preparation
+         * @param eyeX camera world-space X coordinate
+         * @param eyeY camera world-space Y coordinate
+         * @param eyeZ camera world-space Z coordinate
+         */
         public void write(ByteBuffer output, List<LightFrame> lights, double eyeX, double eyeY, double eyeZ) {
             for (int i = 0; i < count; i++) {
                 LightFrame frame = lights.get(i);
@@ -64,6 +83,7 @@ public final class LightBuffer {
 
     /**
      * Uses the exact packed cone basis, including mirrored axes, to project camera-relative geometry.
+     * The camera sits at the truncated cone's virtual apex when the record carries an aperture.
      *
      * @param data packed records from {@link #write}
      * @param index zero-based spot record index
@@ -74,8 +94,34 @@ public final class LightBuffer {
         Vector3f u = new Vector3f(start + 32, data);
         Vector3f v = new Vector3f(start + 48, data);
         Vector3f z = u.cross(v, new Vector3f()).mul(-Math.signum(data.getFloat(start + 60)));
+        float aperture = apexDistance(data, start);
         return new Matrix4f(u.x, v.x, z.x, 0, u.y, v.y, z.y, 0, u.z, v.z, z.z, 0, 0, 0, 0, 1)
-                .translate(-data.getFloat(start), -data.getFloat(start + 4), -data.getFloat(start + 8));
+                .translate(-(data.getFloat(start) + z.x * aperture),
+                        -(data.getFloat(start + 4) + z.y * aperture),
+                        -(data.getFloat(start + 8) + z.z * aperture));
+    }
+
+    /**
+     * Builds the square perspective projection paired with {@link #spotView}. The near
+     * plane starts at the lens and the far plane includes the scaled light range.
+     *
+     * @param data packed records from {@link #write}
+     * @param index zero-based spot record index
+     * @return projection from light space to clip space
+     */
+    public static Matrix4f spotProjection(ByteBuffer data, int index) {
+        int start = index * BYTES_PER_LIGHT;
+        float range = data.getFloat(start + 12);
+        float slope = Math.abs(data.getFloat(start + 60));
+        float aperture = apexDistance(data, start);
+        float near = Math.max(Math.min(.025f, range * .01f), aperture * .999f);
+        return new Matrix4f().perspective((float) (2 * Math.atan(slope)), 1, near, range + aperture);
+    }
+
+    // Traced backwards, the sides of the truncated cone meet one radius / slope behind the lens.
+    private static float apexDistance(ByteBuffer data, int start) {
+        float slope = Math.abs(data.getFloat(start + 60));
+        return slope > 1e-6f ? data.getFloat(start + 80) / slope : 0f;
     }
 
     /**
@@ -150,5 +196,8 @@ public final class LightBuffer {
         output.putFloat((float) axisV.x).putFloat((float) axisV.y).putFloat((float) axisV.z).putFloat(v);
         output.putFloat(light.type().ordinal()).putFloat(flags)
                 .putFloat(light.density()).putFloat(light.anisotropy());
+        output.putFloat((float) (light.baseRadius() * frame.rangeScale()))
+                .putFloat(light.surfaceLighting() ? 1f : 0f)
+                .putFloat(light.gaussianBeam() ? 1f : 0f).putFloat(light.rainDensity());
     }
 }

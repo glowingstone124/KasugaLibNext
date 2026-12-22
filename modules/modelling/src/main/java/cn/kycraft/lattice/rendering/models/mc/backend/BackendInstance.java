@@ -25,6 +25,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
@@ -221,7 +222,8 @@ public class BackendInstance implements AutoCloseable {
         if (part == null) return false;
         part.data.updateModel(false, updatePackedLighting);
         if (tbo != null) tbo.updateForVersion();
-        part.lastUsedBuffer = null;
+        part.vanillaCurrent = false;
+        part.irisCurrent = false;
         return true;
     }
 
@@ -260,16 +262,12 @@ public class BackendInstance implements AutoCloseable {
         prepareModel();
         RenderPart part = parts.get(pass);
         if (part == null) return false;
-        GLContext context = part.getContext();
-        IVertexBuffer buffer = part.getBuffer();
-        if (context == null || buffer == null) return false;
+        IVertexBuffer buffer = part.bufferFor(renderType);
         boolean uniformLighting = buffer == part.vanillaBuffer && RenderState.usesUniformLighting(renderType);
         part.data.updateForDraw(uniformLighting);
         if (tbo != null) tbo.updateForVersion();
-        buffer.updateGpuBuffer(part.data.getDirtyVertices(), part.lastUsedBuffer != buffer);
-        part.lastUsedBuffer = buffer;
-        part.data.getDirtyVertices().clear();
-        context.dispatchSkinning(part.data.getVertexCount());
+        part.upload(buffer);
+        part.contextFor(buffer).dispatchSkinning(part.data.getVertexCount());
         return true;
     }
 
@@ -287,13 +285,12 @@ public class BackendInstance implements AutoCloseable {
         RenderPart part = parts.get(pass);
         if (part == null) return;
 
-        GLContext context = part.getContext();
-        IVertexBuffer buffer = part.getBuffer();
-        if (context == null || buffer == null) return;
+        IVertexBuffer buffer = part.bufferFor(renderType);
+        GLContext context = part.contextFor(buffer);
 
         ShaderInstance shader = null;
         try {
-            if (!nativeOnly && isIrisEnabled()) {
+            if (buffer == part.irisBuffer) {
                 modelViewMatrix = matrixCache.set(modelViewMatrix).mul(pose.pose());
             }
             shader = context.enter(renderType, part.data.getMcMeshMode(),
@@ -405,61 +402,57 @@ public class BackendInstance implements AutoCloseable {
 
     private final class RenderPart implements AutoCloseable {
         private final FlatModelData data;
-        private IVertexBuffer lastUsedBuffer;
-        @Nullable
-        private final CpuSkinningContext cpuContext;
-        @Nullable
-        private final IrisGpuSkinningContext irisContext;
-        @Nullable
-        private final VanillaGpuSkinningContext vanillaContext;
+        private boolean vanillaCurrent;
+        private boolean irisCurrent;
+        private final VanillaVertexBuffer vanillaBuffer;
+        private final GLContext vanillaContext;
         @Nullable
         private final IVertexBuffer irisBuffer;
-        private final VanillaVertexBuffer vanillaBuffer;
+        @Nullable
+        private final GLContext irisContext;
         @Nullable
         private final TransformFeedbackProgram program;
 
         private RenderPart(FlatModelData data, Map<VertexFormatElement, Integer> bufOffsets) {
             this.data = data;
-            this.vanillaBuffer = new VanillaVertexBuffer(data, getFormat(false), 64);
-            if (cpuSkinning) {
-                this.program = null;
-                this.irisContext = null;
-                this.vanillaContext = null;
-                this.irisBuffer = !nativeOnly && IrisCompat.supportsModelRendering()
-                        ? IrisCompat.createVertexBuffer(data, getFormat(true), 10000, 64, executor) : null;
-                this.cpuContext = new CpuSkinningContext(this::getVertexBuffer, null);
+            vanillaBuffer = new VanillaVertexBuffer(data, getFormat(false), 64);
+            vanillaContext = cpuSkinning ? new CpuSkinningContext(vanillaBuffer::getVertexBuffer, null)
+                    : new VanillaGpuSkinningContext(tbo, vanillaBuffer::getVertexBuffer, null);
+            if (nativeOnly || !IrisCompat.supportsModelRendering()) {
+                program = null;
+                irisBuffer = null;
+                irisContext = null;
                 return;
             }
+            irisBuffer = IrisCompat.createVertexBuffer(data, getFormat(true), 10000, 64, executor);
+            program = cpuSkinning ? null : new TransformFeedbackProgram(SKINNING_PROGRAM_LOCATION,
+                    data::getBuffer, bufOffsets, data.getVertexSize());
+            irisContext = cpuSkinning ? new CpuSkinningContext(irisBuffer::getVertexBuffer, null)
+                    : new IrisGpuSkinningContext(getFormat(true), irisBuffer::getVertexBuffer, null, tbo, program);
+        }
 
-            this.cpuContext = null;
-            if (!nativeOnly && IrisCompat.supportsModelRendering()) {
-                this.program = new TransformFeedbackProgram(SKINNING_PROGRAM_LOCATION,
-                        data::getBuffer, bufOffsets, data.getVertexSize());
-                this.irisContext = new IrisGpuSkinningContext(getFormat(true),
-                        this::getVertexBuffer, null, tbo, program);
-                this.irisBuffer = IrisCompat.createVertexBuffer(data, getFormat(true),
-                        10000, 64, executor);
-            } else {
-                this.program = null;
-                this.irisContext = null;
-                this.irisBuffer = null;
+        // The light's depth program always consumes the native layout, even when the
+        // same model is drawn into an Iris gbuffer in the very same frame.
+        private IVertexBuffer bufferFor(RenderType type) {
+            return type.format() != VANILLA_FORMAT && irisBuffer != null && isIrisEnabled() ? irisBuffer : vanillaBuffer;
+        }
+
+        private GLContext contextFor(IVertexBuffer buffer) {
+            return irisContext != null && buffer == irisBuffer ? irisContext : vanillaContext;
+        }
+
+        private void upload(IVertexBuffer buffer) {
+            BitSet dirty = data.getDirtyVertices();
+            // A change consumed by one layout still needs uploading to the other.
+            boolean vanilla = buffer == vanillaBuffer;
+            buffer.updateGpuBuffer(dirty, vanilla ? !vanillaCurrent : !irisCurrent);
+            if (!dirty.isEmpty()) {
+                vanillaCurrent = false;
+                irisCurrent = false;
+                dirty.clear();
             }
-            this.vanillaContext = new VanillaGpuSkinningContext(tbo,
-                    this::getVertexBuffer, null);
-        }
-
-        private VertexBuffer getVertexBuffer() {
-            return getBuffer().getVertexBuffer();
-        }
-
-        private IVertexBuffer getBuffer() {
-            return !nativeOnly && isIrisEnabled() && irisBuffer != null ? irisBuffer : vanillaBuffer;
-        }
-
-        @Nullable
-        private GLContext getContext() {
-            if (cpuSkinning) return cpuContext;
-            return !nativeOnly && isIrisEnabled() && irisContext != null ? irisContext : vanillaContext;
+            if (vanilla) vanillaCurrent = true;
+            else irisCurrent = true;
         }
 
         @Override

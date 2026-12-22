@@ -13,12 +13,12 @@ on:
         required: true
     outputs:
       artifact-id:
-        value: ${{ jobs.node.outputs.artifact-id }}
+        value: ${{ jobs.local_consumer.outputs.artifact-id }}
 permissions:
   contents: read
   actions: read
 jobs:
-  node:
+  local_consumer:
     name: Verify independent Maven consumer
     runs-on: ubuntu-24.04
     timeout-minutes: 90

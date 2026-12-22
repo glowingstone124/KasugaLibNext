@@ -25,7 +25,7 @@ Blockbench 编辑与预览插件由独立仓库 [Lattice-BlockBenchPlugin](https
 }
 ```
 
-上例只展示放置位置；完整可编辑工程、Java/Bedrock 示例以及 Schema 在 `examples/model-components/`。扩展未知字段在插件内保留。缺少扩展时使用旧模型加载路径；未知版本保留原文并禁止插件编辑，游戏加载器给出版本错误。
+上例只展示放置位置；完整可编辑工程、Java/Bedrock 示例以及 Schema 在 [`examples/model-components/`](https://github.com/KasugaLibGroup/Lattice-Demos/tree/main/examples/model-components)。扩展未知字段在插件内保留。缺少扩展时使用旧模型加载路径；未知版本保留原文并禁止插件编辑，游戏加载器给出版本错误。
 
 ## 骨骼与引用
 
@@ -151,14 +151,23 @@ Blockbench 的“Lattice：放置光源”创建原生 Locator。光源保存在
 }]
 ```
 
-类型为 `point`、`area`、`volumetric`。颜色为 sRGB HEX，加载时转换为线性 RGB。
+类型为 `point`、`area`、`volumetric` 和 `spot`。聚光灯零旋转朝 `+Z`，用 `inner_angle` 和 `outer_angle` 指定内外半角（默认 15° 和 25°）。外半角须大于 0° 且小于 90°，内半角可以为 0°，不能超过外半角。用 `"shadows": false` 可关闭该灯的地形和模型阴影。颜色为 sRGB HEX，加载时转换为线性 RGB。
 可选 `temperature` 为 1000–40000 K；存在时覆盖颜色，删除该字段后恢复 HEX 颜色。
 位置相对绑定骨骼，旋转使用局部 ZYX 度数；面光零旋转朝 +Z，矩形面位于 XY。
 `range`、`width`、`height` 使用像素（16 = 1 方块）。介质密度为每方块，各向异性范围 -0.9–0.9。
 
-模型实例自动安装光源模块，在现有 post-physics 附着点更新后采样骨骼变换，复用 `WorldLights`。
+聚光灯的 `base_radius` 为灯口半径（像素）。设置 `"beam_profile": "gaussian"` 后，光柱和地面光斑从中心向外柔和衰减，灯口附近的散射峰值也会降低。`"surface_lighting": false` 可用于只在空气中散射的灯口光晕。
+
+聚光灯和体积光可设置 `rain_density`（每方块 0–100）。渲染器按世界降雨强度从 `density` 线性过渡到 `rain_density`。例如 `"density": 0.0006, "rain_density": 0.00195` 让雨夜的光柱更明显。省略 `rain_density` 时，各种天气均使用 `density`。
+
+用 `daylight_factor`（0–1，默认 1）设置晴天露天时保留的光源强度比例。例如，`"daylight_factor": 0.002` 让强光束在正午保留 0.2% 的强度。运行时根据天气、时刻和光源所在方块的天光调节强度；入夜或进入无天光的隧道后恢复到 `intensity`。灯面自发光材质独立于这一设置。
+
+用 `visible_when_bone` 指定骨骼名称（例如 `"visible_when_bone": "marker_lenses"`）。该实例中骨骼及祖先均可见时，挂载的灯具发光；隐藏时释放对应光源，再次显示时重新挂载。`bone` 单独控制灯具的空间锚点。
+
+物品栏、手持和掉落物渲染使用 `McModelHandle.ofPreview`，保留模型和骨骼，只在世界模型上创建光源和粒子发射器。
+世界模型实例自动安装光源模块，在现有 post-physics 附着点更新后采样骨骼变换，复用 `WorldLights`。
 光源随模型根位置和骨骼动画运动；卸载、资源重载、销毁及世界切换清理其 effect handle。
-无 `lights` 的旧模型保持原路径。表面光照和体积光的范围、遮挡与限制见 [世界空间光源](https://lib.kycraft.cn/docs/reference/README)。
+无 `lights` 的旧模型保持原路径。表面光照和体积光的范围、遮挡与限制见 [世界空间光源](world-lights.md)。
 
 ## 粒子源
 

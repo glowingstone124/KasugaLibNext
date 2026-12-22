@@ -1,6 +1,7 @@
 """Artifact-based CI nodes. Credentials are read only by the HTTP publication node."""
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -54,6 +55,7 @@ EVIDENCE_BINDING_CLASSES = (
 JNI_SYMBOL_PREFIX = 'Java_cn_kycraft_lattice_rendering_models_uml_dynamic_physics_box3d_NativeBox3D_'
 TRUSTED_EVIDENCE_EVENTS = ('schedule', 'workflow_dispatch')
 REUSABLE_CHANNELS = ('nightly', 'internal')
+NIGHTLY_VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+-(?:nightly|internal)-([0-9]{8})-([0-9a-f]{12})$')
 
 
 def digest(path):
@@ -73,6 +75,16 @@ def normalized_text_digest(path):
 
 def utc_now():
     return datetime.now(timezone.utc)
+
+
+def validate_build_date(value, label='nightly_date'):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{8}', value):
+        raise ValueError(f'{label} must be an 8-digit UTC date in YYYYMMDD format')
+    try:
+        datetime.strptime(value, '%Y%m%d')
+    except ValueError as error:
+        raise ValueError(f'{label} must be a valid calendar date') from error
+    return value
 
 
 def utc_timestamp(value=None):
@@ -95,11 +107,25 @@ def env_flag(name, default=False):
     return value.strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+DEFAULT_SOURCE_REPOSITORY = 'LatticeTeam/Lattice'
+RETIRED_SOURCE_REPOSITORIES = frozenset({'kasugalibgroup/kasugalibnext'})
+
+
 def source_repository():
-    value = os.environ.get('GITHUB_REPOSITORY', 'KasugaLibGroup/KasugaLibNext')
+    value = os.environ.get('GITHUB_REPOSITORY', DEFAULT_SOURCE_REPOSITORY)
+    if not isinstance(value, str):
+        raise ValueError('Invalid source repository')
+    value = value.strip().lower()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', value):
         raise ValueError('Invalid source repository')
+    if value in RETIRED_SOURCE_REPOSITORIES:
+        raise ValueError('Retired source repository alias is not accepted')
     return value
+
+
+def repository_cache_code():
+    """Stable cache namespace for the current repository; retired aliases are rejected."""
+    return bytes_digest(source_repository().encode('ascii'))
 
 
 def source_run_url():
@@ -245,7 +271,8 @@ def gradle(args, cwd=ROOT, timeout=None, workers=2):
     launcher = ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
     if os.name != 'nt':
         launcher.chmod(launcher.stat().st_mode | 0o100)
-    command = [launcher, *args, '--console=plain', f'--max-workers={workers}']
+    command = [launcher, *args, '--console=plain', f'--max-workers={workers}',
+               '-PlatticeCiDisableTaskCache=true']
     if os.name == 'nt':
         command = ['cmd.exe', '/d', '/c', *command]
     run(command, cwd, timeout)
@@ -322,6 +349,9 @@ def native_input_hash(platform, root=None):
 # Windows native/evidence caches are saved on Windows and restored on ubuntu,
 # so they use cross-OS archive mode and a bumped key version to avoid reading
 # legacy OS-scoped entries. Linux and macOS keep their existing v1 keys.
+# Both key families include the current repository's cache code (a full SHA-256
+# of the normalized repository slug) so entries created under the retired
+# repository alias can never occupy or satisfy the current namespace.
 CROSS_OS_CACHE_PLATFORMS = frozenset({'windows-x86_64'})
 
 
@@ -335,13 +365,13 @@ def native_cache_key(platform, fingerprint=None):
     if platform not in PLATFORMS:
         raise ValueError('Unsupported platform')
     fingerprint = native_input_hash(platform) if fingerprint is None else fingerprint
-    return f'lattice-native-{platform}-{cache_key_version(platform)}-{fingerprint}'
+    return f'lattice-native-{platform}-{cache_key_version(platform)}-{repository_cache_code()}-{fingerprint}'
 
 
 def evidence_cache_key(platform, fingerprint):
     if platform not in PLATFORMS:
         raise ValueError('Unsupported platform')
-    return f'lattice-evidence-{platform}-{cache_key_version(platform)}-{fingerprint}'
+    return f'lattice-evidence-{platform}-{cache_key_version(platform)}-{repository_cache_code()}-{fingerprint}'
 
 
 def jar_entry_bytes(path, name):
@@ -507,6 +537,13 @@ def read_plan(path):
             not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', plan['build_id']) or
             not re.fullmatch(r'0|[1-9][0-9]*', plan['serial'])):
         raise ValueError('Invalid publication plan')
+    if plan['channel'] in REUSABLE_CHANNELS:
+        match = NIGHTLY_VERSION_RE.fullmatch(plan['version'])
+        if match is None:
+            raise ValueError('Nightly/internal publication version must include the UTC build date and short source SHA')
+        nightly_date = validate_build_date(plan.get('nightly_date'))
+        if match.group(1) != nightly_date or match.group(2) != plan['source_sha'][:12]:
+            raise ValueError('Nightly/internal publication version date or source SHA mismatch')
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if head != plan['source_sha']:
         raise ValueError('Workflow implementation and plan must use the same commit')
@@ -514,25 +551,33 @@ def read_plan(path):
 
 
 def properties(plan):
-    return [f'-Pchannel={plan["channel"]}', f'-PlatticeSerial={plan["serial"]}',
-            f'-PlatticeBuildId={plan["build_id"]}', f'-PlatticeSourceSha={plan["source_sha"]}']
+    result = [f'-Pchannel={plan["channel"]}', f'-PlatticeSerial={plan["serial"]}',
+              f'-PlatticeBuildId={plan["build_id"]}', f'-PlatticeSourceSha={plan["source_sha"]}']
+    if plan['channel'] in REUSABLE_CHANNELS:
+        result.append(f'-PlatticeNightlyDate={validate_build_date(plan.get("nightly_date"))}')
+    return result
 
 
 def prepare(args):
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     build_id = sha  # Fixed Maven files must be identical on another run/attempt.
+    nightly_date = utc_now().strftime('%Y%m%d')
     draft = {'channel': args.channel, 'serial': args.serial, 'build_id': build_id,
-             'source_sha': sha}
+             'source_sha': sha, 'nightly_date': nightly_date}
     if args.channel not in REPOSITORIES or not re.fullmatch(r'0|[1-9][0-9]*', args.serial):
         raise ValueError('Invalid channel or serial')
     target = Path(args.destination).resolve()
     target.mkdir(parents=True, exist_ok=True)
     gradle(['ciPublicationPlan', *properties(draft), f'-PlatticeCiPlanFile={target / "gradle-plan.json"}'])
     plan = json.loads((target / 'gradle-plan.json').read_text())
-    if args.channel in ('nightly', 'internal') and not plan['version'].endswith(f'-{sha[:12]}'):
-        raise ValueError('Nightly/internal version must use the short source SHA')
+    if args.channel in REUSABLE_CHANNELS:
+        match = NIGHTLY_VERSION_RE.fullmatch(plan.get('version', ''))
+        if match is None or match.group(1) != nightly_date or match.group(2) != sha[:12]:
+            raise ValueError('Nightly/internal version must include the UTC build date and short source SHA')
+        if plan.get('nightly_date') != nightly_date:
+            raise ValueError('Gradle publication plan UTC build date does not match the prepared date')
     plan.update(source_sha=sha, serial=args.serial, build_id=build_id,
-                platforms=list(PLATFORMS), schema=1)
+                nightly_date=nightly_date, platforms=list(PLATFORMS), schema=1)
     write_json(target / 'plan.json', plan)
     (target / 'gradle-plan.json').unlink()
     output('version', plan['version'])
@@ -542,11 +587,27 @@ def prepare(args):
 
 def build(args):
     plan = read_plan(args.plan)
+    part = getattr(args, 'part', 'all')
     destination = Path(args.destination).resolve()
-    destination.mkdir(parents=True, exist_ok=True)
     url_property = f'latticeMaven{plan["repository"].capitalize()}Url'
-    gradle(['build', 'renderingReleaseCheck', 'publishLatticeChannel', *properties(plan),
-            '-PlatticeCiTestHeap=2g', f'-P{url_property}={destination.as_uri()}'], workers=1)
+    common = [*properties(plan), '-PlatticeCiTestHeap=2g']
+    if part == 'all':
+        tasks = ['build', 'renderingReleaseCheck', 'publishLatticeChannel']
+        extra = [f'-P{url_property}={destination.as_uri()}']
+    elif part == 'main':
+        tasks = ['ciBuildMain']
+        extra = [f'-P{url_property}={destination.as_uri()}']
+    elif part == 'external':
+        tasks = ['ciBuildExternal']
+        extra = []
+    elif part == 'plugin-test':
+        tasks = [':gradle-plugin:test']
+        extra = []
+    else:
+        raise ValueError(f'Unsupported build part: {part}')
+    if part in ('all', 'main'):
+        destination.mkdir(parents=True, exist_ok=True)
+    gradle([*tasks, *common, *extra], workers=1)
 
 
 def native(args):
@@ -957,6 +1018,18 @@ def native_check(args):
     })
 
 
+def client_prepare(args):
+    """Validate the frozen bundle and warm the fixture's Minecraft/asset artifacts offline of X11."""
+    plan, manifest = verify_bundle(args.bundle)
+    if args.compat not in CLIENT_COMBINATIONS:
+        raise ValueError('Unknown client combination')
+    fixture = ROOT / '.github/ci/fixtures/client'
+    gradle(['-p', fixture, 'createMinecraftArtifacts', 'downloadAssets',
+            f'-Pcompat={args.compat}',
+            f'-PlibraryJar={Path(args.bundle).resolve() / manifest["library"]}',
+            f'-PsourceRoot={ROOT}'], timeout=1200)
+
+
 def client_check(args):
     plan, manifest = verify_bundle(args.bundle)
     if args.compat not in CLIENT_COMBINATIONS:
@@ -1154,6 +1227,9 @@ def merge_metadata(existing, template):
         return existing if existing is not None else template
     ET.SubElement(versions, 'version').text = target
     # Preserve a newer version when an older release is retried or published later.
+    # A newly published nightly build is the most recent publication regardless of
+    # its source-sha suffix, which version_key cannot order chronologically.
+    newest = is_nightly_version(target)
     for name in ('latest', 'release', 'lastUpdated'):
         value = incoming.findtext('versioning/' + name)
         if value:
@@ -1161,9 +1237,22 @@ def merge_metadata(existing, template):
             if node is None:
                 node = ET.SubElement(versioning, name)
             if not node.text or (value > node.text if name == 'lastUpdated' else
-                                 version_key(value) > version_key(node.text)):
+                                 newest or version_key(value) > version_key(node.text)):
                 node.text = value
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+
+def is_nightly_version(value):
+    if not isinstance(value, str):
+        return False
+    match = re.fullmatch(r'\d+\.\d+\.\d+-nightly-([0-9]{8})-[0-9a-f]{12}', value)
+    if match is None:
+        return False
+    try:
+        validate_build_date(match.group(1))
+    except ValueError:
+        return False
+    return True
 
 
 def version_key(value):
@@ -1178,6 +1267,19 @@ def version_key(value):
     serial = tuple((1, int(v)) if v.isdigit() else (0, v)
                    for v in re.split(r'[.-]', match[5] or ''))
     return base, ranks[match[4]], serial
+
+
+PUBLISH_READ_CONCURRENCY = 4
+
+
+def ordered_parallel_reads(remote, paths, concurrency=PUBLISH_READ_CONCURRENCY):
+    """Fetch read-only paths concurrently but return/diagnose results in the original order."""
+    paths = list(paths)
+    if not paths:
+        return []
+    with ThreadPoolExecutor(max_workers=min(concurrency, len(paths))) as pool:
+        futures = [pool.submit(remote.get, path) for path in paths]
+        return [future.result() for future in futures]
 
 
 def publish(args):
@@ -1201,8 +1303,10 @@ def publish(args):
     fixed.sort(key=lambda p: (p == manifest['library'], p))
     try:
         # Preflight all conflicts before writing anything. All writers share the repository lock.
-        for path in fixed:
-            existing = remote.get(path.removeprefix('maven/'))
+        # Reads are bounded and parallel; conflicts are still reported in deterministic path order.
+        existing_files = ordered_parallel_reads(
+            remote, [path.removeprefix('maven/') for path in fixed])
+        for path, existing in zip(fixed, existing_files):
             if existing is not None and hashlib.sha256(existing).hexdigest() != manifest['files'][path]['sha256']:
                 raise ValueError(f'Existing Maven file differs: {path}')
         for path in fixed:
@@ -1228,17 +1332,21 @@ def repository_check(args):
     if receipt['status'] != 'complete' or receipt['bundle_sha256'] != digest(Path(args.bundle) / 'manifest.json'):
         raise ValueError('Publication receipt is not complete or belongs to another bundle')
     remote = Reposilite(plan['repository'])  # Final check is explicitly public HTTPS.
-    for path, expected in manifest['files'].items():
-        if not path.startswith('maven/') or 'maven-metadata.xml' in path or checksum_sidecar(path):
-            continue
-        data = remote.get(path.removeprefix('maven/'))
+    file_paths = [path for path, expected in manifest['files'].items()
+                  if path.startswith('maven/') and 'maven-metadata.xml' not in path
+                  and not checksum_sidecar(path)]
+    metadata_paths = [path for path in receipt['files'] if path.endswith('/maven-metadata.xml')]
+    reads = [path.removeprefix('maven/') for path in file_paths + metadata_paths]
+    contents = iter(ordered_parallel_reads(remote, reads))
+    for path in file_paths:
+        expected = manifest['files'][path]
+        data = next(contents)
         if data is None or hashlib.sha256(data).hexdigest() != expected['sha256']:
             raise ValueError(f'Public Maven file differs: {path}')
-    for path in receipt['files']:
-        if path.endswith('/maven-metadata.xml'):
-            data = remote.get(path.removeprefix('maven/'))
-            if data is None or plan['version'] not in [n.text for n in ET.fromstring(data).findall('versioning/versions/version')]:
-                raise ValueError('Published version missing from public Maven metadata')
+    for path in metadata_paths:
+        data = next(contents)
+        if data is None or plan['version'] not in [n.text for n in ET.fromstring(data).findall('versioning/versions/version')]:
+            raise ValueError('Published version missing from public Maven metadata')
     # Parse and compile through the public repository, not the downloaded local bundle.
     gradle(['-p', ROOT / '.github/ci/fixtures/consumer', 'clean', 'build', '--refresh-dependencies',
             f'-PlatticeVersion={plan["version"]}', f'-PlatticeRepository={remote.base}'])
@@ -1248,7 +1356,7 @@ def repository_check(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('node', choices=['prepare', 'build', 'native', 'assemble', 'consumer', 'native-check',
-                                        'client-check', 'gate', 'publish', 'repository-check',
+                                        'client-prepare', 'client-check', 'gate', 'publish', 'repository-check',
                                         'native-keys', 'native-key', 'native-restore',
                                         'evidence-keys', 'evidence-key', 'evidence-restore'])
     parser.add_argument('--plan', default='build/ci-plan/plan.json')
@@ -1256,6 +1364,7 @@ def main():
     parser.add_argument('--serial', default='1')
     parser.add_argument('--platform', choices=list(PLATFORMS))
     parser.add_argument('--compat', default='none')
+    parser.add_argument('--part', default='all')
     parser.add_argument('--destination')
     parser.add_argument('--repository')
     parser.add_argument('--natives', nargs='*')
@@ -1268,7 +1377,7 @@ def main():
     parser.add_argument('--hits', default='')
     parser.add_argument('--cache-root', default='')
     args = parser.parse_args()
-    if args.node not in ('client-check', 'native-key', 'evidence-key') and not args.destination:
+    if args.node not in ('client-prepare', 'client-check', 'native-key', 'evidence-key') and not args.destination:
         parser.error('--destination is required for this node')
     try:
         globals()[args.node.replace('-', '_')](args)

@@ -25,7 +25,7 @@ This page summarizes verified limitations, platform-specific constraints, and co
 ## World-Space Lights, Volumetric Clouds, and Particle Fluids
 
 - **Screen-depth `WorldLights` boundaries** ([World-Space Lights](../guides/world-lights.md)):
-  - Runs at `POST_PROCESS` priority `700`/`701`, reconstructing normals from adjacent scene depth and approximating albedo from scene color. **No shadow maps, offscreen occlusion queries, indirect bounce, or separate lighting on transparent geometry without depth/normals**; walls do not cast dynamic shadows behind them.
+  - The `POST_PROCESS` passes at priorities 700/701 derive normals from scene depth and approximate albedo from scene color. Direct lighting requires a depth-writing receiver. Up to six spots per view cast shadows from loaded terrain, models and cached block meshes, including off-camera casters.
   - Does not alter Minecraft block light levels or mob spawning.
   - Volumetric scattering integrates 48 steps per spherical volume and sums overlapping optical depth/scattering without full inter-volume multiple scattering.
 - **Volumetric clouds** ([Sky Volumetric Clouds](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.cloud.SkyCloudSettings)): No long-range inter-cloud shadowing, ground cloud shadows, or full weather simulation; dimensions without vanilla cloud layers render no sky clouds. `HIGH` quality is substantially heavier inside cloud layers than the default `BALANCED` preset.

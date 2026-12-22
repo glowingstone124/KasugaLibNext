@@ -8,9 +8,23 @@ plugins {
 
 apply from: 'gradle/publication-channel.gradle'
 
+// Resolve the host native only for local V8 runs. Published Java libraries remain platform-neutral.
+def javetVersion = providers.gradleProperty('javet_version').get()
+ext.javetV8Native = providers.systemProperty('os.name').zip(providers.systemProperty('os.arch')) { name, arch ->
+    String platform = name.toLowerCase(Locale.ROOT)
+    String os = platform.contains('mac') || platform.contains('darwin') ? 'macos' :
+            platform.contains('windows') ? 'windows' : platform.contains('linux') ? 'linux' : null
+    String cpu = arch in ['aarch64', 'arm64'] ? 'arm64' : arch in ['amd64', 'x86_64'] ? 'x86_64' : null
+    if (!os || !cpu || (os == 'windows' && cpu != 'x86_64')) {
+        throw new GradleException("Unsupported Javet V8 platform: ${name} ${arch}")
+    }
+    "com.caoccao.javet:javet-v8-${os}-${cpu}:${javetVersion}".toString()
+}
+
 // CI reads the same publication policy as Gradle instead of duplicating version rules.
 def ciPublicationPlan = [version: latticePublicationVersion.toString(),
-        channel: latticePublicationChannel.toString(), repository: latticePublicationRepository.toString()]
+        channel: latticePublicationChannel.toString(), repository: latticePublicationRepository.toString(),
+        nightly_date: latticePublicationNightlyDate.toString()]
 def ciPlanFileProperty = providers.gradleProperty('latticeCiPlanFile')
 def ciPlanFile = ciPlanFileProperty.isPresent() ? rootProject.file(ciPlanFileProperty.get()) : null
 tasks.register('ciPublicationPlan') {
@@ -72,6 +86,29 @@ subprojects {
     }
 }
 
+// CI must execute every test and validation task instead of restoring their
+// results from the Gradle build cache. Disable task result reuse only for the
+// verification tasks while keeping dependency, tool and compilation caching.
+def ciDisableTaskCache = providers.gradleProperty('latticeCiDisableTaskCache')
+        .map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)
+if (ciDisableTaskCache) {
+    def validationTaskNames = [
+            'checkGeometryIsolation', 'checkGraphicsApiIsolation', 'checkModelFormatIsolation',
+            'verifyBox3DUpstream', 'configureBox3D', 'buildBox3D',
+            'prepareProbeClient', 'prepareClientRun', 'prepareHeadlessClient',
+            'runClient', 'runInGameTests', 'modelAssemblyProbe',
+            'renderGlTest', 'renderPreview', 'renderBench', 'modelBench',
+    ] as Set
+    allprojects { project ->
+        project.tasks.configureEach { task ->
+            if (task instanceof Test || validationTaskNames.contains(task.name)) {
+                task.outputs.upToDateWhen { false }
+                task.outputs.doNotCacheIf('CI verification tasks must execute') { true }
+            }
+        }
+    }
+}
+
 tasks.named('wrapper', Wrapper).configure {
     // Define wrapper values here so as to not have to always do so when updating gradlew.properties.
     // Switching this to Wrapper.DistributionType.ALL will download the full gradle sources that comes with
@@ -89,28 +126,64 @@ idea {
     }
 }
 
+// Shared release-surface list. Local builds run the aggregate task including the
+// Gradle plugin composite build; CI splits the same list across jvm_export and
+// plugin_test jobs so neither side can silently drift.
+def renderingReleaseCheckModules = [
+        ':modules:shader:test',
+        ':modules:create:createCompatTest',
+        ':modules:shader:assemble',
+        ':modules:geometry:test',
+        ':modules:geometry:assemble',
+        ':modules:shader-v8:check',
+        ':modules:shader-v8:assemble',
+        ':modules:render-core:assemble',
+        ':modules:render-opengl:assemble',
+        ':modules:modelling:modelUnitTest',
+        ':modules:iris-compat:test',
+        ':modules:modelling:compileContentTestingJava',
+        ':modules:modelling:jar',
+        ':modules:modelling:sourcesJar',
+        ':modules:modelling:javadocJar',
+        ':modules:library:assemble'
+]
+def renderingPluginTest = gradle.includedBuild('gradle-plugin').task(':test')
 tasks.register('renderingReleaseCheck') {
     group = 'verification'
     description = 'Builds and verifies the custom rendering pipeline and shader DSL release surface.'
-    dependsOn(
-            gradle.includedBuild('gradle-plugin').task(':test'),
-            ':modules:shader:test',
-            ':modules:create:createCompatTest',
-            ':modules:shader:assemble',
-            ':modules:geometry:test',
-            ':modules:geometry:assemble',
-            ':modules:shader-graal:check',
-            ':modules:shader-graal:assemble',
-            ':modules:render-core:assemble',
-            ':modules:render-opengl:assemble',
-            ':modules:modelling:modelUnitTest',
-            ':modules:iris-compat:test',
-            ':modules:modelling:compileContentTestingJava',
-            ':modules:modelling:jar',
-            ':modules:modelling:sourcesJar',
-            ':modules:modelling:javadocJar',
-            ':modules:library:assemble'
-    )
+    dependsOn(renderingPluginTest)
+    dependsOn(renderingReleaseCheckModules)
+}
+tasks.register('renderingReleaseCheckMain') {
+    group = 'verification'
+    description = 'Runs the root-build portion of renderingReleaseCheck; plugin_test runs renderingPluginTest.'
+    dependsOn(renderingReleaseCheckModules)
+}
+
+def ciSubprojects = subprojects.findAll { it.buildFile.isFile() }
+def externalProjectBuildTasks = ciSubprojects.findAll { it.path.startsWith(':external:') }
+        .collect { "${it.path}:build" }
+def mainProjectBuildTasks = ciSubprojects.findAll { !it.path.startsWith(':external:') }
+        .collect { "${it.path}:build" }
+if ((mainProjectBuildTasks + externalProjectBuildTasks).toSet() !=
+        ciSubprojects.collect { "${it.path}:build" }.toSet()) {
+    throw new GradleException('CI JVM build split does not cover every enabled subproject')
+}
+if (externalProjectBuildTasks.isEmpty()) {
+    throw new GradleException('CI external build split is unexpectedly empty')
+}
+tasks.register('ciBuildMain') {
+    group = 'verification'
+    description = 'Builds and exports the main JVM artifacts and non-external module builds.'
+    dependsOn(':build')
+    dependsOn(mainProjectBuildTasks)
+    dependsOn('renderingReleaseCheckMain')
+    dependsOn('publishLatticeChannel')
+}
+tasks.register('ciBuildExternal') {
+    group = 'verification'
+    description = 'Builds every external integration module with its full checks and tests.'
+    dependsOn(externalProjectBuildTasks)
 }
 
 // Publish the aggregate, public DI and consumer tools; generator stays internal.

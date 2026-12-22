@@ -2,19 +2,21 @@ package cn.kycraft.lattice.rendering.models.mc.backend.ui;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import cn.kycraft.lattice.rendering.canvas.gl.CanvasTexture;
 import cn.kycraft.lattice.rendering.output.FrameTexture;
-import cn.kycraft.lattice.rendering.output.gl.FramebufferScope;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.renderer.GameRenderer;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fStack;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 
@@ -23,6 +25,7 @@ import java.util.Deque;
 
 /** Keeps native widget/font depth and clipping in GUI space, then composites a single world plane. */
 final class WorldUiCanvas implements AutoCloseable {
+    private CanvasTexture surface;
     private boolean rendering;
     private boolean closed;
     private final WorldUiFramebuffer target = new WorldUiFramebuffer((read, draw, viewport) -> {
@@ -36,10 +39,12 @@ final class WorldUiCanvas implements AutoCloseable {
         if (closed) return;
         if (rendering) throw new IllegalStateException("Recursive world UI paint");
         rendering = true;
-        try { renderContent(worldGui, renderable, left, top, width, height, mouseX, mouseY, partialTick); }
-        finally {
+        // GuiGraphics.flush() enables depth testing even if it was disabled on entry.
+        try (GuiRenderScope state = new GuiRenderScope()) {
+            renderContent(worldGui, renderable, left, top, width, height, mouseX, mouseY, partialTick);
+        } finally {
             rendering = false;
-            if (closed) target.close();
+            if (closed) release();
         }
     }
 
@@ -47,15 +52,21 @@ final class WorldUiCanvas implements AutoCloseable {
                                int mouseX, int mouseY, float partialTick) {
         // No queued host vertices may be flushed into the panel's framebuffer.
         worldGui.flush();
+        if (renderable instanceof CanvasPanel panel) {
+            if (surface == null) surface = new CanvasTexture(width, height, panel.pixelRatio());
+            int texture = panel.textureId(surface);
+            if (!closed) composite(worldGui, left, top, width, height, texture, 0, 1);
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         double scale = Math.max(1, mc.getWindow().getGuiScale());
         int pixelWidth = Math.toIntExact((long) Math.ceil(width * scale));
         int pixelHeight = Math.toIntExact((long) Math.ceil(height * scale));
         FrameTexture frame;
-        try (var state = new GuiRenderScope()) {
+        try (GuiRenderScope state = new GuiRenderScope()) {
             frame = target.render(pixelWidth, pixelHeight, () -> {
                 RenderSystem.setProjectionMatrix(WorldUiFramebuffer.guiProjection(width, height), VertexSorting.ORTHOGRAPHIC_Z);
-                var modelView = RenderSystem.getModelViewStack();
+                Matrix4fStack modelView = RenderSystem.getModelViewStack();
                 modelView.pushMatrix().translation(0, 0, WorldUiFramebuffer.GUI_VIEW_Z);
                 RenderSystem.applyModelViewMatrix();
                 RenderSystem.setShaderColor(1, 1, 1, 1);
@@ -81,33 +92,40 @@ final class WorldUiCanvas implements AutoCloseable {
                 }
             });
         }
-        if (closed) return; // A custom render callback may remove its own panel.
-        try (var state = new GuiRenderScope()) {
-            RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
-            RenderSystem.setShaderTexture(0, frame.textureId());
-            RenderSystem.setShaderColor(1, 1, 1, 1);
-            RenderSystem.enableBlend();
-            RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
-            // GUI drawing over transparent black stores premultiplied RGB.
-            RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            RenderSystem.disableCull();
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthFunc(GL11.GL_LEQUAL);
-            RenderSystem.depthMask(false);
-            var buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-            Matrix4f pose = worldGui.pose().last().pose();
-            // Framebuffer textures have their origin at the bottom left.
-            buffer.addVertex(pose, left, top, 0).setUv(0, 1).setColor(-1);
-            buffer.addVertex(pose, left, top + height, 0).setUv(0, 0).setColor(-1);
-            buffer.addVertex(pose, left + width, top + height, 0).setUv(1, 0).setColor(-1);
-            buffer.addVertex(pose, left + width, top, 0).setUv(1, 1).setColor(-1);
-            BufferUploader.drawWithShader(buffer.buildOrThrow());
-        }
+        // A custom render callback may remove its own panel. Framebuffers start at the bottom left.
+        if (!closed) composite(worldGui, left, top, width, height, frame.textureId(), 1, 0);
+    }
+
+    private static void composite(GuiGraphics worldGui, int left, int top, int width, int height,
+                                  int texture, float topV, float bottomV) {
+        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        RenderSystem.setShaderTexture(0, texture);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        RenderSystem.enableBlend();
+        RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
+        // GUI drawing over transparent black stores premultiplied RGB.
+        RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        RenderSystem.disableCull();
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.depthMask(false);
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        Matrix4f pose = worldGui.pose().last().pose();
+        buffer.addVertex(pose, left, top, 0).setUv(0, topV);
+        buffer.addVertex(pose, left, top + height, 0).setUv(0, bottomV);
+        buffer.addVertex(pose, left + width, top + height, 0).setUv(1, bottomV);
+        buffer.addVertex(pose, left + width, top, 0).setUv(1, topV);
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
     @Override public void close() {
         closed = true;
-        if (!rendering) target.close();
+        if (!rendering) release();
+    }
+
+    private void release() {
+        if (surface != null) surface.close();
+        target.close();
     }
 
     /** GuiGraphics normally converts scissor coordinates using the main window's height. */
