@@ -111,6 +111,7 @@ public class PendingTransform {
     /**
      * Extracts pending components from the transform's position matrix.
      * The affine translation column supplies the offsets, and rotation is stored as XYZ Euler angles in radians.
+     * A collapsed axis falls back to identity rotation and unsigned axis lengths.
      *
      * @param transform the source transform to read
      * @return a new pending transform with the extracted components
@@ -123,7 +124,13 @@ public class PendingTransform {
         pt.offsetY = mat.m31();
         pt.offsetZ = mat.m32();
 
-        Quaternionf q = mat.getNormalizedRotation(new Quaternionf());
+        Quaternionf q = transform.getRotation();
+        if (!q.isFinite()) {
+            // A collapsed basis cannot be normalized. Keep its axis lengths and default to identity rotation.
+            pt.scale(mat.getScale(new Vector3f()));
+            return pt;
+        }
+
         Vector3f euler = q.getEulerAnglesXYZ(new Vector3f());
         pt.rotationX = euler.x;
         pt.rotationY = euler.y;
