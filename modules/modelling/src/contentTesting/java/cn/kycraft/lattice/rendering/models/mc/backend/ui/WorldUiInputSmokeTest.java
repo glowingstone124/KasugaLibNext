@@ -1,6 +1,7 @@
 package cn.kycraft.lattice.rendering.models.mc.backend.ui;
 
 import com.google.gson.GsonBuilder;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import cn.kycraft.lattice.Lattice;
 import cn.kycraft.lattice.rendering.models.mc.Constants;
@@ -12,6 +13,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
@@ -25,6 +29,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
 import javax.imageio.ImageIO;
+import java.awt.Font;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -37,7 +42,9 @@ public final class WorldUiInputSmokeTest {
     private static final long START = System.nanoTime();
     private static final LinkedHashMap<String, Object> REPORT = new LinkedHashMap<>();
     private static Panel panel;
-    private static int warmup, stage;
+    private static TestCanvasPanel canvasPanel;
+    private static Matrix4f visiblePlacement;
+    private static int warmup, stage, paints;
     private static byte[] baseline;
     private static boolean finished;
     private WorldUiInputSmokeTest() {}
@@ -57,14 +64,21 @@ public final class WorldUiInputSmokeTest {
             mc.setWindowActive(true);
             if (panel != null) return;
             mc.setScreen(null);
+            Font label = new Font(Font.SANS_SERIF, Font.PLAIN, 12);
+            canvasPanel = new TestCanvasPanel(label);
+            canvasPanel.setX(176);
+            canvasPanel.setY(28);
             panel = new Panel();
             panel.init(mc, 320, 180);
             var camera = mc.gameRenderer.getMainCamera();
             var center = camera.getPosition().add(camera.getLookVector().x * 2.5,
                     camera.getLookVector().y * 2.5, camera.getLookVector().z * 2.5);
-            Constants.UI_BACKEND.addRenderable(panel, new Matrix4f()
+            Matrix4f placement = new Matrix4f()
                     .translation((float) center.x, (float) center.y, (float) center.z)
-                    .rotate(camera.rotation()).scale(.006f, -.006f, 1).translate(-160, -90, 0));
+                    .rotate(camera.rotation()).scale(.006f, -.006f, 1).translate(-160, -90, 0);
+            Constants.UI_BACKEND.addRenderable(panel, placement);
+            visiblePlacement = new Matrix4f(placement).translate(-78, 162, 0);
+            Constants.UI_BACKEND.addRenderable(canvasPanel, new Matrix4f(visiblePlacement).translate(10000, 0, 0));
         } catch (Exception failure) { finish(failure); }
     }
 
@@ -72,17 +86,43 @@ public final class WorldUiInputSmokeTest {
         if (!ENABLED || finished || panel == null) return;
         try {
             if (stage == 0) {
+                check(paints == 1, "Offscreen world canvas should not paint, got " + paints);
+                Constants.UI_BACKEND.setTransform(canvasPanel, visiblePlacement);
+                check(panel.mouseClicked(188, 40, 0) && canvasPanel.isFocused(), "Screen canvas did not receive click");
+                check(canvasPanel.clickX == 12 && canvasPanel.clickY == 12, "Incorrect panel-local click");
+                panel.mouseReleased(188, 40, 0);
+                panel.setFocused(null);
+                REPORT.put("canvasPanelScreenInput", true);
                 verifyKeyboard();
+                verifyCanvasState(new GuiGraphics(Minecraft.getInstance(), Minecraft.getInstance().renderBuffers().bufferSource()));
                 panel.capture = true;
             } else if (panel.pixels != null) {
                 byte[] pixels = panel.pixels;
                 panel.pixels = null;
-                if (stage == 1) { baseline = pixels; save("zero", pixels); panel.z = GuiGraphics.MIN_GUI_Z; }
-                else if (stage == 2) {
+                if (stage == 1) {
+                    check(paints == 2, "Expected first visible world paint, got " + paints);
+                    REPORT.put("canvasPanelOffscreenDeferred", true);
+                    checkColor(pixels, 188, 40, 0xFFFF8020);
+                    checkColor(pixels, 188, 56, 0xFF40C0FF);
+                    // Composite white at 16/255 opacity over the screen background (0xFF18232D).
+                    checkColor(pixels, 262, 36, 0xFF26313A, 1);
+                    REPORT.put("canvasPanelLowAlpha", true);
+                    baseline = pixels;
+                    save("zero", pixels);
+                    panel.z = GuiGraphics.MIN_GUI_Z;
+                    canvasPanel.invalidate();
+                    canvasPanel.invalidate();
+                } else if (stage == 2) {
+                    check(paints == 4, "Invalidations did not coalesce in both caches");
+                    Constants.UI_BACKEND.removeRenderable(canvasPanel);
+                    canvasPanel.invalidate();
                     check(Arrays.equals(baseline, pixels), "MIN_GUI_Z changes widget/font pixels");
                     save("min", pixels); panel.z = GuiGraphics.MAX_GUI_Z;
                 } else {
                     check(Arrays.equals(baseline, pixels), "MAX_GUI_Z changes widget/font pixels");
+                    check(paints == 5, "Expected only screen paint after world removal");
+                    REPORT.put("canvasPanelCacheAndRemoval", true);
+                    REPORT.put("canvasPanelOrientationAndColor", true);
                     save("max", pixels);
                     REPORT.put("guiDepthPixelsIdentical", true);
                     REPORT.put("testedGuiZ", new float[]{GuiGraphics.MIN_GUI_Z, 0, GuiGraphics.MAX_GUI_Z});
@@ -93,6 +133,53 @@ public final class WorldUiInputSmokeTest {
             } else return;
             stage++;
         } catch (Exception failure) { finish(failure); }
+    }
+
+    private static void checkColor(byte[] pixels, int x, int y, int expected) {
+        checkColor(pixels, x, y, expected, 0);
+    }
+
+    private static void checkColor(byte[] pixels, int x, int y, int expected, int tolerance) {
+        int offset = 4 * ((y * panel.pixelHeight / panel.height) * panel.pixelWidth + x * panel.pixelWidth / panel.width);
+        int actual = (pixels[offset + 3] & 255) << 24 | (pixels[offset] & 255) << 16
+                | (pixels[offset + 1] & 255) << 8 | pixels[offset + 2] & 255;
+        for (int shift = 0; shift < 32; shift += 8) {
+            int difference = (actual >>> shift & 255) - (expected >>> shift & 255);
+            check(Math.abs(difference) <= tolerance,
+                    "Unexpected canvas pixel at " + x + "," + y + " = " + Integer.toHexString(actual));
+        }
+    }
+
+    private static void verifyCanvasState(GuiGraphics gui) {
+        boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        try {
+            for (boolean enabled : new boolean[]{false, true}) {
+                if (enabled) RenderSystem.enableDepthTest();
+                else RenderSystem.disableDepthTest();
+                int[] count = {0};
+                IllegalStateException failure = new IllegalStateException("intentional painter failure");
+                try (CanvasPanel probe = new CanvasPanel(8, 8, 1, canvas -> {
+                    if (++count[0] == 2) throw failure;
+                })) {
+                    probe.render(gui, 0, 0, 0);
+                    check(GL11.glIsEnabled(GL11.GL_DEPTH_TEST) == enabled, "First paint leaked depth state");
+                    probe.render(gui, 0, 0, 0);
+                    check(GL11.glIsEnabled(GL11.GL_DEPTH_TEST) == enabled, "Cache hit leaked depth state");
+                    probe.invalidate();
+                    try {
+                        probe.render(gui, 0, 0, 0);
+                        throw new IllegalStateException("Painter failure swallowed");
+                    } catch (IllegalStateException expected) {
+                        if (expected != failure) throw expected;
+                    }
+                    check(GL11.glIsEnabled(GL11.GL_DEPTH_TEST) == enabled, "Failed paint leaked depth state");
+                }
+            }
+            REPORT.put("canvasPanelDepthRestored", true);
+        } finally {
+            if (depth) RenderSystem.enableDepthTest();
+            else RenderSystem.disableDepthTest();
+        }
     }
 
     private static void verifyKeyboard() throws Exception {
@@ -158,6 +245,10 @@ public final class WorldUiInputSmokeTest {
         var mc = Minecraft.getInstance();
         try {
             if (panel != null) Constants.UI_BACKEND.removeRenderable(panel);
+            if (canvasPanel != null) {
+                Constants.UI_BACKEND.removeRenderable(canvasPanel);
+                canvasPanel.close();
+            }
             Constants.UI_BACKEND.resetInput();
             REPORT.put("passed", failure == null);
             REPORT.put("stage", stage);
@@ -172,6 +263,38 @@ public final class WorldUiInputSmokeTest {
         mc.stop();
     }
 
+    private static final class TestCanvasPanel extends CanvasPanel implements GuiEventListener, NarratableEntry {
+        private boolean focused;
+        private double clickX, clickY;
+
+        private TestCanvasPanel(Font label) {
+            super(124, 40, 4, canvas -> {
+                paints++;
+                canvas.fillRoundRect(0, 0, 124, 40, 6, 0xFF263B50);
+                canvas.fillRect(8, 6, 8, 12, 0xFFFF8020);
+                canvas.fillRect(8, 22, 8, 12, 0xFF40C0FF);
+                canvas.clearRect(82, 4, 8, 8);
+                canvas.fillRect(82, 4, 8, 8, 0x10FFFFFF);
+                canvas.text("Canvas 2D", 23, 24, label, 0xFFFFFFFF);
+                canvas.strokeArc(104, 20, 11, 0, 4.5, 1.5f, 0xFF40C0FF);
+            });
+        }
+
+        @Override public boolean isMouseOver(double x, double y) {
+            return getRectangle().containsPoint((int) Math.floor(x), (int) Math.floor(y));
+        }
+        @Override public boolean mouseClicked(double x, double y, int button) {
+            if (!isMouseOver(x, y)) return false;
+            clickX = x - getX();
+            clickY = y - getY();
+            return true;
+        }
+        @Override public boolean isFocused() { return focused; }
+        @Override public void setFocused(boolean focused) { this.focused = focused; }
+        @Override public NarrationPriority narrationPriority() { return NarrationPriority.NONE; }
+        @Override public void updateNarration(NarrationElementOutput output) {}
+    }
+
     private static final class Panel extends Screen {
         private EditBox text;
         private float z;
@@ -182,6 +305,7 @@ public final class WorldUiInputSmokeTest {
         @Override protected void init() {
             addRenderableWidget(Button.builder(Component.literal("Button border"), button -> {})
                     .bounds(20, 45, 120, 20).build());
+            addRenderableWidget(canvasPanel);
             text = addRenderableWidget(new EditBox(font, 110, 80, 100, 20, Component.literal("Text")));
         }
         @Override public void render(GuiGraphics gui, int mouseX, int mouseY, float partialTick) {

@@ -17,9 +17,15 @@ import java.nio.ByteBuffer;
 
 /** Render-thread-owned 2D texture with Lattice's shared upload and cleanup policy. */
 public final class GpuTexture2D implements AutoCloseable {
+    private final int width, height;
     private int id;
+    private int uploadAnisotropy;
 
-    private GpuTexture2D(int id) { this.id = id; }
+    private GpuTexture2D(int id, int width, int height) {
+        this.id = id;
+        this.width = width;
+        this.height = height;
+    }
 
     public static GpuTexture2D rgba8(int width, int height, int wrap, ByteBuffer pixels) {
         requireSize(width, height);
@@ -43,15 +49,10 @@ public final class GpuTexture2D implements AutoCloseable {
             GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat, width, height, 0,
                     GL11.GL_RGBA, pixelType, pixels);
             if (mipmaps) {
-                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
-                if (anisotropy > 1 && GL.getCapabilities().GL_EXT_texture_filter_anisotropic) {
-                    float limit = GL11.glGetFloat(EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-                    GL11.glTexParameterf(GL11.GL_TEXTURE_2D, EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                            Math.min(limit, anisotropy));
-                }
+                configureMipmaps(anisotropy);
                 GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
             }
-            return new GpuTexture2D(id);
+            return new GpuTexture2D(id, width, height);
         } catch (RuntimeException | Error failure) {
             GL11.glDeleteTextures(id);
             throw failure;
@@ -98,6 +99,42 @@ public final class GpuTexture2D implements AutoCloseable {
                     GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
         } finally {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        }
+    }
+
+    /**
+     * Replaces the base level of this texture with tightly packed 0xAARRGGBB rows,
+     * keeping row zero at V=0 and preserving the supplied alpha representation. Enables trilinear
+     * minification and regenerates the mip chain. Call on the render thread with one pixel per texel.
+     * @throws IllegalArgumentException for a mismatched pixel count or anisotropy below one
+     */
+    public void uploadArgbMipmapped(int[] pixels, int anisotropy) {
+        if ((long) width * height != pixels.length || anisotropy < 1) {
+            throw new IllegalArgumentException("Invalid ARGB buffer or anisotropy");
+        }
+        int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        try (TightUnpack ignored = new TightUnpack()) {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id());
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height,
+                    GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+            if (uploadAnisotropy != anisotropy) {
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL,
+                        31 - Integer.numberOfLeadingZeros(Math.max(width, height)));
+                configureMipmaps(anisotropy);
+                uploadAnisotropy = anisotropy;
+            }
+            GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+        } finally {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        }
+    }
+
+    private static void configureMipmaps(int anisotropy) {
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+        if (GL.getCapabilities().GL_EXT_texture_filter_anisotropic) {
+            float limit = GL11.glGetFloat(EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+            GL11.glTexParameterf(GL11.GL_TEXTURE_2D, EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                    Math.min(limit, anisotropy));
         }
     }
 

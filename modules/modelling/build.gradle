@@ -562,7 +562,11 @@ dependencies {
         systemProperty 'lattice.render.scene', providers.gradleProperty('latticeRenderScene').getOrElse('model')
         def assemblyFixtures = providers.gradleProperty('latticeAssemblyFixtures')
         if (assemblyFixtures.isPresent()) systemProperty 'lattice.assembly.fixtures', rootProject.file(assemblyFixtures.get()).absolutePath
-        if (box3dOs == 'macos') jvmArgs '-XstartOnFirstThread'
+        if (box3dOs == 'macos') {
+            jvmArgs '-XstartOnFirstThread'
+            // GLFW owns AppKit's event loop. Java2D only needs offscreen images.
+            systemProperty 'java.awt.headless', 'true'
+        }
         args '--mode', mode,
                 '--report', layout.buildDirectory.file("reports/renderHarness/${mode}/report.json").get().asFile.absolutePath,
                 '--width', providers.gradleProperty('latticeRenderWidth').getOrElse(mode == 'test' ? '64' : '1280'),
