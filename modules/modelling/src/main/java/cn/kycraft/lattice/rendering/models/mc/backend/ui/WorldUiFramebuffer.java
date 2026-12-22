@@ -20,7 +20,12 @@ public final class WorldUiFramebuffer implements AutoCloseable {
     private boolean closed;
 
     public WorldUiFramebuffer() { this(FramebufferScope.OPENGL); }
+    /** Uses the supplied state setter for both canvas entry and host restoration. */
     public WorldUiFramebuffer(FramebufferScope.Restorer restorer) { this(restorer, false); }
+    /**
+     * Applies both canvas and host bindings through {@code restorer} so renderer caches see both transitions.
+     * Set {@code sampleDepth} to allocate a readable depth texture instead of a renderbuffer.
+     */
     public WorldUiFramebuffer(FramebufferScope.Restorer restorer, boolean sampleDepth) {
         this.restorer = Objects.requireNonNull(restorer);
         this.sampleDepth = sampleDepth;
@@ -39,8 +44,8 @@ public final class WorldUiFramebuffer implements AutoCloseable {
         Objects.requireNonNull(draw);
         try (var ignored = new FramebufferScope(restorer)) {
             ensureSize(width, height);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
-            GL11.glViewport(0, 0, width, height);
+            // A raw glViewport here can make a cached host viewport restore look redundant.
+            restorer.restore(framebuffer, framebuffer, new int[]{0, 0, width, height});
             clear();
             draw.run();
             return new FrameTexture(framebuffer, texture, width, height);

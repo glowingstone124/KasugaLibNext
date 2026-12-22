@@ -56,6 +56,7 @@ final class WorldUiCanvasRegression {
             verifyGuiDepthBounds(canvas, program, host);
             verifyAlpha(gl, canvas, frame, host);
             verifyLifecycle(canvas, host);
+            verifyCachedViewport();
             verifyCanvasTexture(hostColor);
             noError("world UI canvas");
         }
@@ -251,6 +252,29 @@ final class WorldUiCanvasRegression {
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glColorMask(true, true, true, true);
         GL11.glDepthMask(true);
+    }
+
+    private static void verifyCachedViewport() {
+        // A renderer may skip redundant viewport changes based on its last observed request.
+        int[] cached = {0, 0, 1920, 996};
+        GL11.glViewport(0, 0, cached[2], cached[3]);
+        try (WorldUiFramebuffer canvas = new WorldUiFramebuffer((read, draw, viewport) -> {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            if (java.util.Arrays.equals(cached, viewport)) return;
+            System.arraycopy(viewport, 0, cached, 0, 4);
+            GL11.glViewport(cached[0], cached[1], cached[2], cached[3]);
+        })) {
+            canvas.render(900, 450, () -> checkViewport(900, 450));
+            checkViewport(1920, 996);
+        }
+    }
+
+    private static void checkViewport(int width, int height) {
+        int[] actual = new int[4];
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, actual);
+        expect(actual[2], width, 0, "world UI viewport width");
+        expect(actual[3], height, 0, "world UI viewport height");
     }
 
     private static void restored(int read, int draw) {
