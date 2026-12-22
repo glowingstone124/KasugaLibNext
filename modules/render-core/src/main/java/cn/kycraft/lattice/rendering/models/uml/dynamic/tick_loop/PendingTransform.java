@@ -1,16 +1,28 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.tick_loop;
 
+import cn.kycraft.lattice.rendering.models.uml.math.AffineDecomposition;
+import cn.kycraft.lattice.rendering.models.uml.math.QuaternionHelper;
 import cn.kycraft.lattice.rendering.models.uml.math.Transform;
 import lombok.Getter;
 import lombok.Setter;
-import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 @Getter
 @Setter
 public class PendingTransform {
+    // Keep scratch off each bone. None of these values escape into the returned pose.
+    private static final ThreadLocal<ConversionScratch> SCRATCH = ThreadLocal.withInitial(ConversionScratch::new);
+
+    private static final class ConversionScratch {
+        final AffineDecomposition factors = new AffineDecomposition();
+        final Vector3f angles = new Vector3f();
+        final Vector3d scale = new Vector3d();
+        final Quaternionf rotation = new Quaternionf();
+    }
+
     private float offsetX, offsetY, offsetZ;
     private float rotationX, rotationY, rotationZ;
     private float scaleX, scaleY, scaleZ;
@@ -78,14 +90,18 @@ public class PendingTransform {
         this.rotationZ = (float) Math.toRadians(vector.z);
     }
 
+    /** Returns an independent transform with this translation, XYZ rotation and signed scale. */
     public Transform toTransform() {
-        Transform result = new Transform();
-        result.translate(offsetX, offsetY, offsetZ);
-        result.rotate(rotationX, rotationY, rotationZ, false);
-        result.scale(scaleX, scaleY, scaleZ);
-        return result;
+        return toTransform(new Transform());
     }
 
+    /** Overwrites both matrices of the caller's transform and returns it for reuse. */
+    public Transform toTransform(Transform destination) {
+        return apply(destination.setIdentity(), offsetX, offsetY, offsetZ, rotationX, rotationY, rotationZ,
+                scaleX, scaleY, scaleZ);
+    }
+
+    /** Appends this pose with per-axis limits to the input transform, updating both matrices in place. */
     public Transform process(Transform input, TransformLimitation limitation) {
         float clampedOffsetX = limitation.getOffsetX().process(this.offsetX);
         float clampedOffsetY = limitation.getOffsetY().process(this.offsetY);
@@ -97,41 +113,64 @@ public class PendingTransform {
         float clampedScaleY = limitation.getScaleY().process(this.scaleY);
         float clampedScaleZ = limitation.getScaleZ().process(this.scaleZ);
 
-        input.translate(clampedOffsetX, clampedOffsetY, clampedOffsetZ);
-        if (clampedRotationX != 0 || clampedRotationY != 0 || clampedRotationZ != 0) {
-            input.rotate(clampedRotationX, clampedRotationY, clampedRotationZ, false);
-        }
-        if (clampedScaleX != 1 || clampedScaleY != 1 || clampedScaleZ != 1) {
-            input.scale(clampedScaleX, clampedScaleY, clampedScaleZ);
-        }
+        return apply(input, clampedOffsetX, clampedOffsetY, clampedOffsetZ,
+                clampedRotationX, clampedRotationY, clampedRotationZ, clampedScaleX, clampedScaleY, clampedScaleZ);
+    }
 
+    private static Transform apply(Transform input, float tx, float ty, float tz,
+                                   float rx, float ry, float rz, float sx, float sy, float sz) {
+        if (tx != 0 || ty != 0 || tz != 0) input.translate(tx, ty, tz);
+        if (rx != 0 || ry != 0 || rz != 0) {
+            input.mul(QuaternionHelper.fromXYZAngle(rx, ry, rz, false, SCRATCH.get().rotation));
+        }
+        if (sx != 1 || sy != 1 || sz != 1) input.scale(sx, sy, sz);
         return input;
     }
 
+    /**
+     * Returns a new pose with translation, XYZ rotation in radians and signed scale.
+     * For repeated sampling use {@link #setFromTransform(Transform)}. Equivalent transforms
+     * may have different signs or angles. Use {@link AffineDecomposition} to retain shear.
+     *
+     * @throws IllegalArgumentException for non-affine inputs or shear above float roundoff
+     */
     public static PendingTransform fromTransform(Transform transform) {
-        PendingTransform pt = new PendingTransform();
-        Matrix4f mat = transform.transform();
+        return new PendingTransform().setFromTransform(transform);
+    }
 
-        pt.offsetX = mat.m03();
-        pt.offsetY = mat.m13();
-        pt.offsetZ = mat.m23();
+    /**
+     * Overwrites and returns the destination. Callers keep ownership of both objects.
+     * @throws IllegalArgumentException for non-affine inputs or shear above float roundoff
+     */
+    public static PendingTransform fromTransform(Transform transform, PendingTransform destination) {
+        return destination.setFromTransform(transform);
+    }
 
-        Quaternionf q = mat.getNormalizedRotation(new Quaternionf());
-        Vector3f euler = q.getEulerAnglesXYZ(new Vector3f());
-        pt.rotationX = euler.x;
-        pt.rotationY = euler.y;
-        pt.rotationZ = euler.z;
+    /**
+     * Extracts signed TRS into this pose, returning it for reuse. The first conversion on each
+     * thread initializes private scratch storage. Validation failures leave the pose unchanged.
+     *
+     * @throws IllegalArgumentException for non-finite or projective matrices, or relative shear over 1e-6
+     */
+    public PendingTransform setFromTransform(Transform transform) {
+        Matrix4f matrix = transform.transform();
+        ConversionScratch scratch = SCRATCH.get();
+        AffineDecomposition parts = scratch.factors.set(matrix);
+        if (parts.hasShear(1e-6)) {
+            throw new IllegalArgumentException("PendingTransform cannot represent shear. Use AffineDecomposition instead.");
+        }
 
-        Matrix3f rotMat = new Matrix3f().set(q);
-        Matrix3f upperLeft = new Matrix3f();
-        mat.get3x3(upperLeft);
-        Matrix3f rTranspose = new Matrix3f(rotMat).transpose();
-        Matrix3f scaleMat = rTranspose.mul(upperLeft);
-
-        pt.scaleX = scaleMat.m00;
-        pt.scaleY = scaleMat.m11;
-        pt.scaleZ = scaleMat.m22;
-
-        return pt;
+        Vector3f angles = parts.rotationXYZ(scratch.angles);
+        Vector3d scale = parts.scale(scratch.scale);
+        offsetX = matrix.m30();
+        offsetY = matrix.m31();
+        offsetZ = matrix.m32();
+        rotationX = angles.x;
+        rotationY = angles.y;
+        rotationZ = angles.z;
+        scaleX = (float) scale.x;
+        scaleY = (float) scale.y;
+        scaleZ = (float) scale.z;
+        return this;
     }
 }

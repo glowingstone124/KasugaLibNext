@@ -40,6 +40,37 @@ That task is not the same as running a real Minecraft world or running every sta
 `StateMachineBenchmark` runs ticks and events with 0 or 32 persistent variables.
 Compare time and allocation per operation in `modules/modelling/build/reports/jmh/results.json`.
 
+## Transform conversion and reuse
+
+Allocate one set of destinations per worker before the loop. Consume each result before the next write.
+Use `PendingTransform` for translation, rotation and signed scale (TRS), or `AffineDecomposition` to retain shear.
+`setFromTransform` rejects relative shear above 1e-6. For an independent snapshot use `fromTransform` or `from`.
+The tick loop already reuses the local transform and applies limits through `process`. The first conversion or rotation initializes per-thread scratch space.
+
+```java
+PendingTransform pose = new PendingTransform();
+AffineDecomposition factors = new AffineDecomposition();
+Transform output = new Transform();
+
+for (Transform input : frames) {
+    if (allowShear) {
+        factors.set(input.transform()).toTransform(output);
+    } else {
+        pose.setFromTransform(input).toTransform(output);
+    }
+    consume(output);
+}
+```
+
+```sh
+./gradlew :modules:modelling:modelBench '-PlatticeBenchmark=.*TransformConversionBenchmark.*'
+```
+
+Compare `gc.alloc.rate.norm` (B/op) and mean time (ns/op) in `modules/modelling/build/reports/jmh/results.json`.
+Methods ending in `Reuse` overwrite existing objects. `process` applies a prepared pose to an existing local transform.
+`regular` uses positive nonuniform scales. `mixed` adds reflections, collapsed axes and XYZ poles, with shear in the affine stream.
+Each worker cycles through 1,024 precomputed inputs. Round trips also rebuild the normal matrix.
+
 ## ByteBuffer and upload preparation
 
 ```sh
