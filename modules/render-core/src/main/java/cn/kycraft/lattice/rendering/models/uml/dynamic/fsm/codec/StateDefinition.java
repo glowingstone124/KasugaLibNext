@@ -9,8 +9,17 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Data-driven state node. Enter/exit/update actions and the pose target are resolved
- * by {@link Id} references; an optional {@code clip} references a registered animation clip.
+ * A data-driven state in a layer, with an inline pose, ordered action references and an optional animation clip.
+ * The record retains the supplied pose and action lists.
+ *
+ * @param id the state name within its layer
+ * @param durationTicks the configured completion duration in ticks; an absent or negative count disables
+ *                      duration-based completion
+ * @param pose the inline static pose target
+ * @param onEnter ordered action identifiers for entering the state
+ * @param onExit ordered action identifiers for leaving the state
+ * @param onUpdate ordered action identifiers for updates while the state is active
+ * @param clip optional clip reference resolved when the state machine is built
  */
 public record StateDefinition(
         String id,
@@ -22,6 +31,12 @@ public record StateDefinition(
         Optional<ClipDefinition> clip
 ) {
 
+    /**
+     * Reads and writes a state with a required {@code id}.
+     * Omitted {@code duration_ticks} and {@code clip} fields are unset, {@code pose} defaults to
+     * {@link PoseDefinition#EMPTY}, and {@code on_enter}, {@code on_exit} and {@code on_update}
+     * default to empty action lists.
+     */
     public static final Codec<StateDefinition> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.fieldOf("id").forGetter(StateDefinition::id),
             Codec.INT.optionalFieldOf("duration_ticks").forGetter(StateDefinition::durationTicks),
@@ -33,9 +48,10 @@ public record StateDefinition(
     ).apply(instance, StateDefinition::new));
 
     /**
-     * An animation clip reference resolved against the FSM clip registry: a clip {@link Id} plus whether it
-     * loops. Decodes from either {@code { "id": "...", "loop": true }} or a plain string {@code "lattice:fan_on"}
-     * (loop defaults to false); encodes the object form only when the clip loops.
+     * A reference to a clip in the state machine's animation registry, with its loop setting.
+     *
+     * @param id the identifier of the referenced clip
+     * @param loop whether the clip repeats while the state is active
      */
     public record ClipDefinition(Id id, boolean loop) {
 
@@ -44,6 +60,13 @@ public record StateDefinition(
                 Codec.BOOL.optionalFieldOf("loop", false).forGetter(ClipDefinition::loop)
         ).apply(instance, ClipDefinition::new));
 
+        /**
+         * Reads either a plain identifier string such as {@code "lattice:fan_on"} or an object with
+         * a required {@code id} and an optional {@code loop}. A plain string or omitted {@code loop}
+         * selects nonlooping playback.
+         * Writes looping references as objects with {@code loop: true} and nonlooping references
+         * as qualified identifier strings.
+         */
         public static final Codec<ClipDefinition> CODEC = Codec.either(OBJECT, Id.CODEC).xmap(
                 either -> either.map(left -> left, id -> new ClipDefinition(id, false)),
                 def -> def.loop() ? Either.left(def) : Either.right(def.id())
