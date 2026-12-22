@@ -62,6 +62,8 @@ public record PlaybackTimeResolution(
 
     /**
      * Returns this playback instance's identity.
+     *
+     * @return the same playback instance identity as {@link #instanceId()}
      */
     public PlaybackInstanceId id() {
         return instanceId;
@@ -69,6 +71,8 @@ public record PlaybackTimeResolution(
 
     /**
      * Returns the previous parent-local time in seconds.
+     *
+     * @return the previous parent-local timestamp, as in {@link #previousParentLocalTime()}
      */
     public double previousParentLocal() {
         return previousParentLocalTime;
@@ -76,6 +80,8 @@ public record PlaybackTimeResolution(
 
     /**
      * Returns the current parent-local time in seconds.
+     *
+     * @return the current parent-local timestamp, as in {@link #currentParentLocalTime()}
      */
     public double currentParentLocal() {
         return currentParentLocalTime;

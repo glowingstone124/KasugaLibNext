@@ -39,6 +39,8 @@ public final class ScopeInputStore {
 
     /**
      * Returns the stable writer for persistent values and pending triggers.
+     *
+     * @return the shared input port that stages updates for this store's next logical snapshot
      */
     public AnimationInputPort inputPort() {
         return inputPort;

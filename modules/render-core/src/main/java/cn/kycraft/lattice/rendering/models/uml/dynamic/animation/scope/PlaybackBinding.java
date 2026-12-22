@@ -50,6 +50,8 @@ public record PlaybackBinding(
 
     /**
      * Returns the exclusive end of the parent-local placement window in seconds.
+     *
+     * @return the placement start plus its duration, in parent-local seconds
      */
     public double placementEnd() {
         return placementStart + placementDuration;
@@ -57,6 +59,8 @@ public record PlaybackBinding(
 
     /**
      * Returns the end of the child source window in seconds, before applying the boundary policy.
+     *
+     * @return the source start plus its duration, in child source seconds
      */
     public double sourceEnd() {
         return sourceStart + sourceDuration;

@@ -33,6 +33,8 @@ public final class TimelineClock {
 
     /**
      * Returns the current duration in seconds.
+     *
+     * @return the configured clip duration in seconds
      */
     public float duration() {
         return duration;
@@ -40,6 +42,8 @@ public final class TimelineClock {
 
     /**
      * Returns whether the clock is configured to loop.
+     *
+     * @return {@code true} when this configuration requests wrapped source sampling
      */
     public boolean loop() {
         return loop;
