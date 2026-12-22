@@ -8,17 +8,70 @@ import java.util.function.Supplier;
 
 /** Composite lifecycle. Releases every owned resource even when one cleanup fails. */
 public final class OwnedCamera implements CameraHandle {
+    /**
+     * Producer side of an owned camera. This controls whether the camera produces
+     * frames or receives them through a host subscription, and can expose a
+     * failure cause and per-camera render settings.
+     */
     public interface Producer extends AutoCloseable {
+        /**
+         * Enables or pauses frame production or the associated host subscription,
+         * keeping the producer available for later use.
+         *
+         * @param enabled true to enable, false to pause
+         */
         void setEnabled(boolean enabled);
+
+        /**
+         * Checks whether the producer has closed or been detached.
+         *
+         * @return true if the producer is no longer available to the owning camera
+         */
         boolean isClosed();
+
+        /**
+         * Reports the failure cause when the producer recorded one.
+         *
+         * @return the cause, or an empty optional by default
+         */
         default Optional<Throwable> failure() { return Optional.empty(); }
+
+        /**
+         * Reports current per-camera render settings when this producer exposes them.
+         *
+         * @return the settings, or an empty optional by default
+         */
         default Optional<CameraRenderSettings> renderSettings() { return Optional.empty(); }
+
+        /**
+         * Applies render settings to a producer that supports per-camera configuration.
+         *
+         * @param settings the render settings to apply
+         * @throws UnsupportedOperationException if the host supplies the render settings
+         */
         default void updateRenderSettings(CameraRenderSettings settings) {
             throw new UnsupportedOperationException("This producer uses host render settings");
         }
     }
+
+    /**
+     * Frame receiver owned by a camera. A receiver that supports suspension can
+     * pause delivery and resume it through the same output.
+     */
     public interface Output extends AutoCloseable {
+        /**
+         * Checks whether the receiver has closed or been detached.
+         *
+         * @return true if the receiver is no longer available to the owning camera
+         */
         boolean isClosed();
+
+        /**
+         * Enables or suspends delivery to this receiver while keeping it open.
+         *
+         * @param receiving true to receive frames, false to suspend delivery
+         * @throws UnsupportedOperationException if this output cannot be suspended
+         */
         default void setReceiving(boolean receiving) {
             throw new UnsupportedOperationException("Output cannot be suspended");
         }
