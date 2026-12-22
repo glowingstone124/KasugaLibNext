@@ -11,7 +11,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Data-driven pose target: inline morph weights, bone transforms and material frames.
+ * A data-driven target for morphs, bones and material frames, with optional IK and visibility overrides.
+ * The definition retains the supplied collections. {@link #toPose()} reads their current contents
+ * and creates a runtime snapshot.
+ *
+ * @param morphs morph values keyed by channel name
+ * @param bones bone transform targets, processed in list order when building a pose
+ * @param frames material frame selections, processed in list order when building a pose
+ * @param ikEnabled requested enable states keyed by effective IK chain identifier
+ * @param boneVisibility visibility keyed by bone name or alias, with {@code true} to show a bone
  */
 public record PoseDefinition(
         Map<String, Float> morphs,
@@ -21,17 +29,39 @@ public record PoseDefinition(
         Map<String, Boolean> boneVisibility
 ) {
 
+    /**
+     * Creates a definition with morph, bone and frame targets and empty override maps.
+     *
+     * @param morphs morph values keyed by channel name
+     * @param bones bone transform targets
+     * @param frames material frame selections
+     */
     public PoseDefinition(Map<String, Float> morphs, List<BoneDefinition> bones, List<FrameDefinition> frames) {
         this(morphs, bones, frames, Map.of());
     }
 
+    /**
+     * Creates a definition with IK overrides and an empty visibility map.
+     *
+     * @param morphs morph values keyed by channel name
+     * @param bones bone transform targets
+     * @param frames material frame selections
+     * @param ikEnabled requested enable states keyed by effective IK chain identifier
+     */
     public PoseDefinition(Map<String, Float> morphs, List<BoneDefinition> bones, List<FrameDefinition> frames,
                           Map<String, Boolean> ikEnabled) {
         this(morphs, bones, frames, ikEnabled, Map.of());
     }
 
+    /**
+     * Shared definition with empty morph, bone, frame, IK and visibility collections.
+     */
     public static final PoseDefinition EMPTY = new PoseDefinition(Map.of(), List.of(), List.of());
 
+    /**
+     * Reads and writes the optional {@code morphs}, {@code bones}, {@code frames}, {@code ik_enabled}
+     * and {@code bone_visibility} fields. The corresponding collection is empty when a field is omitted.
+     */
     public static final Codec<PoseDefinition> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.unboundedMap(Codec.STRING, Codec.FLOAT).optionalFieldOf("morphs", Map.of()).forGetter(PoseDefinition::morphs),
             BoneDefinition.CODEC.listOf().optionalFieldOf("bones", List.of()).forGetter(PoseDefinition::bones),
@@ -41,7 +71,14 @@ public record PoseDefinition(
                     .forGetter(PoseDefinition::boneVisibility)
     ).apply(instance, PoseDefinition::new));
 
-    /** Compile the same static pose for a state machine or a directly controlled model. */
+    /**
+     * Builds a runtime target for a state machine or a directly controlled model.
+     * Morph values use a factor of one. Each bone matrix composes translation, XYZ rotation in degrees
+     * and scale in that order, and {@link ApplyMode#byName(String)} resolves its application mode.
+     * For repeated bone names or material keys, the last entry in the corresponding list wins.
+     *
+     * @return a pose with unmodifiable channel maps built from the definition's current values
+     */
     public Pose toPose() {
         Pose.Builder pose = new Pose.Builder();
         ikEnabled.forEach(pose::ikEnabled);
@@ -59,11 +96,22 @@ public record PoseDefinition(
         return pose.build();
     }
 
+    /**
+     * A target for one named bone.
+     *
+     * @param name the bone name or alias
+     * @param transform the supplied transform definition, retained by reference
+     * @param mode the serialized apply mode, resolved when building a runtime pose
+     */
     public record BoneDefinition(
             String name,
             TransformDefinition transform,
             String mode
     ) {
+        /**
+         * Reads and writes the required {@code name} and {@code transform} fields and optional
+         * {@code mode}, which defaults to {@code replace}.
+         */
         public static final Codec<BoneDefinition> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.STRING.fieldOf("name").forGetter(BoneDefinition::name),
                 TransformDefinition.CODEC.fieldOf("transform").forGetter(BoneDefinition::transform),
@@ -71,10 +119,20 @@ public record PoseDefinition(
         ).apply(instance, BoneDefinition::new));
     }
 
+    /**
+     * A frame selection keyed by a material reference.
+     *
+     * @param material the key carried into the runtime pose for the material resolver
+     * @param frame the requested frame index
+     */
     public record FrameDefinition(
             String material,
             int frame
     ) {
+        /**
+         * Reads and writes a frame selection using the required {@code material} string and
+         * {@code frame} integer.
+         */
         public static final Codec<FrameDefinition> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.STRING.fieldOf("material").forGetter(FrameDefinition::material),
                 Codec.INT.fieldOf("frame").forGetter(FrameDefinition::frame)
