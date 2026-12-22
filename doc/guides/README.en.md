@@ -11,6 +11,7 @@ Java method signatures and member descriptions live in [Javadoc](https://lib.kyc
 | [Content Integration: Block and Item Model Resources](model-content.md) | blockstate variant rules, the placeholder model's role, the two item-model forms, three-step BEWLR setup, and the display transform table |
 | [Integrating Content With the Proxy Kernel](proxy-integration.md) | Define ports, assemble a composition, register a session, attach automatically, manage lifecycle, and troubleshoot |
 | [Blueprints and Nestable World Displays](world-display.md) | `WorldDisplayTarget`, `ModelDisplayTarget`, blueprint import, world panels, and nested display scenes |
+| [Canvas2D Text and Shapes](canvas2d.md) | High-resolution world and screen panels, fonts, coordinate systems and texture reuse |
 | [World-Space Lights](world-lights.md) | Dynamic point lights, rectangular area lights, spotlights, shaped volumes and recorded examples |
 | [Model Collision, Chunk Lifecycle, and Distant Rendering](world-model-collision-and-lod.md) | Animated entity collision, chunk unload/reattach lifecycle, Create contraption LOD, and verification entry points |
 | [Offscreen Output and Multi-Camera Rendering](offline-rendering.md) | API, startup, and operating reference; standalone windows and FBO consumption |

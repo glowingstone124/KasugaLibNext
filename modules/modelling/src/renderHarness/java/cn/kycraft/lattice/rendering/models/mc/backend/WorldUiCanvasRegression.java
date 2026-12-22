@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.rendering.models.mc.backend;
 
+import cn.kycraft.lattice.rendering.canvas.gl.CanvasTexture;
 import cn.kycraft.lattice.rendering.models.mc.backend.ui.WorldUiFramebuffer;
 import cn.kycraft.lattice.rendering.output.FrameTexture;
 import org.joml.Matrix4f;
@@ -55,8 +56,61 @@ final class WorldUiCanvasRegression {
             verifyGuiDepthBounds(canvas, program, host);
             verifyAlpha(gl, canvas, frame, host);
             verifyLifecycle(canvas, host);
+            verifyCanvasTexture(hostColor);
             noError("world UI canvas");
         }
+    }
+
+    private static void verifyCanvasTexture(int hostColor) {
+        int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int rowLength = GL11.glGetInteger(GL11.GL_UNPACK_ROW_LENGTH);
+        int swapBytes = GL11.glGetInteger(GL11.GL_UNPACK_SWAP_BYTES);
+        int texture;
+        try (CanvasTexture surface = new CanvasTexture(3, 2, 4)) {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, hostColor);
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 21);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 1);
+            texture = surface.textureId(0, canvas -> {
+                canvas.fillRect(0, 0, 3, 1, 0x80FF4000);
+                canvas.fillRect(0, 1, 3, 1, 0xFF0080FF);
+            });
+            if (GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D) != hostColor
+                    || GL11.glGetInteger(GL11.GL_UNPACK_ROW_LENGTH) != 21
+                    || GL11.glGetInteger(GL11.GL_UNPACK_SWAP_BYTES) != 1) {
+                throw new AssertionError("Canvas upload changed host GL state");
+            }
+            int cached = surface.textureId(0, canvas -> { throw new AssertionError("Redundant paint"); });
+            if (cached != texture) throw new AssertionError("Texture cache miss");
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            if (GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH) != 12
+                    || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT) != 8
+                    || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 3, GL11.GL_TEXTURE_WIDTH) != 1
+                    || GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER) != GL11.GL_LINEAR_MIPMAP_LINEAR) {
+                throw new AssertionError("Unexpected canvas resolution or mip chain");
+            }
+            float[] rgba = new float[12 * 8 * 4];
+            GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_FLOAT, rgba);
+            expect(rgba[0], 128f / 255, .001f, "premultiplied red");
+            expect(rgba[1], 32f / 255, .001f, "premultiplied green");
+            expect(rgba[3], 128f / 255, .001f, "top alpha");
+            expect(rgba[rgba.length - 2], 1, 0, "bottom blue");
+            try {
+                surface.textureId(1, canvas -> { throw new IllegalArgumentException("paint failed"); });
+                throw new AssertionError("Painter failure swallowed");
+            } catch (IllegalArgumentException expected) {
+                if (!"paint failed".equals(expected.getMessage())) throw expected;
+            }
+            int updated = surface.textureId(1, canvas -> canvas.fillRect(0, 0, 1, 1, 0xFF00FF00));
+            if (updated != texture) throw new AssertionError("Repaint reallocated the GL texture");
+            GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_FLOAT, rgba);
+            expect(rgba[1], 1, 0, "retried paint");
+            expect(rgba[rgba.length - 1], 0, 0, "previous paint cleared");
+        } finally {
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, rowLength);
+            GL11.glPixelStorei(GL11.GL_UNPACK_SWAP_BYTES, swapBytes);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        }
+        if (GL11.glIsTexture(texture)) throw new AssertionError("Canvas texture leaked");
     }
 
     private static void verifyGuiDepthBounds(WorldUiFramebuffer canvas, int program, int host) {

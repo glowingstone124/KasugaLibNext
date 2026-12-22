@@ -49,6 +49,7 @@ public class UIBackend implements AutoCloseable {
     private final Map<Renderable, ScenePose> transforms = new LinkedHashMap<>();
     private final Map<Renderable, ScenePlacement> hosts = new LinkedHashMap<>();
     private final Map<Renderable, WorldUiCanvas> canvases = new HashMap<>();
+    private final Matrix4f canvasClip = new Matrix4f();
     protected UIInstanceData currentCallbackData;
     private Object lastLevel;
 
@@ -292,8 +293,13 @@ public class UIBackend implements AutoCloseable {
             if (size != null && size.x > 0 && size.y > 0) {
                 int left = renderable instanceof LayoutElement element ? element.getX() : 0;
                 int top = renderable instanceof LayoutElement element ? element.getY() : 0;
-                canvases.computeIfAbsent(renderable, key -> new WorldUiCanvas())
-                        .render(gui, renderable, left, top, size.x, size.y, mouseX, mouseY, partialTicks);
+                // Keep input capture above independent of visibility. Defer even the first upload offscreen.
+                if (!(renderable instanceof CanvasPanel) || canvasClip.set(RenderSystem.getProjectionMatrix())
+                        .mul(RenderSystem.getModelViewMatrix()).mul(pose.last().pose())
+                        .testAab(left, top, 0, left + size.x, top + size.y, 0)) {
+                    canvases.computeIfAbsent(renderable, key -> new WorldUiCanvas())
+                            .render(gui, renderable, left, top, size.x, size.y, mouseX, mouseY, partialTicks);
+                }
             } else renderable.render(gui, mouseX, mouseY, partialTicks);
         } finally {
             pose.popPose();

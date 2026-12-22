@@ -11,6 +11,7 @@ Java API 的方法签名和成员说明见 [Javadoc](https://lib.kycraft.cn/docs
 | [内容接入：方块与物品的模型资源](model-content.md) | blockstate 变体规则、占位模型的作用、item model 两种写法、BEWLR 三步接入与显示变换表 |
 | [把内容接入 Proxy Kernel](proxy-integration.md) | 定义 Port、组装 Composition、注册 Session、自动挂载、生命周期和故障排查 |
 | [蓝图与可嵌套世界显示](world-display.md) | `WorldDisplayTarget`、`ModelDisplayTarget`、蓝图导入、层级面板与嵌套显示场景 |
+| [Canvas2D 文字与图形](canvas2d.md) | 高清世界面板与屏幕界面、字体加载、坐标和纹理复用 |
 | [世界空间光源](world-lights.md) | 动态点光源、矩形面光源、聚光灯、自定义体积光与实机演示 |
 | [模型碰撞、区块生命周期与远景](world-model-collision-and-lod.md) | 带动画的实体碰撞、区块卸载重连、Create Contraption LOD 与验收入口 |
 | [离屏输出与多机位渲染](offline-rendering.md) | 接口、启动与操作参考，独立窗口与 FBO 消费 |
