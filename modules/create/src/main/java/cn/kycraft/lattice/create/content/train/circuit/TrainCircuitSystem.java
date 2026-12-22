@@ -209,26 +209,56 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     public void refreshActuators() {
         if (!trainView()) return;
         var cars = manager.carriages();
-        double sum = 0;
+        if (cars.isEmpty()) {
+            execution = requested;
+            return;
+        }
+        double weightSum = 0;
+        double brakeSum = 0;
+        double activeBrakeWeight = 0;
         boolean measured = false;
         for (var car : cars) {
             var local = car.circuit().local;
-            measured |= local.lines.driven(APPLIED_BRAKE);
-            sum += local.resolution().command().brake();
+            var equip = car.equipment();
+            double weight =
+                    equip != null && Double.isFinite(equip.massKg()) && equip.massKg() > 0
+                            ? equip.massKg()
+                            : 1.0;
+            double carBrake = local.resolution().command().brake();
+            if (local.lines.driven(APPLIED_BRAKE)) {
+                measured = true;
+                carBrake = Math.clamp(local.lines.read(APPLIED_BRAKE), 0, 1);
+            }
+            weightSum += weight;
+            brakeSum += carBrake * weight;
+            if (carBrake >= 0.05) activeBrakeWeight += weight;
         }
-        execution = measured ? withBrake(requested, sum / cars.size()) : requested;
+        if (!measured) {
+            execution = requested;
+            return;
+        }
+        double force = brakeSum / weightSum;
+        boolean blockTraction =
+                requested.mode() == TractionMode.NATIVE
+                        ? activeBrakeWeight > weightSum * 0.5 || force >= 0.05
+                        : force > 0;
+        execution = withBrake(requested, force, blockTraction);
     }
 
-    private static Resolution withBrake(Resolution demand, double force) {
+    private static Resolution withBrake(Resolution demand, double force, boolean blockTraction) {
         var cmd = demand.command();
         force = Math.clamp(force, 0, 1);
         boolean braking = force > 0;
         return new Resolution(
                 demand.controlled() || braking,
                 demand.mode(),
-                new CabCommand(cmd.reverser(), braking ? 0 : cmd.traction(), 0, force),
+                new CabCommand(
+                        cmd.reverser(),
+                        blockTraction ? 0 : cmd.traction(),
+                        blockTraction || braking ? 0 : cmd.brakeI(),
+                        force),
                 demand.emergency(),
-                demand.tractionBlocked() || braking,
+                demand.tractionBlocked() || blockTraction,
                 demand.activeMonitors());
     }
 
@@ -996,9 +1026,9 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         }
 
         public Resolution resolution() {
-            return lines.driven(APPLIED_BRAKE)
-                    ? withBrake(resolution, lines.read(APPLIED_BRAKE))
-                    : resolution;
+            if (!lines.driven(APPLIED_BRAKE)) return resolution;
+            double force = Math.clamp(lines.read(APPLIED_BRAKE), 0, 1);
+            return withBrake(resolution, force, force > 0);
         }
 
         /** Called once after all input/monitor phases. No world or vehicle reads occur here. */

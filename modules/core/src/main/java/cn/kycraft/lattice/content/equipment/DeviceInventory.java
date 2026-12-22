@@ -189,8 +189,18 @@ public class DeviceInventory {
         slot = origin(slot);
         var stack = stacks[slot];
         if (stack == null || stack.isEmpty()) throw new IllegalArgumentException("槽位为空");
+        var previous = DeviceStack.identity(stack);
         var fresh = UUID.randomUUID();
         DeviceStack.identity(stack, fresh);
+        var runtime = stationary.remove(previous);
+        if (runtime != null) {
+            var saved = runtime.device().save();
+            DeviceStack.state(stack, saved);
+            runtime.device().close();
+            stationary.put(
+                    fresh,
+                    new Runtime(runtime.type(), runtime.type().factory().apply(fresh, saved)));
+        }
         return fresh;
     }
 
@@ -243,13 +253,23 @@ public class DeviceInventory {
         var runtimes = stationary.entrySet().iterator();
         while (runtimes.hasNext()) {
             var current = runtimes.next();
-            if (present.stream()
-                    .noneMatch(
-                            e ->
-                                    e.id().equals(current.getKey())
-                                            && e.type() == current.getValue().type())) {
+            var match =
+                    present.stream()
+                            .filter(
+                                    e ->
+                                            e.id().equals(current.getKey())
+                                                    && e.type() == current.getValue().type())
+                            .findFirst();
+            if (match.isEmpty()) {
                 current.getValue().device().removed();
                 runtimes.remove();
+            } else {
+                var entry = match.get();
+                current.getValue().device().close();
+                current.setValue(
+                        new Runtime(
+                                entry.type(),
+                                entry.type().factory().apply(entry.id(), entry.data())));
             }
         }
         System.arraycopy(next.stacks, 0, stacks, 0, stacks.length);

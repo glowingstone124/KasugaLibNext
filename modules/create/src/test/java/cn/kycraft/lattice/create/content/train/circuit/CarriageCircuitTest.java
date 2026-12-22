@@ -165,4 +165,82 @@ class CarriageCircuitTest {
         assertEquals(0.6, manager.circuit().carriageBrake(locA.carriageId()));
         assertEquals(0.6, manager.circuit().carriageBrake(locB.carriageId()));
     }
+
+    @Test
+    void refreshActuatorsWeightsByMassAndIgnoresSingleCarResidualPressureInNativeMode() {
+        var carA = carriage();
+        var carB = carriage();
+        var train =
+                new Train(
+                        UUID.randomUUID(),
+                        null,
+                        null,
+                        new ArrayList<>(List.of(carA, carB)),
+                        List.of(4),
+                        true,
+                        0);
+        var manager = TrainDeviceManager.getManager(train);
+        var cdsA = manager.carriages().get(0);
+        var cdsB = manager.carriages().get(1);
+        var locA = location(train, 0);
+        var cabId = UUID.randomUUID();
+        var cab = manager.circuit().registerCab(locA, cabId, "cab");
+        manager.circuit().selectCab(locA, cabId);
+        manager.circuit().setTractionMode(locA, TrainCircuitSystem.TractionMode.NATIVE);
+        cab.submit(
+                new TrainCircuitSystem.CabInput(CabCommand.Reverser.FORWARD, 0.8, 0, 0, false));
+
+        cdsA.reportDynamics(
+                new cn.kycraft.lattice.create.content.train.drive.TrainDynamicsSystem.CarEquipment(
+                        100_000, List.of(), 0, 0));
+        cdsB.reportDynamics(
+                new cn.kycraft.lattice.create.content.train.drive.TrainDynamicsSystem.CarEquipment(
+                        50_000, List.of(), 0, 0));
+
+        double[] brakeA = {0.03};
+        double[] brakeB = {0.0};
+        cdsA.circuit().lines().provide(CircuitLines.APPLIED_BRAKE, () -> brakeA[0]);
+        cdsB.circuit().lines().provide(CircuitLines.APPLIED_BRAKE, () -> brakeB[0]);
+
+        // Residual pressure on a single car must not cut native traction.
+        manager.circuit().resolve();
+        assertFalse(manager.circuit().resolution().tractionBlocked());
+        assertEquals(0.8, manager.circuit().resolution().command().traction(), 1e-12);
+        assertEquals(0.02, manager.circuit().resolution().command().brake(), 1e-12);
+
+        // Real braking on the heavier car weights by mass (100t * 0.6 + 50t * 0.0) / 150t = 0.4.
+        brakeA[0] = 0.6;
+        manager.circuit().refreshActuators();
+        assertTrue(manager.circuit().resolution().tractionBlocked());
+        assertEquals(0.0, manager.circuit().resolution().command().traction(), 1e-12);
+        assertEquals(0.4, manager.circuit().resolution().command().brake(), 1e-12);
+
+        // Single-car native train with tiny residual pressure also keeps traction unblocked.
+        var singleTrain =
+                new Train(
+                        UUID.randomUUID(),
+                        null,
+                        null,
+                        new ArrayList<>(List.of(carriage())),
+                        List.of(),
+                        true,
+                        0);
+        var singleMgr = TrainDeviceManager.getManager(singleTrain);
+        var singleLoc = location(singleTrain, 0);
+        var singleCabId = UUID.randomUUID();
+        var singleCab = singleMgr.circuit().registerCab(singleLoc, singleCabId, "cab");
+        singleMgr.circuit().selectCab(singleLoc, singleCabId);
+        singleMgr.circuit().setTractionMode(singleLoc, TrainCircuitSystem.TractionMode.NATIVE);
+        singleCab.submit(
+                new TrainCircuitSystem.CabInput(CabCommand.Reverser.FORWARD, 0.7, 0, 0, false));
+        singleMgr
+                .carriages()
+                .getFirst()
+                .circuit()
+                .lines()
+                .provide(CircuitLines.APPLIED_BRAKE, () -> 0.01);
+        singleMgr.circuit().resolve();
+        assertFalse(singleMgr.circuit().resolution().tractionBlocked());
+        assertEquals(0.7, singleMgr.circuit().resolution().command().traction(), 1e-12);
+    }
 }

@@ -201,6 +201,7 @@ public final class CarriageDeviceManager {
     private long lastActuation = Long.MIN_VALUE;
 
     public CarriageDeviceManager neighbour(boolean leading) {
+        if (train == null) return null;
         var cars = train.carriages();
         int next = index + (leading ? -1 : 1);
         return next < 0 || next >= cars.size() ? null : cars.get(next);

@@ -162,4 +162,14 @@ class CarriageDeviceManagerTest {
         assertSame(next, moving.trainManager());
         assertFalse(oldCab.active());
     }
+
+    @Test
+    void neighbourReturnsNullWhenCarriageIsDetached() {
+        var manager = TrainDeviceManager.getManager(train(2));
+        var car = manager.carriages().getFirst();
+        assertNotNull(car.neighbour(false));
+        car.unbind(manager);
+        assertNull(car.neighbour(true));
+        assertNull(car.neighbour(false));
+    }
 }
