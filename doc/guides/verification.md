@@ -41,6 +41,37 @@ modelling JVM 测试、contentTesting 编译及 jar/source/javadoc 产物，以�
 `StateMachineBenchmark` 比较 0 个与 32 个持久参数下的逐 tick 更新和事件处理。
 耗时和每次操作的分配量见 `modules/modelling/build/reports/jmh/results.json`。
 
+## 变换转换与对象复用
+
+建议每个工作线程在循环外创建一组目标对象，每次写入后立即使用结果。
+平移、旋转和带符号缩放（TRS）用 `PendingTransform`，需要保留剪切时用 `AffineDecomposition`。
+相对剪切超过 1e-6 时，`setFromTransform` 会抛出异常。需要独立快照时可用 `fromTransform` 或 `from`。
+模型 tick 已复用局部变换并通过 `process` 应用限制。每个线程首次转换或旋转时会初始化临时存储。
+
+```java
+PendingTransform pose = new PendingTransform();
+AffineDecomposition factors = new AffineDecomposition();
+Transform output = new Transform();
+
+for (Transform input : frames) {
+    if (allowShear) {
+        factors.set(input.transform()).toTransform(output);
+    } else {
+        pose.setFromTransform(input).toTransform(output);
+    }
+    consume(output);
+}
+```
+
+```sh
+./gradlew :modules:modelling:modelBench '-PlatticeBenchmark=.*TransformConversionBenchmark.*'
+```
+
+在 `modules/modelling/build/reports/jmh/results.json` 中比较 `gc.alloc.rate.norm`（B/op）和平均耗时（ns/op）。
+名称以 `Reuse` 结尾的方法写回已有对象，`process` 将预先计算的姿态应用到已有局部变换。
+`regular` 使用正值非均匀缩放。`mixed` 加入反射、退化轴和 XYZ 欧拉角奇异位置，仿射输入还包含剪切。
+每个线程循环读取 1,024 组预先生成的输入，往返测试包含法线矩阵重建。
+
 ## ByteBuffer 与上传前的准备工作
 
 ```sh

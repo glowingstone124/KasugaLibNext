@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -92,5 +93,53 @@ class PendingTransformTest {
     void rejectsShearFromParentScaleAndChildRotation() {
         Transform sheared = new Transform().scale(1, 2, 3).rotate(0, 0, 45, true);
         assertThrows(IllegalArgumentException.class, () -> PendingTransform.fromTransform(sheared));
+    }
+
+    @Test
+    void reusesPoseAndBothMatricesAcrossSingularReflectedAndIdentityInputs() {
+        PendingTransform pose = new PendingTransform();
+        Transform output = new Transform().translate(7, 8, 9).scale(2, 3, 4);
+        Transform reflected = new Transform().translate(-2, 3, 4).rotate(25, 90, 31, true).scale(-1, 2, 3);
+        Transform collapsed = new Transform().rotate(1, 2, 3, false).scale(0, 2, 0);
+        PendingTransform snapshot = PendingTransform.fromTransform(reflected);
+        for (Transform source : new Transform[]{reflected, collapsed, new Transform(), reflected, new Transform()}) {
+            assertSame(pose, PendingTransform.fromTransform(source, pose));
+            assertSame(output, pose.toTransform(output));
+            assertTrue(source.transform().equals(output.transform(), 1e-5f));
+            Transform expected = new Transform().translate(pose.getOffsetX(), pose.getOffsetY(), pose.getOffsetZ())
+                    .rotate(pose.getRotationX(), pose.getRotationY(), pose.getRotationZ(), false)
+                    .scale(pose.getScaleX(), pose.getScaleY(), pose.getScaleZ());
+            assertTrue(expected.normal().equals(output.normal(), 1e-5f));
+        }
+        assertTrue(pose.isIdentity());
+        assertTrue(reflected.transform().equals(snapshot.toTransform().transform(), 1e-5f));
+    }
+
+    @Test
+    void invalidInputKeepsLastPoseAndSubsequentExtractionRecovers() {
+        Transform source = new Transform().translate(1, 2, 3).rotate(1, 2, 3, false);
+        PendingTransform pose = PendingTransform.fromTransform(source);
+        Transform sheared = new Transform().scale(1, 2, 3).rotate(0, 0, 45, true);
+        assertThrows(IllegalArgumentException.class, () -> pose.setFromTransform(sheared));
+        assertTrue(source.transform().equals(pose.toTransform().transform(), 1e-5f));
+        assertSame(pose, pose.setFromTransform(new Transform()));
+        assertTrue(pose.isIdentity());
+    }
+
+    @Test
+    void processAppendsClampedComponentsToExistingPositionAndNormal() {
+        PendingTransform pose = new PendingTransform();
+        pose.setOffsetX(4);
+        pose.rotate(0.4f, 0.2f, 0.3f);
+        pose.scale(-1, 2, 3);
+        TransformLimitation limits = new TransformLimitation();
+        limits.getOffsetX().range(-2, 2);
+        limits.getRotationY().lock(-0.5f);
+        limits.getScaleZ().lock(0);
+        Transform base = new Transform().translate(4, 5, 6).rotate(1, 2, 3, false);
+        Transform expected = base.copy().translate(2, 0, 0).rotate(0.4f, -0.5f, 0.3f, false).scale(-1, 2, 0);
+        assertSame(base, pose.process(base, limits));
+        assertTrue(expected.transform().equals(base.transform(), 1e-6f));
+        assertTrue(expected.normal().equals(base.normal(), 1e-6f));
     }
 }

@@ -7,7 +7,13 @@ public class QuaternionHelper {
 
     public static final Vector3f ZERO = new Vector3f(0, 0, 0);
 
+    /** Returns an independent quaternion for XYZ rotations in degrees or radians. */
     public static Quaternionf fromXYZAngle(float x, float y, float z, boolean degrees) {
+        return fromXYZAngle(x, y, z, degrees, new Quaternionf());
+    }
+
+    /** Writes the XYZ rotation into destination and returns it. Pass degrees=false for radians. */
+    public static Quaternionf fromXYZAngle(float x, float y, float z, boolean degrees, Quaternionf destination) {
         if (degrees) {
             x = (float) Math.toRadians(x);
             y = (float) Math.toRadians(y);
@@ -26,7 +32,7 @@ public class QuaternionHelper {
         k = f * f2 * f5 + f1 * f3 * f4;
         r = f1 * f3 * f5 - f * f2 * f4;
 
-        return new Quaternionf(i, j, k, r);
+        return destination.set(i, j, k, r);
     }
 
     public static Quaternionf fromXYZRadians(float x, float y, float z) {
