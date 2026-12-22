@@ -6,36 +6,57 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
- * Interpolates two {@link Transform}s by TRS decomposition (translation + scale linear, rotation via
- * quaternion slerp). {@link Transform} has no native slerp, so this is the one utility providing it.
+ * Writes an interpolated transform into a caller-provided destination.
+ * Interior samples blend translation and extracted scale magnitudes linearly,
+ * and rotation by quaternion spherical interpolation. The destination matrix
+ * is composed as {@code translation * rotation * scale}.
  *
- * <p>Two entry points: {@link #lerpInto} reuses a caller-supplied {@link Scratch} (zero per-call allocation —
- * the hot path, called per bone per tick during cross-fade), while {@link #lerp} allocates a scratch per call
- * (convenience for one-off callers).
+ * <p>{@link #lerpInto} reuses caller-owned working storage. {@link #lerp}
+ * creates that storage for a one-off call.
  */
 public final class TransformLerp {
 
     private TransformLerp() {}
 
     /**
-     * Reusable scratch buffers for {@link #lerpInto}. Allocate once per caller (e.g. one per {@link Layer}) and
-     * reuse across bones and ticks to avoid the ~12 JOML allocations {@link #lerp} does per call.
+     * Caller-owned working vectors and quaternions for {@link #lerpInto}.
+     * Reuse one instance across sequential samples and give overlapping calls
+     * separate instances. Interior samples overwrite these fields; endpoint
+     * copies leave them unchanged.
      */
     public static final class Scratch {
+        /** Translation extracted from the source transform. */
         public final Vector3f translationFrom = new Vector3f();
+        /** Translation extracted from the destination endpoint. */
         public final Vector3f translationTo = new Vector3f();
+        /** Interpolated translation used to rebuild the result. */
         public final Vector3f translation = new Vector3f();
+        /** Normalized rotation extracted from the source transform. */
         public final Quaternionf rotationFrom = new Quaternionf();
+        /** Normalized rotation extracted from the destination endpoint. */
         public final Quaternionf rotationTo = new Quaternionf();
+        /** Interpolated rotation used to rebuild the result. */
         public final Quaternionf rotation = new Quaternionf();
+        /** Scale magnitudes extracted from the source transform. */
         public final Vector3f scaleFrom = new Vector3f();
+        /** Scale magnitudes extracted from the destination endpoint. */
         public final Vector3f scaleTo = new Vector3f();
+        /** Interpolated scale magnitudes used to rebuild the result. */
         public final Vector3f scale = new Vector3f();
     }
 
     /**
-     * Interpolate {@code from}→{@code to} into {@code dest}, reusing {@code scratch}. Hot path: allocate the
-     * {@link Scratch} once on the caller (e.g. a {@link Layer} field) and reuse across bones/ticks.
+     * Writes the interpolated transform and its normal matrix to {@code dest}.
+     * Fractions at or below zero copy both matrices from {@code from}; fractions
+     * at or above one copy both from {@code to}. Interior samples extract the
+     * input components into {@code scratch} before rebuilding {@code dest},
+     * so the destination may be either endpoint.
+     *
+     * @param from source transform at fraction zero
+     * @param to destination endpoint at fraction one
+     * @param alpha interpolation fraction
+     * @param dest transform that receives the result
+     * @param scratch reusable working storage owned by the caller
      */
     public static void lerpInto(Transform from, Transform to, float alpha, Transform dest, Scratch scratch) {
         if (alpha <= 0f) {
@@ -69,7 +90,15 @@ public final class TransformLerp {
         dest.scale(scratch.scale.x(), scratch.scale.y(), scratch.scale.z());
     }
 
-    /** Convenience: allocates a {@link Scratch} per call — avoid on the per-bone hot path (use {@link #lerpInto}). */
+    /**
+     * Writes the same interpolation as {@link #lerpInto}, creating fresh
+     * working storage for this call.
+     *
+     * @param from source transform at fraction zero
+     * @param to destination endpoint at fraction one
+     * @param alpha interpolation fraction
+     * @param dest transform that receives the result
+     */
     public static void lerp(Transform from, Transform to, float alpha, Transform dest) {
         lerpInto(from, to, alpha, dest, new Scratch());
     }
