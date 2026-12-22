@@ -43,12 +43,29 @@ public final class IrisCameraMixinPlugin implements IMixinConfigPlugin {
 
     @Override public List<String> getMixins() {
         if (MixinEnvironment.getCurrentEnvironment().getSide() != MixinEnvironment.Side.CLIENT) return List.of();
-        if (!supportsCamera()) return List.of();
-        List<String> mixins = new ArrayList<>(List.of("WorldViewIrisMixin", "WorldViewIrisStateAccessor",
+        List<String> mixins = new ArrayList<>();
+        if (hasMethod(readOptionalClass(IRIS + "api/v0/IrisApi.class"), "isRenderingShadowPass", "()Z", Opcodes.ACC_PUBLIC)) {
+            mixins.add("IrisItemInHandLayerMixin");
+        }
+        if (hasModelShadowAbi()) mixins.add("WorldModelShadowMixin");
+        if (!supportsCamera()) return mixins;
+        mixins.addAll(List.of("WorldViewIrisMixin", "WorldViewIrisStateAccessor",
                 "WorldViewIrisTimeAccessor", "WorldViewIrisCounterAccessor", "WorldViewIrisMaterialsMixin",
                 "WorldViewIrisChunkJobMixin"));
         if (hasCloudCameraAbi()) mixins.add("WorldViewIrisCloudMixin");
         return mixins;
+    }
+
+    private static boolean hasModelShadowAbi() {
+        ClassNode shadow = readOptionalClass(SHADOW);
+        String level = "L" + IRIS + "mixin/LevelRendererAccessor;";
+        int publicStatic = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+        return hasField(shadow, "shouldRenderTerrain", "Z", 0)
+                && hasField(shadow, "MODELVIEW", "Lorg/joml/Matrix4f;", publicStatic)
+                && hasField(shadow, "PROJECTION", "Lorg/joml/Matrix4f;", publicStatic)
+                && hasField(shadow, "FRUSTUM", "Lnet/minecraft/client/renderer/culling/Frustum;", publicStatic)
+                && hasMethod(shadow, "renderShadows", "(" + level + "Lnet/minecraft/client/Camera;)V", Opcodes.ACC_PUBLIC)
+                && hasMethod(shadow, "copyPreTranslucentDepth", "(" + level + ")V", 0);
     }
 
     private static boolean inspectCameraAbi() {

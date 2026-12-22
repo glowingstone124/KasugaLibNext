@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.rendering.models.mc.backend;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -29,6 +30,8 @@ import cn.kycraft.lattice.rendering.models.uml.math.Transform;
 import cn.kycraft.lattice.rendering.models.uml.structure.basic.Vertex;
 import cn.kycraft.lattice.rendering.models.uml.structure.skeleton.Bone;
 import lombok.Getter;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -46,6 +49,8 @@ import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.joml.Vector3f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 
 import java.util.Map;
 import java.util.Objects;
@@ -70,6 +75,7 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
     private final LayeredTransparency layeredTransparency = new LayeredTransparency(this);
     private final FrameSampleCache<ModelInstance> sampledThisFrame = new FrameSampleCache<>();
     private Object renderFrameToken = new Object();
+    private boolean irisShadowsPreparedFrame;
     private long frameNumber;
     private final Map<ModelInstance, PoseBounds> boundsCache = new IdentityHashMap<>();
 
@@ -216,6 +222,12 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
     private void render(BackendContext<MCBridge, BackendInstance, MCBackendContext, BackendTransform> renderable,
                         MCBackendContext context, ModelRenderPass pass, RenderType renderType,
                         int oitMode, @Nullable List<PreparedModelDraw> prepared) {
+        render(renderable, context, pass, renderType, oitMode, prepared, false);
+    }
+
+    private void render(BackendContext<MCBridge, BackendInstance, MCBackendContext, BackendTransform> renderable,
+                        MCBackendContext context, ModelRenderPass pass, RenderType renderType,
+                        int oitMode, @Nullable List<PreparedModelDraw> prepared, boolean shadow) {
         checkOpen();
         ModelInstance model = renderable.getModelInstance();
         if (model.isClosed() || !getScheduler().shouldRender(model)) return;
@@ -228,7 +240,7 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
         PoseBounds bounds = boundsCache.computeIfAbsent(model, PoseBounds::new);
         boolean stock = renderable.getClass() == MCRenderableContext.class && model.getClass() == ModelInstance.class;
         BackendTransform transform = stock ? bounds.rootMetadata.resolve(model) : renderable.beforeRender(context);
-        if (!isInView(model, bounds, transform, context)) return;
+        if (!isInView(model, bounds, transform, context, shadow)) return;
 
         if (stock && sampledThisFrame.hasSampled(model)) {
             BackendInstance allocated = renderable.peekRenderable();
@@ -301,7 +313,7 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
                 instance.drawBuffer(pass, poseStack.last(), renderType,
                         context.getModelViewMatrix(), context.getProjectionMatrix(), emissive,
                         ambientLightEnhancement, oitMode);
-                if (pass != ModelRenderPass.TRANSLUCENT && BackendInstance.isIrisEnabled()
+                if (!shadow && pass != ModelRenderPass.TRANSLUCENT && BackendInstance.isIrisEnabled()
                         && instance.hasEmissive(pass)) {
                     instance.drawIrisEmissiveOverlay(pass, poseStack.last(),
                             context.getModelViewMatrix(), context.getProjectionMatrix());
@@ -309,6 +321,36 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
             }
 
         } finally { poseStack.popPose(); }
+    }
+
+    /**
+     * Submits mounted opaque and masked geometry to Iris's active shadow map on the render thread.
+     * Iris supplies its light-space matrices and terrain shadow frustum. The CPU pose starts at
+     * identity so it contains only the camera-relative model transform.
+     */
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public void renderIrisShadows(PoseStack pose, Camera camera, Frustum frustum,
+                                  Matrix4f modelView, Matrix4f projection, Minecraft minecraft) {
+        if (getRenderingObjects().isEmpty() || !BackendInstance.isIrisEnabled()) return;
+        beginFrameSamples();
+        irisShadowsPreparedFrame = true;
+        MCBackendContext context = new MCBackendContext(DiscardedVertices.INSTANCE, pose, minecraft.renderBuffers(),
+                null, camera, frustum, modelView, projection, 0, minecraft.getTimer(), minecraft.level);
+        int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        try {
+            for (var renderable : new ArrayList<>(getRenderingObjects().values())) {
+                if (!renderable.isRender()) continue;
+                render(renderable, context, ModelRenderPass.OPAQUE, RenderState.IRIS_OPAQUE_RENDER_TYPE,
+                        OitRenderer.NORMAL, null, true);
+                render(renderable, context, ModelRenderPass.MASK, RenderState.IRIS_CUTOUT_RENDER_TYPE,
+                        OitRenderer.NORMAL, null, true);
+            }
+        } finally {
+            // ExtendedShader.clear() binds the main target. Iris still owns the shadow pass.
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+        }
     }
 
     /** Capture mounts intersecting the light volumes, including casters outside the eye frustum. */
@@ -411,7 +453,7 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
      * invisible whenever physics dragged the pose outside the authored box).
      */
     private boolean isInView(ModelInstance model, PoseBounds bounds, @Nullable BackendTransform transform,
-                             MCBackendContext context) {
+                             MCBackendContext context, boolean shadow) {
         Vector3f position = transform == null ? null : transform.getPosition();
         AABB box = bounds.resolve(model, position);
         if (box == null) return true;
@@ -424,7 +466,7 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
         }
         Frustum frustum = context.getFrustum();
         if (frustum != null && !frustum.isVisible(box)) return false;
-        bounds.observe(model, context, frameNumber, distanceSquared);
+        if (!shadow) bounds.observe(model, context, frameNumber, distanceSquared);
         return true;
     }
 
@@ -477,11 +519,8 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
                                  boolean frameStart, boolean frameEnd) {
         checkOpen();
         if (frameStart) {
-            Object sharedFrame = MinecraftWorldViews.currentFrameToken();
-            Object nextFrame = sharedFrame == null ? new Object() : sharedFrame;
-            if (renderFrameToken != nextFrame) frameNumber++;
-            sampledThisFrame.beginFrame(nextFrame);
-            renderFrameToken = nextFrame;
+            if (!irisShadowsPreparedFrame) beginFrameSamples();
+            irisShadowsPreparedFrame = false;
             globalBatcher.beginFrame();
             layeredTransparency.beginFrame();
             getScheduler().flipFrame();
@@ -519,6 +558,14 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
                 globalBatcher.endFrame();
             }
         }
+    }
+
+    private void beginFrameSamples() {
+        Object sharedFrame = MinecraftWorldViews.currentFrameToken();
+        Object nextFrame = sharedFrame == null ? new Object() : sharedFrame;
+        if (renderFrameToken != nextFrame) frameNumber++;
+        sampledThisFrame.beginFrame(nextFrame);
+        renderFrameToken = nextFrame;
     }
 
     /**
