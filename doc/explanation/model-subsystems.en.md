@@ -42,6 +42,18 @@ without faking MMD/glTF metadata.
 A build check in the render core forbids the common structures, the dynamic runtime, math, and the framework
 from depending on a concrete format package, limiting format access to the Reader/Converter/Sampler boundary.
 
+## Emissive textures and Iris shader packs
+
+A Blockbench texture with `render_mode: emissive` is split at load time into albedo, specular, and emissive
+layers: albedo keeps coverage alpha, specular alpha stores emission strength for the native `lattice_main.fsh`,
+and the emissive atlas shares the albedo atlas layout with emission strength in alpha. Native rendering uses
+only `lattice_main.fsh`. With an Iris shader pack active, the model is drawn by the pack's entity programs, so
+Lattice adds an additive emissive overlay after the material pass: it uses the vanilla
+`rendertype_entity_translucent_emissive` shader state, binds the emissive atlas, and reuses the same Iris
+vertex buffer so `gbuffers_spidereyes` / `entities_glowing` programs add the emission to the frame. This path
+covers bbmodel emissive materials only; emission from other model formats stays on the native shader path, and
+Lattice's per-instance `emissiveStrength` is not applied on the Iris path.
+
 ## Outfit assembly and cache boundaries
 
 The assembly capability of a common Model maps clothing bones onto the body skeleton and remaps vertex

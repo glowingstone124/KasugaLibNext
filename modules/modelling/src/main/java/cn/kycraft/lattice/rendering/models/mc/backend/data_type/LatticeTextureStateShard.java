@@ -11,11 +11,15 @@ import java.util.function.Supplier;
 public class LatticeTextureStateShard extends RenderStateShard.EmptyTextureStateShard {
 
     public LatticeTextureStateShard(Supplier<CombinedTextureManager> textureSup) {
+        this(textureSup, false);
+    }
+
+    public LatticeTextureStateShard(Supplier<CombinedTextureManager> textureSup, boolean emissive) {
         super(() -> {
             CombinedTextureManager texture = textureSup.get();
             ShaderInstance instance = RenderSystem.getShader();
             if (instance == null) return;
-            RenderSystem.setShaderTexture(0, texture.getTextureAtlas().location());
+            RenderSystem.setShaderTexture(0, (emissive ? texture.getEmissiveMap() : texture.getTextureAtlas()).location());
         }, () -> {});
     }
 }

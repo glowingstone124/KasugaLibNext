@@ -38,6 +38,16 @@ class BbModelMaterialDataTest {
         assertEquals(MaterialAlphaMode.MASK, BbModelMaterialData.from(maps.albedo()).alphaMode());
         assertEquals(0x61112233, source.getRGB(0, 0));
         assertEquals(MaterialAlphaMode.BLEND, BbModelMaterialData.from(source).alphaMode());
+        assertEquals(0x9E112233, maps.emissive().getRGB(0, 0));
+        assertEquals(0x00000000, maps.emissive().getRGB(1, 0));
+    }
+
+    @Test
+    void emissiveMapDropsOpaqueNonEmissiveTexels() {
+        var maps = BbModelMaterialData.splitEmission(image(0xFF445566, 0x01778899));
+
+        assertEquals(0x00445566, maps.emissive().getRGB(0, 0));
+        assertEquals(0xFE778899, maps.emissive().getRGB(1, 0));
     }
 
     @Test

@@ -232,6 +232,8 @@ public class Constants {
                 "lattice:iris_cutout_render_type", RenderStateShard.RENDERTYPE_ENTITY_CUTOUT_SHADER, false);
         RenderState.IRIS_TRANSLUCENT_RENDER_TYPE = createIrisRenderType(
                 "lattice:iris_translucent_render_type", RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_SHADER, true);
+        RenderState.IRIS_EMISSIVE_RENDER_TYPE = createIrisEmissiveRenderType(
+                "lattice:iris_emissive_render_type");
 
         RenderState.OIT_ACCUMULATION_RENDER_TYPE = createOitRenderType(
                 "lattice:uml_oit_accumulation_render_type", RenderState.OIT_ACCUMULATION_TRANSPARENCY);
@@ -257,6 +259,7 @@ public class Constants {
         event.registerRenderBuffer(RenderState.IRIS_OPAQUE_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.IRIS_CUTOUT_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.IRIS_TRANSLUCENT_RENDER_TYPE);
+        event.registerRenderBuffer(RenderState.IRIS_EMISSIVE_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.OIT_ACCUMULATION_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.OIT_REVEALAGE_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.IRIS_OIT_ACCUMULATION_RENDER_TYPE);
@@ -310,6 +313,26 @@ public class Constants {
                         .setWriteMaskState(translucent
                                 ? RenderStateShard.COLOR_WRITE
                                 : RenderStateShard.COLOR_DEPTH_WRITE)
+                        .setLineState(RenderStateShard.DEFAULT_LINE)
+                        .setColorLogicState(RenderStateShard.NO_COLOR_LOGIC)
+                        .createCompositeState(false));
+    }
+
+    private static RenderType createIrisEmissiveRenderType(String name) {
+        return RenderType.create(name, DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                64 * 1024 * 1024, true, true,
+                RenderType.CompositeState.builder()
+                        .setTextureState(RenderState.UML_EMISSIVE_TEXTURE_STATE)
+                        .setShaderState(RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_EMISSIVE_SHADER)
+                        .setTransparencyState(RenderState.EMISSIVE_TRANSPARENCY)
+                        .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
+                        .setCullState(RenderStateShard.CULL)
+                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setOverlayState(RenderStateShard.OVERLAY)
+                        .setLayeringState(RenderStateShard.NO_LAYERING)
+                        .setOutputState(RenderStateShard.MAIN_TARGET)
+                        .setTexturingState(RenderStateShard.DEFAULT_TEXTURING)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
                         .setLineState(RenderStateShard.DEFAULT_LINE)
                         .setColorLogicState(RenderStateShard.NO_COLOR_LOGIC)
                         .createCompositeState(false));

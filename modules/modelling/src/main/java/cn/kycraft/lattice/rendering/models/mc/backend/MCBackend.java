@@ -301,6 +301,11 @@ public class MCBackend extends Backend<MCBridge, BackendInstance, MCBackendConte
                 instance.drawBuffer(pass, poseStack.last(), renderType,
                         context.getModelViewMatrix(), context.getProjectionMatrix(), emissive,
                         ambientLightEnhancement, oitMode);
+                if (pass != ModelRenderPass.TRANSLUCENT && BackendInstance.isIrisEnabled()
+                        && instance.hasEmissive(pass)) {
+                    instance.drawIrisEmissiveOverlay(pass, poseStack.last(),
+                            context.getModelViewMatrix(), context.getProjectionMatrix());
+                }
             }
 
         } finally { poseStack.popPose(); }

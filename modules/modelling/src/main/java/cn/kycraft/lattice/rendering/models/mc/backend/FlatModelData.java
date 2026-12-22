@@ -120,6 +120,8 @@ public class FlatModelData implements AutoCloseable {
     private final BitSet allMorphedBones;      // dynamic
 
     private final Material[] materials;        // fixed
+    @Getter
+    private final boolean hasEmissive;
     private final float[] materialUvBounds;    // dynamic
     private final float[] materialColors;      // dynamic
     private final BitSet dirtyMaterials;       // dynamic
@@ -208,6 +210,15 @@ public class FlatModelData implements AutoCloseable {
         this.alphaCutoffOffset = bufOffsets.getOrDefault(RenderState.ALPHA_CUTOFF, -1);
 
         this.materials = model.getModel().getMaterialSet().getMaterials();
+        boolean anyEmissive = false;
+        for (Material material : materials) {
+            Sprite sprite = model.getMaterialSprite(material);
+            if (sprite != null && sprite.emissive) {
+                anyEmissive = true;
+                break;
+            }
+        }
+        this.hasEmissive = anyEmissive;
         this.materialUvBounds = new float[materials.length * 8];
         this.materialColors = new float[materials.length * 4];
         this.dirtyMaterials = new BitSet(materials.length);

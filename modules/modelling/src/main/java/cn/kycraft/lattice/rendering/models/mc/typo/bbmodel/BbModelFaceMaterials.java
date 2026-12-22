@@ -24,14 +24,20 @@ final class BbModelFaceMaterials {
     }
 
     void add(int index, Texture texture, @Nullable BufferedImage image, MaterialSetBuilder<Integer> builder) {
+        add(index, texture, image, builder, false);
+    }
+
+    void add(int index, Texture texture, @Nullable BufferedImage image, MaterialSetBuilder<Integer> builder,
+             boolean emissive) {
         BbModelMaterialData data = BbModelMaterialData.from(image);
         builder.registerTexture(index, texture)
                 .useTexture(index).setMaterialData(data)
-                .addSpriteBuildingFunc((owner, sprites, material) -> sprites.textureId(index).endSprite())
+                .addSpriteBuildingFunc((owner, sprites, material) ->
+                        sprites.textureId(index).emissive(emissive).endSprite())
                 .endMaterial(index);
         materials.put(index, builder.getNamedMaterial(index));
         if (image != null && data.alphaMode() == MaterialAlphaMode.BLEND) {
-            MixedSheet sheet = new MixedSheet(image, texture);
+            MixedSheet sheet = new MixedSheet(image, texture, emissive);
             if (sheet.hasBinaryTexels) mixed.put(index, sheet);
         }
     }
@@ -43,7 +49,8 @@ final class BbModelFaceMaterials {
             int index = entry.getKey();
             builder.useTexture(index)
                     .setMaterialData(new BbModelMaterialData(MaterialAlphaMode.MASK, BbModelMaterialData.DEFAULT_ALPHA_CUTOFF))
-                    .addSpriteBuildingFunc((owner, sprites, material) -> sprites.textureId(index).endSprite())
+                    .addSpriteBuildingFunc((owner, sprites, material) ->
+                            sprites.textureId(index).emissive(entry.getValue().emissive).endSprite())
                     .endMaterial();
             entry.getValue().cutout = builder.getMaterials().getLast();
         }
@@ -58,6 +65,7 @@ final class BbModelFaceMaterials {
 
     private static final class MixedSheet {
         private Material cutout;
+        private final boolean emissive;
         private final BitSet[] partialRows;
         private boolean hasBinaryTexels;
         private final int width;
@@ -65,7 +73,8 @@ final class BbModelFaceMaterials {
         private final double scaleU;
         private final double scaleV;
 
-        MixedSheet(BufferedImage image, Texture texture) {
+        MixedSheet(BufferedImage image, Texture texture, boolean emissive) {
+            this.emissive = emissive;
             width = image.getWidth();
             height = image.getHeight();
             partialRows = new BitSet[height];
