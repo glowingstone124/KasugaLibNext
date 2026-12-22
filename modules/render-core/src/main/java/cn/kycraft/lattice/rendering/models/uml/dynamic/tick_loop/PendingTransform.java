@@ -1,11 +1,10 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.tick_loop;
 
+import cn.kycraft.lattice.rendering.models.uml.math.AffineDecomposition;
 import cn.kycraft.lattice.rendering.models.uml.math.Transform;
 import lombok.Getter;
 import lombok.Setter;
-import org.joml.Matrix3f;
-import org.joml.Matrix4f;
-import org.joml.Quaternionf;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 @Getter
@@ -109,43 +108,25 @@ public class PendingTransform {
     }
 
     /**
-     * Extracts pending components from the transform's position matrix.
-     * The affine translation column supplies the offsets, and rotation is stored as XYZ Euler angles in radians.
-     * A collapsed axis falls back to identity rotation and unsigned axis lengths.
+     * Extracts translation, XYZ rotation in radians and signed scale. Equivalent transforms
+     * may have different signs or angles. Use {@link AffineDecomposition} to retain shear.
      *
-     * @param transform the source transform to read
-     * @return a new pending transform with the extracted components
+     * @throws IllegalArgumentException for non-affine inputs or shear above float roundoff
      */
     public static PendingTransform fromTransform(Transform transform) {
-        PendingTransform pt = new PendingTransform();
-        Matrix4f mat = transform.transform();
-
-        pt.offsetX = mat.m30();
-        pt.offsetY = mat.m31();
-        pt.offsetZ = mat.m32();
-
-        Quaternionf q = transform.getRotation();
-        if (!q.isFinite()) {
-            // A collapsed basis cannot be normalized. Keep its axis lengths and default to identity rotation.
-            pt.scale(mat.getScale(new Vector3f()));
-            return pt;
+        AffineDecomposition parts = AffineDecomposition.from(transform.transform());
+        if (parts.hasShear(1e-6)) {
+            throw new IllegalArgumentException("PendingTransform cannot represent shear. Use AffineDecomposition instead.");
         }
 
-        Vector3f euler = q.getEulerAnglesXYZ(new Vector3f());
-        pt.rotationX = euler.x;
-        pt.rotationY = euler.y;
-        pt.rotationZ = euler.z;
-
-        Matrix3f rotMat = new Matrix3f().set(q);
-        Matrix3f upperLeft = new Matrix3f();
-        mat.get3x3(upperLeft);
-        Matrix3f rTranspose = new Matrix3f(rotMat).transpose();
-        Matrix3f scaleMat = rTranspose.mul(upperLeft);
-
-        pt.scaleX = scaleMat.m00;
-        pt.scaleY = scaleMat.m11;
-        pt.scaleZ = scaleMat.m22;
-
-        return pt;
+        PendingTransform pending = new PendingTransform();
+        Vector3f translation = parts.translation();
+        pending.offsetX = translation.x;
+        pending.offsetY = translation.y;
+        pending.offsetZ = translation.z;
+        pending.rotate(parts.rotationXYZ());
+        Vector3d scale = parts.scale();
+        pending.scale((float) scale.x, (float) scale.y, (float) scale.z);
+        return pending;
     }
 }
