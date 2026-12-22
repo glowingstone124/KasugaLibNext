@@ -51,13 +51,12 @@ public final class MultiTrackTargetingBehaviour<T extends MultiTrackTargetingBeh
     public boolean unbind(BlockPos owner, UUID id, Consumer<T> removeOwned) {
         var group = groups.get(owner);
         if (group == null) return false;
-        var target = group.get(id);
+        var target = group.remove(id);
         if (target == null) return false;
-        if (target.owned()) removeOwned.accept(target);
-        group.remove(id);
         owners.remove(target.address(), owner);
         if (group.isEmpty()) groups.remove(owner);
         changed.run();
+        if (target.owned()) removeOwned.accept(target);
         return true;
     }
 

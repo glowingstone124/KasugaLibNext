@@ -39,4 +39,24 @@ class MultiTrackTargetingBehaviourTest {
         assertNull(targets.owner("106"));
         assertEquals(6, changes.get());
     }
+
+    @Test
+    void unbindUpdatesIndexBeforeInvokingRemoveOwnedCallback() {
+        var changes = new AtomicInteger();
+        var targets = new MultiTrackTargetingBehaviour<Target>(changes::incrementAndGet);
+        var sign = new BlockPos(4, 64, -2);
+        var owned = new Target(UUID.randomUUID(), "201", true);
+        assertTrue(targets.bind(sign, owned));
+
+        assertTrue(
+                targets.unbind(
+                        sign,
+                        owned.bindingId(),
+                        removed -> {
+                            assertNull(targets.owner("201"));
+                            assertTrue(targets.targets(sign).isEmpty());
+                            assertEquals(2, changes.get());
+                        }));
+        assertTrue(targets.owners().isEmpty());
+    }
 }
