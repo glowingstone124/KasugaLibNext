@@ -37,10 +37,10 @@ class CompatActivationTest {
     }
 
     @Test
-    void existingCreateMixinPresenceRuleMatchesAdapterActivation() {
-        // Create absent: every Create-dependent mixin is skipped.
-        assertFalse(CompatActivation.adapterActive(false, false));
-        // Create present and supported curve API: adapter path is enabled.
-        assertTrue(CompatActivation.adapterActive(true, true));
+    void presentModWithIncompatibleApiKeepsAdapterDisabled() {
+        var capability = new CompatCapability<>("optional adapter", () -> {
+            throw new NoSuchMethodException("Expected adapter API");
+        });
+        assertFalse(CompatActivation.adapterActive(true, capability.result().available()));
     }
 }

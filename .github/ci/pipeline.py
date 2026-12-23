@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
+from http.client import HTTPException
 import io
 import json
 import os
@@ -63,7 +64,6 @@ UPSTREAM_REPOSITORY = 'LatticeTeam/Lattice'
 NIGHTLY_ENTRY_WORKFLOW = '.github/workflows/build-nightly-lattice.yml'
 ARTIFACT_FALLBACK_RUN_LIMIT = 8
 ARTIFACT_FALLBACK_MAX_BYTES = 16 * 1024 * 1024
-EVIDENCE_ARTIFACT_RETENTION_DAYS = 35
 NIGHTLY_VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+-(?:nightly|internal)-([0-9]{8})-([0-9a-f]{12})$')
 
 
@@ -129,7 +129,7 @@ def as_bool(value):
 
 
 def gradle_cache_policy(repository, event_name, ref, default_branch,
-                        write_granted=False, read_only_override=False):
+                        write_granted=False, read_only_override=False, cache_warmup=False):
     """Decide whether the current job may write Gradle caches.
 
     Writes require an explicit job grant, no rollback override, the exact
@@ -148,7 +148,7 @@ def gradle_cache_policy(repository, event_name, ref, default_branch,
         reason = 'write-not-granted'
     elif repository.lower() != UPSTREAM_REPOSITORY.lower():
         reason = 'repository-not-upstream'
-    elif event_name not in TRUSTED_EVIDENCE_EVENTS:
+    elif event_name != 'schedule' and not (event_name == 'workflow_dispatch' and as_bool(cache_warmup)):
         reason = 'event-not-authorized'
     elif not default_branch or ref != f'refs/heads/{default_branch}':
         reason = 'ref-not-default-branch'
@@ -174,7 +174,7 @@ def cache_policy(args):
     policy = gradle_cache_policy(
         getattr(args, 'repository', ''), getattr(args, 'event', ''),
         getattr(args, 'ref', ''), getattr(args, 'default_branch', ''),
-        getattr(args, 'write_granted', False), getattr(args, 'read_only_override', False))
+        args.write_granted, args.read_only_override, args.cache_warmup)
     destination = getattr(args, 'destination', '')
     if destination:
         write_json(destination, policy)
@@ -198,7 +198,10 @@ TEST_ONLY_MODULES = frozenset({
     'geometry', 'formula', 'scripting', 'utils', 'shader', 'shader-v8',
 })
 SKIPPED_MATRICES = {'native': [], 'jni': [], 'client': [], 'render': []}
-EXTERNAL_REVERSE_DEPENDENCIES = {'uip/ldlib': ('uip/ldlib-compose',)}
+EXTERNAL_REVERSE_DEPENDENCIES = {
+    'slp/graalpy': (), 'slp/javet': (), 'uip/ldlib': ('uip/ldlib-compose',),
+    'uip/ldlib-compose': (), 'uip/modernui': (),
+}
 SELECTOR_RULE_FILES = frozenset({
     '.github/ci/pipeline.py', '.github/ci/maven-mirror.gradle',
     'build.gradle', 'settings.gradle', 'gradle.properties', 'gradlew', 'gradlew.bat',
@@ -258,8 +261,7 @@ def classify_changed_paths(changed_paths):
         if path == '.github/ci/test_pipeline.py':
             python_tests.append(path)
             continue
-        if path.startswith('doc/') or path == 'README.md' or path == '.gitignore' \
-                or ('/' not in path and path.endswith('.md')):
+        if path.startswith('doc/') or path == 'README.md':
             docs.append(path)
             continue
         match = re.fullmatch(r'modules/([^/]+)/src/test/.+', path)
@@ -272,8 +274,11 @@ def classify_changed_paths(changed_paths):
             continue
         match = re.fullmatch(r'external/(slp|uip)/([^/]+)/.+', path)
         if match:
-            external_modules.add(f'{match.group(1)}/{match.group(2)}')
-            continue
+            module = f'{match.group(1)}/{match.group(2)}'
+            if module in EXTERNAL_REVERSE_DEPENDENCIES and not path.endswith((
+                    '.gradle', '.gradle.kts', '/gradle.properties', '/gradle.lockfile', '.toml')):
+                external_modules.add(module)
+                continue
         return _selector_result('full', ['fallback:unknown-path'],
                                 [f'unknown-path:{path}'], paths)
     scoped_categories = []
@@ -361,7 +366,7 @@ def covering_compat_combinations(mods):
     if not mods:
         return ['none']
     for mod in mods:
-        if not isinstance(mod, str) or not re.fullmatch(r'[a-z][a-z0-9]*', mod):
+        if not isinstance(mod, str) or mod == 'none' or not re.fullmatch(r'[a-z][a-z0-9]*', mod):
             raise ValueError('Invalid compatibility mod id')
     if len(set(mods)) != len(mods):
         raise ValueError('Duplicate compatibility mod id')
@@ -485,7 +490,9 @@ def select_verification(event, payload=None, default_branch='', cwd=ROOT, git_ru
         if not re.fullmatch(r'[0-9a-f]{40}', before) or set(before) == {'0'} \
                 or not re.fullmatch(r'[0-9a-f]{40}', after) or set(after) == {'0'}:
             return _selector_fallback('zero-sha-or-ref-create-delete')
-        if default_branch and ref == f'refs/heads/{default_branch}':
+        if not default_branch:
+            return _selector_fallback('default-branch-unavailable')
+        if ref == f'refs/heads/{default_branch}':
             return _selector_fallback('default-branch-push')
         code, _ = git_runner(['merge-base', '--is-ancestor', before, after])
         if code != 0:
@@ -507,6 +514,8 @@ def select(args):
     if event_path and Path(event_path).is_file():
         try:
             payload = json.loads(Path(event_path).read_text(encoding='utf-8'))
+            if not isinstance(payload, dict):
+                payload = {}
         except (ValueError, OSError):
             payload = {}
     event = getattr(args, 'event', '') or os.environ.get('GITHUB_EVENT_NAME', '')
@@ -1114,12 +1123,14 @@ class GitHubApiUnavailable(Exception):
 class _StripAuthOnCrossHostRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_request is not None and urlsplit(req.full_url).netloc != urlsplit(newurl).netloc:
-            new_request.remove_header('Authorization')
+        if new_request is not None:
+            source, target = urlsplit(req.full_url), urlsplit(newurl)
+            if (source.scheme, source.netloc) != (target.scheme, target.netloc):
+                new_request.remove_header('Authorization')
         return new_request
 
 
-def _github_request(path, token, timeout=30):
+def _github_request(path, token):
     base = os.environ.get('GITHUB_API_URL', 'https://api.github.com').rstrip('/')
     headers = {
         'Accept': 'application/vnd.github+json',
@@ -1133,13 +1144,13 @@ def _github_request(path, token, timeout=30):
 def github_api_json(path, token, timeout=30):
     opener = build_opener(_StripAuthOnCrossHostRedirect())
     try:
-        with opener.open(_github_request(path, token, timeout), timeout=timeout) as response:
+        with opener.open(_github_request(path, token), timeout=timeout) as response:
             data = response.read()
     except HTTPError as error:
-        if error.code == 429 or 500 <= error.code <= 599:
+        if github_api_retryable(error):
             raise GitHubApiUnavailable(f'GitHub API HTTP {error.code}') from error
         raise ValueError(f'GitHub API HTTP {error.code}') from error
-    except (URLError, TimeoutError, OSError) as error:
+    except (HTTPException, OSError) as error:
         raise GitHubApiUnavailable(f'GitHub API unavailable: {error}') from error
     try:
         value = json.loads(data.decode('utf-8'))
@@ -1148,6 +1159,12 @@ def github_api_json(path, token, timeout=30):
     if not isinstance(value, dict):
         raise ValueError('GitHub API response is not an object')
     return value
+
+
+def github_api_retryable(error):
+    return (error.code == 429 or 500 <= error.code <= 599 or
+            error.code == 403 and (error.headers.get('Retry-After') is not None or
+                                   error.headers.get('X-RateLimit-Remaining') == '0'))
 
 
 def github_download_artifact(artifact_id, token, max_bytes=ARTIFACT_FALLBACK_MAX_BYTES, timeout=60):
@@ -1159,7 +1176,7 @@ def github_download_artifact(artifact_id, token, max_bytes=ARTIFACT_FALLBACK_MAX
     path = f'/repos/{source_repository()}/actions/artifacts/{artifact_id}/zip'
     opener = build_opener(_StripAuthOnCrossHostRedirect())
     try:
-        with opener.open(_github_request(path, token, timeout), timeout=timeout) as response:
+        with opener.open(_github_request(path, token), timeout=timeout) as response:
             chunks = []
             total = 0
             while True:
@@ -1172,10 +1189,10 @@ def github_download_artifact(artifact_id, token, max_bytes=ARTIFACT_FALLBACK_MAX
                 chunks.append(chunk)
             return b''.join(chunks)
     except HTTPError as error:
-        if error.code == 429 or 500 <= error.code <= 599:
+        if github_api_retryable(error):
             raise GitHubApiUnavailable(f'GitHub artifact download HTTP {error.code}') from error
         raise ValueError(f'GitHub artifact download HTTP {error.code}') from error
-    except (URLError, TimeoutError, OSError) as error:
+    except (HTTPException, OSError) as error:
         raise GitHubApiUnavailable(f'GitHub artifact download unavailable: {error}') from error
 
 
@@ -1194,26 +1211,47 @@ def validate_trusted_nightly_run(run, repository, default_branch):
     head_sha = run.get('head_sha')
     if not isinstance(head_sha, str) or not re.fullmatch(r'[0-9a-f]{40}', head_sha):
         raise ValueError('Workflow run head SHA is invalid')
+    repository_ids = []
     for field in ('repository', 'head_repository'):
         value = run.get(field)
-        if value is not None:
-            name = value.get('full_name') if isinstance(value, dict) else None
-            if not isinstance(name, str) or name.lower() != repository.lower():
-                raise ValueError(f'Workflow run {field} differs from current repository')
+        name = value.get('full_name') if isinstance(value, dict) else None
+        if not isinstance(name, str) or name.lower() != repository.lower():
+            raise ValueError(f'Workflow run {field} differs from current repository')
+        repository_id = value.get('id')
+        if type(repository_id) is not int or repository_id <= 0:
+            raise ValueError(f'Workflow run {field} id is invalid')
+        repository_ids.append(repository_id)
+    if repository_ids[0] != repository_ids[1]:
+        raise ValueError('Workflow run head and base repositories differ')
     run_id = run.get('id')
-    if not isinstance(run_id, int) or run_id <= 0:
+    if type(run_id) is not int or run_id <= 0:
         raise ValueError('Workflow run id is invalid')
-    attempt = run.get('run_attempt', 1)
-    if not isinstance(attempt, int) or attempt < 1:
+    attempt = run.get('run_attempt')
+    if type(attempt) is not int or attempt < 1:
         raise ValueError('Workflow run attempt is invalid')
-    return run_id, attempt, head_sha
+    return run_id, attempt, head_sha, repository_ids[0]
+
+
+def github_api_list(path, key, token):
+    # The workflows normally have fewer than 30 jobs and artifacts per attempt.
+    # Read a second page for runs with many attempts, while bounding API work.
+    result = []
+    for page in (1, 2):
+        listing = github_api_json(f'{path}?per_page=100&page={page}', token)
+        entries = listing.get(key)
+        if not isinstance(entries, list):
+            raise ValueError(f'Workflow run {key} listing is malformed')
+        result.extend(entries[:100])
+        if len(entries) < 100 or listing.get('total_count') == len(result):
+            break
+    return result
 
 
 def artifact_candidates(kind, platform, repository, default_branch, token, now=None):
     prefix = 'native' if kind == 'native' else 'jni-evidence'
     now = utc_now() if now is None else now
     runs_path = (f'/repos/{repository}/actions/workflows/build-nightly-lattice.yml/runs'
-                 f'?branch={quote(default_branch, safe="")}&per_page={ARTIFACT_FALLBACK_RUN_LIMIT}')
+                 f'?branch={quote(default_branch, safe="")}&status=success&per_page={ARTIFACT_FALLBACK_RUN_LIMIT}')
     try:
         listing = github_api_json(runs_path, token)
     except (GitHubApiUnavailable, ValueError) as error:
@@ -1224,21 +1262,19 @@ def artifact_candidates(kind, platform, repository, default_branch, token, now=N
         print('Artifact fallback run listing is malformed')
         return []
     candidates = []
+    pattern = re.compile(re.escape(prefix) + r'-([0-9]+)-([1-9][0-9]*)-' + re.escape(platform))
     for run in runs[:ARTIFACT_FALLBACK_RUN_LIMIT]:
         try:
-            run_id, run_attempt, head_sha = validate_trusted_nightly_run(run, repository, default_branch)
-            artifacts_path = (f'/repos/{repository}/actions/runs/{run_id}/artifacts'
-                              f'?per_page=100')
-            artifacts = github_api_json(artifacts_path, token).get('artifacts')
-            if not isinstance(artifacts, list):
-                raise ValueError('Workflow run artifacts listing is malformed')
+            run_id, run_attempt, head_sha, repository_id = validate_trusted_nightly_run(
+                run, repository, default_branch)
+            artifacts = github_api_list(f'/repos/{repository}/actions/runs/{run_id}/artifacts',
+                                        'artifacts', token)
         except GitHubApiUnavailable as error:
             print(f'Artifact fallback API unavailable: {error}')
             return []
         except ValueError as error:
             print(f'Skipping untrusted workflow run candidate: {error}')
             continue
-        pattern = re.compile(re.escape(prefix) + r'-([0-9]+)-([1-9][0-9]*)-' + re.escape(platform))
         for artifact in artifacts:
             try:
                 if not isinstance(artifact, dict):
@@ -1255,7 +1291,7 @@ def artifact_candidates(kind, platform, repository, default_branch, token, now=N
                 if name_attempt > run_attempt:
                     raise ValueError('Artifact attempt is ahead of workflow run attempt')
                 artifact_id = artifact.get('id')
-                if not isinstance(artifact_id, int) or artifact_id <= 0:
+                if type(artifact_id) is not int or artifact_id <= 0:
                     raise ValueError('Artifact id is invalid')
                 if artifact.get('expired') is not False:
                     raise ValueError('Artifact is expired or expiry is unknown')
@@ -1263,7 +1299,7 @@ def artifact_candidates(kind, platform, repository, default_branch, token, now=N
                 if expires_at <= now:
                     raise ValueError('Artifact expires_at has passed')
                 size = artifact.get('size_in_bytes')
-                if isinstance(size, int) and (size <= 0 or size > ARTIFACT_FALLBACK_MAX_BYTES):
+                if type(size) is not int or not 0 < size <= ARTIFACT_FALLBACK_MAX_BYTES:
                     raise ValueError('Artifact size is outside the accepted bound')
                 provenance = artifact.get('workflow_run')
                 if not isinstance(provenance, dict):
@@ -1274,12 +1310,43 @@ def artifact_candidates(kind, platform, repository, default_branch, token, now=N
                     raise ValueError('Artifact workflow head SHA mismatch')
                 if provenance.get('head_branch') != default_branch:
                     raise ValueError('Artifact workflow head branch mismatch')
-                candidates.append((run_id, name_attempt, artifact_id, artifact))
-            except (ValueError, TypeError) as error:
+                if (provenance.get('repository_id') != repository_id or
+                        provenance.get('head_repository_id') != repository_id):
+                    raise ValueError('Artifact workflow repositories do not match the run')
+                candidates.append((run_id, name_attempt, artifact_id, head_sha, run['event']))
+            except (ValueError, TypeError, OverflowError) as error:
                 print(f'Skipping invalid artifact candidate: {error}')
                 continue
     candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
     return candidates
+
+
+def validate_artifact_record(record, run_id, attempt, head_sha, event, reused):
+    if (not isinstance(record, dict) or str(record.get('artifact_run_id')) != str(run_id) or
+            type(record.get('artifact_run_attempt')) is not int or record['artifact_run_attempt'] != attempt):
+        raise ValueError('Artifact record does not match the named run and attempt')
+    if not reused and (record.get('source_sha') != head_sha or record.get('source_commit') != head_sha or
+                       record.get('source_event') != event or
+                       not str(record.get('source_run_url')).endswith(f'/actions/runs/{run_id}')):
+        raise ValueError('Fresh artifact source does not match the producing workflow run')
+
+
+def validate_artifact_producer(kind, platform, run_id, attempt, head_sha, token, reused):
+    if kind == 'native':
+        job = ('prepare / Prepare publication plan and restore cached natives (nightly, serial 1)' if reused else
+               f'Build native Box3D matrix ({platform}) / Build native Box3D ({platform})')
+    else:
+        job = ('jni-cache / Restore cached JNI verification evidence and choose dynamic check matrix' if reused else
+               f'Verify final JAR JNI matrix ({platform}) / Verify final JAR JNI ({platform})')
+    path = f'/repos/{source_repository()}/actions/runs/{run_id}/attempts/{attempt}/jobs'
+    for entry in github_api_list(path, 'jobs', token):
+        if not isinstance(entry, dict):
+            continue
+        if (entry.get('name') == f'nightly / {job}' and entry.get('run_id') == run_id and
+                entry.get('head_sha') == head_sha and
+                entry.get('run_attempt') == attempt and entry.get('conclusion') == 'success'):
+            return
+    raise ValueError('Artifact producer job did not succeed in the named attempt')
 
 
 def extract_artifact_zip(data, target):
@@ -1290,6 +1357,8 @@ def extract_artifact_zip(data, target):
             infos = archive.infolist()
             if not infos or len(infos) > 50:
                 raise ValueError('Artifact archive has an unexpected member count')
+            total = 0
+            files = set()
             for info in infos:
                 if info.is_dir():
                     continue
@@ -1299,8 +1368,12 @@ def extract_artifact_zip(data, target):
                 relative = PurePosixPath(name)
                 if '..' in relative.parts:
                     raise ValueError('Artifact archive contains a traversal path')
-                if info.file_size > ARTIFACT_FALLBACK_MAX_BYTES:
-                    raise ValueError('Artifact member exceeds the accepted bound')
+                if relative in files:
+                    raise ValueError('Artifact archive contains a duplicate file')
+                files.add(relative)
+                total += info.file_size
+                if total > ARTIFACT_FALLBACK_MAX_BYTES:
+                    raise ValueError('Artifact extracted size exceeds the accepted bound')
                 destination = target.joinpath(*relative.parts)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(archive.read(info))
@@ -1320,12 +1393,16 @@ def restore_native_from_artifact(platform, destination, token, default_branch, n
     except GitHubApiUnavailable as error:
         print(f'skip source native artifact lookup unavailable: {error}')
         return None
-    for run_id, attempt, artifact_id, artifact in candidates:
+    for run_id, attempt, artifact_id, head_sha, event in candidates:
         try:
             data = github_download_artifact(artifact_id, token)
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 extract_artifact_zip(data, root)
+                record = json.loads((root / 'native-manifest.json').read_text(encoding='utf-8'))
+                reused = isinstance(record, dict) and record.get('reused') is True
+                validate_artifact_record(record, run_id, attempt, head_sha, event, reused)
+                validate_artifact_producer('native', platform, run_id, attempt, head_sha, token, reused)
                 restored = restore_native_platform(platform, root, destination)
             print(f'Restored native library from artifact {artifact_id} '
                   f'(run {run_id} attempt {attempt})')
@@ -1349,7 +1426,7 @@ def restore_evidence_from_artifact(platform, bundle_jar, token, default_branch, 
     except GitHubApiUnavailable as error:
         print(f'skip source evidence artifact lookup unavailable: {error}')
         return None
-    for run_id, attempt, artifact_id, artifact in candidates:
+    for run_id, attempt, artifact_id, head_sha, event in candidates:
         try:
             data = github_download_artifact(artifact_id, token)
             with tempfile.TemporaryDirectory() as directory:
@@ -1363,7 +1440,11 @@ def restore_evidence_from_artifact(platform, bundle_jar, token, default_branch, 
                             continue
                         if cached.get('check') != f'native:{platform}':
                             continue
-                        generated = build_reused_evidence(platform, cached, bundle_jar, now)
+                        reused = cached.get('mode') == 'reused'
+                        validate_artifact_record(cached, run_id, attempt, head_sha, event, reused)
+                        report = build_reused_evidence(platform, cached, bundle_jar, now)
+                        validate_artifact_producer('evidence', platform, run_id, attempt, head_sha, token, reused)
+                        generated = report
                         break
                     except (ValueError, OSError, KeyError) as error:
                         print(f'Ignoring invalid evidence member {file.name}: {error}')
@@ -1659,7 +1740,8 @@ def build_reused_evidence(platform, cached, bundle_jar, now=None):
         'source_run_url': cached['source_run_url'], 'source_commit': cached['source_commit'],
         'source_repository': cached['source_repository'], 'source_event': cached['source_event'],
         'source_trusted': True, 'verified_at': cached['verified_at'],
-        'source_bundle_sha256': cached.get('bundle_sha256'),
+        'source_bundle_sha256': cached.get('source_bundle_sha256') if cached.get('mode') == 'reused'
+        else cached.get('bundle_sha256'),
         **artifact_provenance(),
     }
 
@@ -2133,6 +2215,7 @@ def main():
     parser.add_argument('--event-path', default='')
     parser.add_argument('--ref', default='')
     parser.add_argument('--write-granted', default='false')
+    parser.add_argument('--cache-warmup', default='false')
     parser.add_argument('--read-only-override', default='false')
     parser.add_argument('--base', default='')
     parser.add_argument('--head', default='')

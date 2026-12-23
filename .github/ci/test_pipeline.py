@@ -1635,8 +1635,8 @@ def _trusted_nightly_run(run_id=777, attempt=1, head_sha='b' * 40, **overrides):
         'head_branch': 'master',
         'head_sha': head_sha,
         'run_attempt': attempt,
-        'repository': {'full_name': 'LatticeTeam/Lattice'},
-        'head_repository': {'full_name': 'LatticeTeam/Lattice'},
+        'repository': {'full_name': 'LatticeTeam/Lattice', 'id': 1042413250},
+        'head_repository': {'full_name': 'LatticeTeam/Lattice', 'id': 1042413250},
     }
     run.update(overrides)
     return run
@@ -1651,37 +1651,56 @@ def _artifact_entry(run_id, attempt, platform, size, kind='native',
         'expired': False,
         'expires_at': expires_at,
         'size_in_bytes': size,
-        'workflow_run': {'id': run_id, 'head_sha': 'b' * 40, 'head_branch': 'master'},
+        'workflow_run': {'id': run_id, 'head_sha': 'b' * 40, 'head_branch': 'master',
+                         'repository_id': 1042413250, 'head_repository_id': 1042413250},
     }
     entry.update(overrides)
     return entry
 
 
-def _native_artifact_payload(platform, marker=b''):
+def _native_artifact_payload(platform, marker=b'', attempt=1):
     data = synthetic_native(platform) + marker
     manifest = {
         'schema': pipeline.NATIVE_MANIFEST_SCHEMA,
         'platform': platform,
-        'source_sha': 'a' * 40,
-        'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
+        'source_sha': 'b' * 40,
+        'version': '1.0.0-nightly-20261221-bbbbbbbbbbbb',
         'sha256': pipeline.bytes_digest(data),
         'native_input_hash': pipeline.native_input_hash(platform),
         'fingerprint': pipeline.native_input_hash(platform),
         'reused': False,
-        'source_commit': 'c' * 40,
+        'source_commit': 'b' * 40,
         'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/777',
         'source_repository': pipeline.source_repository(),
         'source_event': 'schedule',
         'source_trusted': True,
         'verified_at': pipeline.utc_timestamp(),
         'artifact_run_id': '777',
-        'artifact_run_attempt': 1,
+        'artifact_run_attempt': attempt,
     }
     entries = {
         'native-manifest.json': json.dumps(manifest).encode(),
         f'native/{platform}/{pipeline.PLATFORMS[platform]}': data,
     }
     return entries, manifest, data
+
+
+def _artifact_api(run, artifacts, platform, conclusion='success', *, kind='native'):
+    def respond(path, token):
+        if '/runs?' in path:
+            if 'status=success' not in path:
+                raise AssertionError('The API must filter for successful runs before applying the limit')
+            return {'workflow_runs': [run]}
+        if '/artifacts?' in path:
+            return {'artifacts': artifacts, 'total_count': len(artifacts)}
+        attempt = int(path.split('/attempts/')[1].split('/')[0])
+        name = (f'Build native Box3D matrix ({platform}) / Build native Box3D ({platform})'
+                if kind == 'native' else
+                'jni-cache / Restore cached JNI verification evidence and choose dynamic check matrix')
+        return {'jobs': [{'name': f'nightly / {name}', 'run_id': run['id'],
+                          'run_attempt': attempt, 'head_sha': run['head_sha'],
+                          'conclusion': conclusion}], 'total_count': 1}
+    return respond
 
 
 class CacheAndArtifactGovernanceTest(unittest.TestCase):
@@ -1699,7 +1718,7 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
         self.assertEqual('authorized-write', allowed['reason'])
         warmup = pipeline.gradle_cache_policy(
             'latticeteam/lattice', 'workflow_dispatch', 'refs/heads/main', 'main',
-            write_granted='true')
+            write_granted='true', cache_warmup=True)
         self.assertTrue(warmup['write'])
         rollback = pipeline.gradle_cache_policy(
             'LatticeTeam/Lattice', 'schedule', 'refs/heads/master', 'master',
@@ -1710,7 +1729,8 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             (('OtherTeam/Lattice', 'schedule', 'refs/heads/master', 'master', True), 'repository-not-upstream'),
             (('LatticeTeam/Lattice', 'push', 'refs/heads/master', 'master', True), 'event-not-authorized'),
             (('LatticeTeam/Lattice', 'pull_request', 'refs/heads/master', 'master', True), 'event-not-authorized'),
-            (('LatticeTeam/Lattice', 'workflow_dispatch', 'refs/heads/feature', 'master', True), 'ref-not-default-branch'),
+            (('LatticeTeam/Lattice', 'workflow_dispatch', 'refs/heads/master', 'master', True), 'event-not-authorized'),
+            (('LatticeTeam/Lattice', 'workflow_dispatch', 'refs/heads/feature', 'master', True, False, True), 'ref-not-default-branch'),
             (('LatticeTeam/Lattice', 'schedule', 'refs/heads/master', 'main', True), 'ref-not-default-branch'),
         ]:
             denied = pipeline.gradle_cache_policy(*args)
@@ -1789,7 +1809,6 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
                 self.assertEqual({(False, False), (False, True), (True, False), (True, True)}, pairs)
 
     def test_artifact_fallback_native_and_evidence_normal_path(self):
-        from unittest.mock import MagicMock
         platform = 'linux-x86_64'
         entries, manifest, data = _native_artifact_payload(platform)
         archive = _zip_bytes(entries)
@@ -1798,12 +1817,8 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             destination = root / 'restored'
-            api = MagicMock()
-            api.side_effect = lambda path, token, timeout=30: (
-                {'workflow_runs': [run]} if '/runs?' in path
-                else {'artifacts': [artifact]})
             with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api), \
+                    patch.object(pipeline, 'github_api_json', side_effect=_artifact_api(run, [artifact], platform)), \
                     patch.object(pipeline, 'github_download_artifact', return_value=archive):
                 restored = pipeline.restore_native_from_artifact(
                     platform, destination, 'token', 'master')
@@ -1818,17 +1833,15 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             bundle, jar, plan, bundle_manifest, natives = (
                 PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._gate_bundle(root))
             report = PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._reused_evidence(
-                platform, jar, natives)
+                platform, jar, natives, artifact_run_id='777', artifact_run_attempt=1,
+                source_bundle_sha256='a' * 64)
             evidence_archive = _zip_bytes({f'jni-evidence-{platform}.json':
                                            json.dumps(report).encode()})
             evidence_artifact = _artifact_entry(777, 1, platform, len(evidence_archive),
                                                kind='evidence')
-            evidence_api = MagicMock()
-            evidence_api.side_effect = lambda path, token, timeout=30: (
-                {'workflow_runs': [run]} if '/runs?' in path
-                else {'artifacts': [evidence_artifact]})
+            evidence_api = _artifact_api(run, [evidence_artifact], platform, kind='evidence')
             with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', evidence_api), \
+                    patch.object(pipeline, 'github_api_json', side_effect=evidence_api), \
                     patch.object(pipeline, 'github_download_artifact', return_value=evidence_archive):
                 generated = pipeline.restore_evidence_from_artifact(
                     platform, jar, 'token', 'master')
@@ -1837,6 +1850,7 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             self.assertEqual(report['verified_at'], generated['verified_at'])
             self.assertEqual(report['fingerprint'], generated['fingerprint'])
             self.assertEqual(report['source_run_url'], generated['source_run_url'])
+            self.assertEqual(report['source_bundle_sha256'], generated['source_bundle_sha256'])
 
     def test_artifact_fallback_rejects_untrusted_failed_expired_and_tampered(self):
         platform = 'linux-x86_64'
@@ -1851,6 +1865,10 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
                 'wrong-branch': ([_trusted_nightly_run(head_branch='feature')], artifact_for(archive)),
                 'wrong-head-repo': ([_trusted_nightly_run(
                     head_repository={'full_name': 'attacker/fork'})], artifact_for(archive)),
+                'missing-head-repo': ([_trusted_nightly_run(head_repository=None)], artifact_for(archive)),
+                'wrong-artifact-repo': ([_trusted_nightly_run()], artifact_for(
+                    archive, workflow_run={'id': 777, 'head_sha': 'b' * 40, 'head_branch': 'master',
+                                           'repository_id': 1042413250, 'head_repository_id': 123})),
                 'expired-flag': ([_trusted_nightly_run()], artifact_for(archive, expired=True)),
                 'expired-time': ([_trusted_nightly_run()], artifact_for(
                     archive, expires_at='2020-01-01T00:00:00Z')),
@@ -1873,12 +1891,9 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             tampered_entries = dict(entries)
             tampered_entries[f'native/{platform}/{pipeline.PLATFORMS[platform]}'] = data + b'tamper'
             tampered_archive = _zip_bytes(tampered_entries)
-            api = MagicMock()
-            api.side_effect = lambda path, token, timeout=30: (
-                {'workflow_runs': [_trusted_nightly_run()]} if '/runs?' in path
-                else {'artifacts': [artifact_for(tampered_archive)]})
+            api = _artifact_api(_trusted_nightly_run(), [artifact_for(tampered_archive)], platform)
             with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api), \
+                    patch.object(pipeline, 'github_api_json', side_effect=api), \
                     patch.object(pipeline, 'github_download_artifact', return_value=tampered_archive):
                 self.assertIsNone(pipeline.restore_native_from_artifact(
                     platform, root / 'tampered', 'token', 'master'))
@@ -1896,7 +1911,7 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             bundle, jar, plan, bundle_manifest, natives = (
                 PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._gate_bundle(root))
             old = PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._reused_evidence(
-                platform, jar, natives,
+                platform, jar, natives, artifact_run_id='777', artifact_run_attempt=1,
                 verified_at=pipeline.utc_timestamp(pipeline.utc_now() - timedelta(days=31)))
             evidence_archive = _zip_bytes({f'evidence-{platform}.json': json.dumps(old).encode()})
             evidence_artifact = _artifact_entry(777, 1, platform, len(evidence_archive), kind='evidence')
@@ -1933,11 +1948,9 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
                 with self.assertRaises(pipeline.GitHubApiUnavailable):
                     pipeline.github_api_json('/repos/x/y/actions/artifacts', 'token')
             # Missing platform artifact is a rebuild miss while another platform succeeds.
-            api = MagicMock()
-            api.side_effect = lambda path, token, timeout=30: (
-                {'workflow_runs': [run]} if '/runs?' in path else {'artifacts': [artifact]})
+            api = _artifact_api(run, [artifact], platform)
             with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api), \
+                    patch.object(pipeline, 'github_api_json', side_effect=api), \
                     patch.object(pipeline, 'github_download_artifact', return_value=archive):
                 self.assertIsNone(pipeline.restore_native_from_artifact(
                     'linux-x86_64', root / 'missing', 'token', 'master'))
@@ -1969,10 +1982,48 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             summary = json.loads((destination / 'restore-summary.json').read_text())
             self.assertEqual({'cache': 0, 'artifact': 1, 'rebuild': 2}, summary['counts'])
 
+    def test_artifact_fallback_checks_payload_identity_and_producer_attempt(self):
+        platform = 'linux-x86_64'
+        entries, record, _ = _native_artifact_payload(platform)
+        run = _trusted_nightly_run(attempt=2)
+        artifact = _artifact_entry(777, 1, platform, len(_zip_bytes(entries)))
+        with tempfile.TemporaryDirectory() as directory:
+            for changes, conclusion in (
+                    ({'artifact_run_attempt': 2}, 'success'),
+                    ({'artifact_run_id': '888'}, 'success'),
+                    ({'source_sha': 'c' * 40}, 'success'),
+                    ({}, 'failure')):
+                with self.subTest(changes=changes, conclusion=conclusion):
+                    payload = dict(entries, **{'native-manifest.json': json.dumps(record | changes)})
+                    api = _artifact_api(run, [artifact], platform, conclusion)
+                    with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
+                            patch.object(pipeline, 'github_api_json', side_effect=api) as query, \
+                            patch.object(pipeline, 'github_download_artifact', return_value=_zip_bytes(payload)):
+                        self.assertIsNone(pipeline.restore_native_from_artifact(platform, directory, 'token', 'master'))
+                    if not changes:
+                        self.assertIn('/attempts/1/jobs', query.call_args.args[0])
+                    self.assertFalse((Path(directory) / platform).exists())
+
+    def test_artifact_listing_paginates_and_handles_truncated_http_response(self):
+        from http.client import IncompleteRead
+        from urllib.error import HTTPError
+
+        with patch.object(pipeline, 'github_api_json', side_effect=(
+                {'artifacts': [None] * 100, 'total_count': 101},
+                {'artifacts': [{'id': 1}], 'total_count': 101})) as query:
+            self.assertEqual({'id': 1}, pipeline.github_api_list('/artifacts', 'artifacts', 'token')[-1])
+            self.assertTrue(query.call_args.args[0].endswith('page=2'))
+        for error in (IncompleteRead(b'{'), HTTPError('https://api.github.com', 403, 'rate limit',
+                                                     {'X-RateLimit-Remaining': '0'}, None)):
+            with patch.object(pipeline, 'build_opener') as opener:
+                opener.return_value.open.side_effect = error
+                with self.assertRaises(pipeline.GitHubApiUnavailable):
+                    pipeline.github_api_json('/runs', 'token')
+
     def test_artifact_fallback_chooses_latest_attempt_and_keeps_cache_priority(self):
         platform = 'linux-x86_64'
         entries_one, manifest, data_one = _native_artifact_payload(platform, marker=b'attempt-1')
-        entries_two, _, data_two = _native_artifact_payload(platform, marker=b'attempt-2')
+        entries_two, _, data_two = _native_artifact_payload(platform, marker=b'attempt-2', attempt=2)
         archive_one = _zip_bytes(entries_one)
         archive_two = _zip_bytes(entries_two)
         tampered_two = dict(entries_two)
@@ -1983,9 +2034,7 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def api_for(artifacts):
-                api = MagicMock()
-                api.side_effect = lambda path, token, timeout=30: (
-                    {'workflow_runs': [run]} if '/runs?' in path else {'artifacts': artifacts})
+                api = MagicMock(side_effect=_artifact_api(run, artifacts, platform))
                 return api
             with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
                     patch.object(pipeline, 'github_api_json', api_for([artifact_one, artifact_two])), \
@@ -2045,7 +2094,7 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
         native_check = (root / '.github/workflows/reuse-native-check.yml').read_text()
         for name, text in (('prepare', prepare), ('jni-cache', jni_cache)):
             self.assertIn('GITHUB_TOKEN: ${{ github.token }}', text, name)
-            self.assertIn('--default-branch "${{ github.event.repository.default_branch }}"', text, name)
+            self.assertIn('LATTICE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}', text, name)
         self.assertEqual(3, jni_cache.count('retention-days: 35'))
         self.assertIn('retention-days: 35', native_check)
         self.assertEqual(1, native_check.count('retention-days: 35'))
@@ -2099,6 +2148,9 @@ class SelectiveVerificationTest(unittest.TestCase):
             ['unknown/file.txt'],
             ['modules/geometry/src/test/java/A.java', 'modules/formula/src/test/java/B.java'],
             ['external/slp/javet/src/A.java', 'external/slp/graalpy/src/B.java'],
+            ['external/uip/unknown/src/main/java/A.java'],
+            ['external/uip/ldlib/build.gradle'],
+            ['.gitignore'],
             ['.github/ci/fixtures/client/build.gradle'],
             ['modules/core/src/test/java/A.java'],
         ]

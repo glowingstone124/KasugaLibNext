@@ -9,6 +9,8 @@ on:
       - 'modules/create/**'
       - 'modules/iris-compat/**'
       - 'modules/modelling/src/main/java/cn/kycraft/lattice/rendering/models/mc/compat/iris/**'
+      - 'modules/modelling/libs/sodium-*.jar'
+      - 'modules/core/src/main/java/cn/kycraft/lattice/core/compat/**'
       - '.github/ci/fixtures/client/**'
       - '.github/workflows/client-compat-matrix.yml'
       - '.github/workflows/reuse-client-startup-check.yml'

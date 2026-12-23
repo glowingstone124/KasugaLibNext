@@ -22,6 +22,10 @@ public final class CompatActivation {
      * An optional adapter may activate only when its mod is present and its
      * isolated capability probe succeeded. A present mod with a missing or
      * incompatible adapter stays disabled instead of failing startup.
+     *
+     * @param modPresent whether the loader found the optional mod
+     * @param capabilityAvailable whether the adapter capability probe succeeded
+     * @return whether startup may use the adapter
      */
     public static boolean adapterActive(boolean modPresent, boolean capabilityAvailable) {
         return modPresent && capabilityAvailable;
@@ -32,6 +36,11 @@ public final class CompatActivation {
      * {@code none}, {@code create}, {@code iris} or {@code create-iris}.
      * Future single-token mod ids extend the same hyphen-separated grammar,
      * with covering-array generation bounded in {@code .github/ci/pipeline.py}.
+     *
+     * @param combination the compatibility combination
+     * @return an immutable set of requested mod ids
+     * @throws NullPointerException if the combination is null
+     * @throws IllegalArgumentException if the combination contains empty, duplicate or invalid mod ids
      */
     public static Set<String> requestedMods(String combination) {
         Objects.requireNonNull(combination, "combination");
@@ -50,7 +59,15 @@ public final class CompatActivation {
         return Set.copyOf(mods);
     }
 
-    /** True when the combination requests the given optional mod id. */
+    /**
+     * Checks whether the combination requests the given optional mod id.
+     *
+     * @param combination the compatibility combination accepted by {@link #requestedMods(String)}
+     * @param modId the exact optional mod id to check
+     * @return whether the combination requests the given mod
+     * @throws NullPointerException if either argument is null
+     * @throws IllegalArgumentException if the combination is invalid
+     */
     public static boolean requests(String combination, String modId) {
         Objects.requireNonNull(modId, "modId");
         return requestedMods(combination).contains(modId);

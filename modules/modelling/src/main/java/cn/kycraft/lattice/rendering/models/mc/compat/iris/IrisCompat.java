@@ -43,10 +43,11 @@ public class IrisCompat {
 
     public static void onStart() {
         irisModContainer = ModList.get().getModContainerById(IRIS_MOD_ID);
-        if (!isIrisPresent()) return;
+        boolean irisPresent = isIrisPresent();
+        if (!irisPresent) return;
 
         CompatCapability.Result<IrisIntegration> result = ADAPTER.result();
-        if (!CompatActivation.adapterActive(isIrisPresent(), result.available())) {
+        if (!CompatActivation.adapterActive(irisPresent, result.available())) {
             adapter = null;
             LOGGER.warn("Lattice Iris integration disabled ({}).", result.reason(), result.cause());
             return;

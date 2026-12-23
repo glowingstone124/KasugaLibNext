@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL11;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Set;
 @Mod(value = "lattice_ci_probe", dist = Dist.CLIENT)
 public final class ClientProbe {
     private boolean completed;
@@ -21,7 +22,9 @@ public final class ClientProbe {
         completed = true;
         String compat = System.getProperty("lattice.ci.compat");
         try {
-            boolean create = compat.contains("create"), iris = compat.contains("iris");
+            var activation = Class.forName("cn.kycraft.lattice.core.compat.CompatActivation");
+            var requested = (Set<?>) activation.getMethod("requestedMods", String.class).invoke(null, compat);
+            boolean create = requested.contains("create"), iris = requested.contains("iris");
             if (ModList.get().isLoaded("create") != create || ModList.get().isLoaded("iris") != iris)
                 throw new AssertionError("Unexpected optional mod set");
             Class<?> lib = Class.forName("cn.kycraft.lattice.Lattice");
@@ -34,11 +37,9 @@ public final class ClientProbe {
             Class<?> irisCompat = Class.forName("cn.kycraft.lattice.rendering.models.mc.compat.iris.IrisCompat");
             if ((Boolean) irisCompat.getMethod("isIrisPresent").invoke(null) != iris)
                 throw new AssertionError("Iris compatibility presence differs");
-            if (iris) {
-                var field = irisCompat.getDeclaredField("adapter");
-                field.setAccessible(true);
-                if (field.get(null) == null) throw new AssertionError("Iris adapter was not activated");
-            }
+            var field = irisCompat.getDeclaredField("adapter");
+            field.setAccessible(true);
+            if ((field.get(null) != null) != iris) throw new AssertionError("Unexpected Iris adapter activation");
             Path result = Path.of(System.getProperty("lattice.ci.result"));
             Files.createDirectories(result.getParent());
             Files.writeString(result, new Gson().toJson(Map.of("success", true, "compat", compat,

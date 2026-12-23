@@ -79,6 +79,7 @@ jobs:
         env:
           TRUSTED: ${{ inputs.trusted && github.event_name != 'pull_request' && inputs.channel == 'nightly' || inputs.trusted && github.event_name != 'pull_request' && inputs.channel == 'internal' }}
           GITHUB_TOKEN: ${{ github.token }}
+          LATTICE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HIT_LINUX: ${{ steps.restore-linux.outputs.cache-hit }}
           HIT_WINDOWS: ${{ steps.restore-windows.outputs.cache-hit }}
           HIT_MACOS: ${{ steps.restore-macos.outputs.cache-hit }}
@@ -86,7 +87,7 @@ jobs:
           python .github/ci/pipeline.py evidence-restore --bundle build/ci-bundle
           --cache-root build/ci-evidence-cache
           --hits "linux-x86_64=${HIT_LINUX},windows-x86_64=${HIT_WINDOWS},macos-aarch64=${HIT_MACOS}"
-          --trusted "$TRUSTED" --default-branch "${{ github.event.repository.default_branch }}"
+          --trusted "$TRUSTED"
           --destination build/ci-reused-evidence
       - name: Upload reused linux-x86_64 evidence
         # Keep the original verification timestamp, but stamp the current artifact attempt.
