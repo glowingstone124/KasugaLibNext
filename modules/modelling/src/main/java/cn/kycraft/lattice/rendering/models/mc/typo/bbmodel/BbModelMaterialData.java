@@ -20,6 +20,11 @@ record BbModelMaterialData(MaterialAlphaMode alphaMode, float alphaCutoff) imple
 
     static final float DEFAULT_ALPHA_CUTOFF = 0.5f;
 
+    @Override
+    public boolean clampAtlasUv() {
+        return true;
+    }
+
     record EmissiveMaps(BufferedImage albedo, BufferedImage specular, BufferedImage emissive) {}
 
     /**

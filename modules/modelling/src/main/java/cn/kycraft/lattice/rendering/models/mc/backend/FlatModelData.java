@@ -792,23 +792,27 @@ public class FlatModelData implements AutoCloseable {
 
     /**
      * Maps a vertex's sprite-local UV to its material's atlas region. Both unit endpoints
-     * map to their corresponding sprite edges; coordinates outside the unit interval repeat
-     * within the sprite before atlas interpolation.
+     * map to their corresponding sprite edges. Out-of-range coordinates clamp or repeat
+     * according to the material's baked atlas UV policy.
      *
      * @param vertexIndex index in the flattened model
      * @param dest destination for the atlas UV
      */
     public void getFinalUv(int vertexIndex, Vector2f dest) {
         int uvIndex = vertexIndex * 2;
+        int materialIndex = vertexMaterials[vertexIndex];
+        var materialData = materials[materialIndex].getData();
         mapAtlasUv(uv0s[uvIndex], uv0s[uvIndex + 1],
-                materialUvBounds, vertexMaterials[vertexIndex] * 8, dest);
+                materialUvBounds, materialIndex * 8,
+                materialData != null && materialData.clampAtlasUv(), dest);
     }
 
-    static void mapAtlasUv(float x, float y, float[] materialUvBounds, int matIndex, Vector2f dest) {
-        // NEW_ENTITY carries only the baked atlas UV. Keep closed sprite endpoints,
-        // and repeat out-of-range PMX coordinates within the sprite, not the atlas.
-        x = wrapOutsideSprite(x);
-        y = wrapOutsideSprite(y);
+    static void mapAtlasUv(float x, float y, float[] materialUvBounds, int matIndex,
+                           boolean clamp, Vector2f dest) {
+        // NEW_ENTITY interpolates only the baked atlas coordinates. Wrapping a
+        // Blockbench vertex just outside the canvas would stretch the face across the sprite.
+        x = clamp ? Math.clamp(x, 0f, 1f) : wrapOutsideSprite(x);
+        y = clamp ? Math.clamp(y, 0f, 1f) : wrapOutsideSprite(y);
 
         float u0 = materialUvBounds[matIndex];
         float v0 = materialUvBounds[matIndex + 1];
