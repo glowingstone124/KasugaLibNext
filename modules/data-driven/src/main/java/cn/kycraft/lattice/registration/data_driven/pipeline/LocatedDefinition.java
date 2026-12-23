@@ -10,6 +10,7 @@ import java.util.Objects;
 /**
  * A parsed definition together with its immutable source provenance.
  *
+ * @param <T> parsed definition type
  * @param key              normalized logical identity, or {@code null} for a legacy anonymous definition
  * @param handler          handler that parsed the value
  * @param definition       parsed value
@@ -29,6 +30,7 @@ public record LocatedDefinition<T>(
         String jsonPointer,
         int declarationOrder
 ) {
+    /** Validates the parsed definition and its immutable source provenance. */
     public LocatedDefinition {
         Objects.requireNonNull(handler, "handler");
         Objects.requireNonNull(definition, "definition");
@@ -39,6 +41,11 @@ public record LocatedDefinition<T>(
         if (declarationOrder < 0) throw new IllegalArgumentException("declarationOrder must not be negative");
     }
 
+    /**
+     * Returns the handler type name associated with this definition.
+     *
+     * @return top-level handler type name
+     */
     public String typeName() {
         return handler.getTypeName();
     }

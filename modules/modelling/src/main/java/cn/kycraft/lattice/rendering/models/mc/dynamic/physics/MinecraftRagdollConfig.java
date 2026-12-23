@@ -30,6 +30,15 @@ import java.util.function.Supplier;
  * Data-driven Minecraft binding for an {@link SkeletonRagdoll}. Resource packs may
  * provide their own body topology, joint limits, Box3D cadence and terrain
  * collision settings without changing model-loader code.
+ *
+ * @param profile ragdoll body topology and limits
+ * @param simulation simulation settings
+ * @param collision collision settings
+ * @param environment terrain-collision environment settings
+ * @param initialState initial position and velocities
+ * @param dragging mouse-drag settings
+ * @param updateMode physics update mode
+ * @param sleeping sleeping thresholds and delay
  */
 public record MinecraftRagdollConfig(
         SkeletonRagdoll.Profile profile,

@@ -14,17 +14,21 @@ import cn.kycraft.lattice.shader.Vec4Expr;
 
 /** The built-in black-hole fragment shader, authored entirely through the imperative Java DSL :)*/
 public final class BlackHoleShaderProvider {
+    /** Shader program identifier. */
     public static final String ID = "lattice:black_hole";
+    /** Global gravitational lensing multiplier parameter. */
     public static final ShaderParameter LENSING_SCALE = ShaderParameter.floatParameter(
             "LensingScale",
             "Global multiplier for gravitational lensing distortion",
             1.0f, 0.0f, 3.0f
     );
+    /** Global accretion-disk brightness parameter. */
     public static final ShaderParameter DISK_BRIGHTNESS = ShaderParameter.floatParameter(
             "DiskBrightness",
             "Global brightness multiplier for accretion disks",
             1.0f, 0.0f, 4.0f
     );
+    /** Global chromatic-aberration multiplier parameter. */
     public static final ShaderParameter CHROMATIC_SCALE = ShaderParameter.floatParameter(
             "ChromaticScale",
             "Global multiplier for chromatic aberration",
@@ -36,6 +40,11 @@ public final class BlackHoleShaderProvider {
     private BlackHoleShaderProvider() {
     }
 
+    /**
+     * Creates the fullscreen black-hole shader program.
+     *
+     * @return shader program definition
+     */
     public static ShaderProgram program() {
         return ShaderProgram.fullscreen(ID, BlackHoleShaderProvider::fragment);
     }

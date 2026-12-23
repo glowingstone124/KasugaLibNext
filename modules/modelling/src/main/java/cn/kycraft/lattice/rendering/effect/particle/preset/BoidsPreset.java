@@ -19,18 +19,42 @@ public final class BoidsPreset {
     private final Settings settings;
     private final Vector3f center = new Vector3f();
 
+    /**
+     * Creates a boids behavior preset.
+     *
+     * @param settings flocking settings
+     */
     public BoidsPreset(Settings settings) {
         this.settings = Objects.requireNonNull(settings, "settings");
     }
 
+    /**
+     * Sets the flock boundary center.
+     *
+     * @param value new flock center
+     */
     public synchronized void center(Vector3f value) {
         center.set(Objects.requireNonNull(value, "value"));
     }
 
+    /**
+     * Returns a copy of the flock boundary center.
+     *
+     * @return flock center
+     */
     public synchronized Vector3f center() {
         return new Vector3f(center);
     }
 
+    /**
+     * Creates a particle configured with the boids behavior.
+     *
+     * @param position initial particle position
+     * @param velocity initial particle velocity
+     * @param scale particle scale
+     * @param color particle color
+     * @return configured particle instance
+     */
     public ParticleInstance create(Vector3f position, Vector3f velocity,
                                    float scale, Vector4f color) {
         if (!(scale > 0)) throw new IllegalArgumentException("Boid scale must be positive");
@@ -42,6 +66,11 @@ public final class BoidsPreset {
                 .build();
     }
 
+    /**
+     * Returns the particle behavior backed by this preset.
+     *
+     * @return boids particle behavior
+     */
     public ParticleBehavior behavior() {
         return (particle, group, level) -> update(particle, group);
     }
@@ -120,6 +149,18 @@ public final class BoidsPreset {
         }
     }
 
+    /**
+     * Validated flocking parameters.
+     *
+     * @param neighborRadius neighbor search radius
+     * @param separationWeight separation steering weight
+     * @param alignmentWeight alignment steering weight
+     * @param cohesionWeight cohesion steering weight
+     * @param maxSpeed maximum particle speed
+     * @param maxForce maximum steering force
+     * @param boundaryRadius distance at which the flock is pulled toward its center
+     * @param boundaryWeight boundary steering weight
+     */
     public record Settings(
             float neighborRadius,
             float separationWeight,
@@ -130,6 +171,18 @@ public final class BoidsPreset {
             float boundaryRadius,
             float boundaryWeight
     ) {
+        /**
+         * Validates flocking parameters.
+         *
+         * @param neighborRadius neighbor search radius
+         * @param separationWeight separation steering weight
+         * @param alignmentWeight alignment steering weight
+         * @param cohesionWeight cohesion steering weight
+         * @param maxSpeed maximum particle speed
+         * @param maxForce maximum steering force
+         * @param boundaryRadius distance at which the flock is pulled toward its center
+         * @param boundaryWeight boundary steering weight
+         */
         public Settings {
             positive(neighborRadius, "neighborRadius");
             nonNegative(separationWeight, "separationWeight");
@@ -141,6 +194,11 @@ public final class BoidsPreset {
             nonNegative(boundaryWeight, "boundaryWeight");
         }
 
+        /**
+         * Returns the default flocking parameters.
+         *
+         * @return default settings
+         */
         public static Settings defaults() {
             return new Settings(4.5f, 0.075f, 0.045f, 0.032f, 0.18f, 0.012f, 12.0f, 0.08f);
         }

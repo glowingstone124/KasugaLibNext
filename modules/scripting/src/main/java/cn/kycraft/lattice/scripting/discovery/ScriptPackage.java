@@ -26,6 +26,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/** Represents a discovered script package and its child package hierarchy. */
 public class ScriptPackage {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -38,59 +39,138 @@ public class ScriptPackage {
     @lombok.Getter
     private ScriptThreadGroup threadGroup;
 
+    /**
+     * Creates a runnable package wrapper.
+     *
+     * @param resolved the resolved package metadata and resources
+     */
     public ScriptPackage(ResolvedPackage resolved) {
         this.resolved = resolved;
     }
 
+    /** Creates a grouping wrapper without a package descriptor. */
     public ScriptPackage() {
         this.resolved = null;
     }
 
+    /**
+     * Returns whether this wrapper has a resolved package to start.
+     *
+     * @return whether this package is runnable
+     */
     public boolean isRunnable() {
         return resolved != null;
     }
 
+    /**
+     * Returns package metadata.
+     *
+     * @return package metadata, or {@code null} for a grouping wrapper
+     */
     @Nullable
     public PackageInfo info() {
         return resolved == null ? null : resolved.info();
     }
 
+    /**
+     * Returns the resolved script engine.
+     *
+     * @return the script engine, or {@code null} for a grouping wrapper
+     */
     @Nullable
     public ScriptEngineType<?> engine() {
         return resolved == null ? null : resolved.engine();
     }
 
+    /**
+     * Adds a child package to this grouping wrapper.
+     *
+     * @param child the child package
+     */
     public void addChild(ScriptPackage child) {
         children.add(child);
     }
 
+    /**
+     * Returns the child package list.
+     *
+     * @return child packages in insertion order
+     */
     public List<ScriptPackage> children() {
         return children;
     }
 
+    /**
+     * Starts this package hierarchy using the legacy engine setup.
+     *
+     * @param parentGroup the parent script thread group
+     */
     public void start(ScriptThreadGroup parentGroup) {
         start(parentGroup, null);
     }
 
+    /** Installs APIs into a legacy script engine thread. */
     @FunctionalInterface
     public interface EngineSetup {
+        /**
+         * Installs APIs into a script thread.
+         *
+         * @param thread the package script thread
+         * @param engine the package script engine
+         * @throws ScriptException if installation fails
+         */
         void install(ScriptThread thread, ScriptEngine engine) throws ScriptException;
     }
 
+    /** Installs game APIs and optionally activates a game package. */
     @FunctionalInterface
     public interface GameEngineSetup {
+        /**
+         * Installs APIs for a resolved game package.
+         *
+         * @param owner the resolved package
+         * @param thread the package script thread
+         * @param engine the package script engine
+         * @return an activation action, or {@code null} when no activation is needed
+         * @throws ScriptException if installation fails
+         */
         @Nullable Runnable install(ResolvedPackage owner, ScriptThread thread, ScriptEngine engine) throws ScriptException;
     }
 
+    /**
+     * Starts this package hierarchy with an optional legacy engine setup.
+     *
+     * @param parentGroup the parent script thread group
+     * @param setup the API setup callback, or {@code null}
+     */
     public void start(ScriptThreadGroup parentGroup, @Nullable EngineSetup setup) {
         startInternal(parentGroup, null, null, setup);
     }
 
+    /**
+     * Starts this package hierarchy for game scripts with the default content-owner rule.
+     *
+     * @param parentGroup the parent script thread group
+     * @param side the logical side
+     * @param packages resolves package registries
+     * @param setup installs game APIs
+     * @return a future completed when content entries have started
+     */
     public CompletableFuture<Void> startInGame(ScriptThreadGroup parentGroup, LogicalSide side,
                                                Function<ResolvedPackage, PackageRegistry> packages, GameEngineSetup setup) {
         return startInGame(parentGroup, side, packages, owner -> !owner.info().entry().register().isEmpty(), setup);
     }
 
+    /**
+     * Starts this package hierarchy for game scripts.
+     *
+     * @param parentGroup the parent script thread group
+     * @param side the logical side
+     * @param packages resolves package registries
+     * @param contentOwner selects packages that own static content
+     * @param setup installs game APIs
+     * @return a future completed when content entries have started
+     */
     public CompletableFuture<Void> startInGame(ScriptThreadGroup parentGroup, LogicalSide side,
                                                Function<ResolvedPackage, PackageRegistry> packages,
                                                Predicate<ResolvedPackage> contentOwner, GameEngineSetup setup) {
@@ -102,7 +182,15 @@ public class ScriptPackage {
         return CompletableFuture.allOf(contentEntries.toArray(CompletableFuture[]::new));
     }
 
-    /** Opt-in logical-side startup. Legacy start() retains its physical-side contract. */
+    /**
+     * Starts managed packages for one concrete logical side.
+     *
+     * @param parentGroup the parent script thread group
+     * @param registry the managed script-block registry
+     * @param identities resolves package identities
+     * @param side the logical side
+     * @param explicitlyTrusted whether the package is trusted by the caller
+     */
     public void startManaged(ScriptThreadGroup parentGroup, ScriptBlockRegistry registry,
                              Function<ScriptPackage, ResourceUri> identities, LogicalSide side, boolean explicitlyTrusted) {
         if (side == LogicalSide.BOTH) throw new IllegalArgumentException("Concrete logical script side required");
@@ -231,6 +319,15 @@ public class ScriptPackage {
         }
     }
 
+    /**
+     * Executes content-registration entries against a package game registry.
+     *
+     * @param owner the package whose content is being registered
+     * @param packages the package registry available to the engine
+     * @param registry the target game registry
+     * @throws IOException if an entry script cannot be read
+     * @throws ScriptException if an entry script fails
+     */
     public static void registerContent(ResolvedPackage owner, PackageRegistry packages, ScriptGameRegistry registry)
             throws IOException, ScriptException {
         ScriptEngine engine = owner.engine().createForGame(console(owner.info().name()), packages);

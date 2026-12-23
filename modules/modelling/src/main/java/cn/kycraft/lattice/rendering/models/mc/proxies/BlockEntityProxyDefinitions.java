@@ -33,6 +33,19 @@ public final class BlockEntityProxyDefinitions {
     private BlockEntityProxyDefinitions() {
     }
 
+    /**
+     * Registers a proxy definition for a block-entity type.
+     *
+     * @param type block-entity type
+     * @param id proxy definition id
+     * @param template proxy template
+     * @param <T> block-entity type
+     * @param <I> input state type
+     * @param <O> output state type
+     * @param <C> configuration type
+     * @param <F> frame state type
+     * @return registered proxy definition
+     */
     public static <T extends BlockEntity, I, O, C, F> ProxyDefinition<T, I, O, C, F> register(
             BlockEntityType<T> type,
             ResourceLocation id,
@@ -64,6 +77,12 @@ public final class BlockEntityProxyDefinitions {
         return definition;
     }
 
+    /**
+     * Returns the proxy definition registered for a block-entity type.
+     *
+     * @param type block-entity type
+     * @return registered definition when present
+     */
     public static Optional<ProxyDefinition<?, ?, ?, ?, ?>> definition(
             BlockEntityType<?> type
     ) {
@@ -78,6 +97,19 @@ public final class BlockEntityProxyDefinitions {
         }
     }
 
+    /**
+     * Attaches a registered proxy definition to a block entity.
+     *
+     * @param type block-entity type
+     * @param element block entity receiving the proxy
+     * @param token attachment token
+     * @param <T> block-entity type
+     * @param <I> input state type
+     * @param <O> output state type
+     * @param <C> configuration type
+     * @param <F> frame state type
+     * @return attached session when a definition is registered
+     */
     public static <T extends BlockEntity, I, O, C, F>
     Optional<ProxySession<T, I, O, C, F>> attach(
             BlockEntityType<T> type,
@@ -104,6 +136,11 @@ public final class BlockEntityProxyDefinitions {
         return ProxyRuntime.GLOBAL.attach(definition, element, token);
     }
 
+    /**
+     * Unregisters the proxy definition associated with a block-entity type.
+     *
+     * @param type registered block-entity type
+     */
     public static void unregister(BlockEntityType<?> type) {
         Objects.requireNonNull(type, "type");
         unregisterType(type);
@@ -130,6 +167,11 @@ public final class BlockEntityProxyDefinitions {
         }
     }
 
+    /**
+     * Returns the block-entity types with registered proxy definitions.
+     *
+     * @return immutable set of registered types
+     */
     public static Set<BlockEntityType<?>> registeredTypes() {
         @SuppressWarnings("unchecked")
         Set<BlockEntityType<?>> types = (Set<BlockEntityType<?>>) (Set<?>) registeredTypeKeys();

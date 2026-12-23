@@ -14,6 +14,12 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
+/**
+ * Network payload carrying a script scene for one dimension.
+ *
+ * @param dimension the target dimension identifier
+ * @param json the serialized scene definition
+ */
 @EventBusSubscriber(modid = Lattice.MODID)
 public record ScriptScenePayload(ResourceLocation dimension, String json) implements CustomPacketPayload {
     private static final int MAX_LENGTH = 24_576;
@@ -21,6 +27,12 @@ public record ScriptScenePayload(ResourceLocation dimension, String json) implem
             ResourceLocation.fromNamespaceAndPath(Lattice.MODID, "script_scene"));
     private static final StreamCodec<FriendlyByteBuf, ScriptScenePayload> CODEC = StreamCodec.ofMember(
             ScriptScenePayload::write, buffer -> new ScriptScenePayload(buffer.readResourceLocation(), buffer.readUtf(MAX_LENGTH)));
+
+    /**
+     * Registers the script scene payload channel.
+     *
+     * @param event the payload registration event
+     */
 
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {

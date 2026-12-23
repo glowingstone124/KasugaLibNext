@@ -3,7 +3,16 @@ package cn.kycraft.lattice.rendering.models.mc.scene;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
-/** Immutable local bounds in Minecraft blocks (+Y up), including display displacement. */
+/**
+ * Immutable local bounds in Minecraft blocks (+Y up), including display displacement.
+ *
+ * @param minX minimum X coordinate
+ * @param minY minimum Y coordinate
+ * @param minZ minimum Z coordinate
+ * @param maxX maximum X coordinate
+ * @param maxY maximum Y coordinate
+ * @param maxZ maximum Z coordinate
+ */
 public record ModelBounds(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
     public ModelBounds {
         if (!Double.isFinite(minX) || !Double.isFinite(minY) || !Double.isFinite(minZ)

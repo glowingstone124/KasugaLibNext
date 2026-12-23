@@ -5,16 +5,29 @@ import lombok.Setter;
 import java.util.*;
 import java.util.function.Function;
 
+/** Matches complete segment paths against a {@link PathEntryFilterTreeNode} tree. */
 public class PathMatcher {
     @Setter
     PathEntryFilterTreeNode root;
     @Setter
     private boolean noExplore = false;
 
+    /**
+     * Creates a matcher using the supplied filter tree as its root.
+     *
+     * @param root root of the filter tree
+     */
     public PathMatcher(PathEntryFilterTreeNode root) {
         this.root = root;
     }
 
+    /**
+     * Discovers matching paths by asking {@code listFunction} for each path's children.
+     *
+     * @param listFunction lists child paths for a discovered path
+     * @param initialPath path at which discovery begins
+     * @return matching paths without duplicates
+     */
     public Collection<PathEntry> match(
             Function<PathEntry, Collection<PathEntry>> listFunction,
             PathEntry initialPath
@@ -25,11 +38,27 @@ public class PathMatcher {
         return list;
     }
 
+    /**
+     * Creates the collection used to deduplicate matches.
+     *
+     * @param <T> element type
+     * @return a new unique-value collection
+     */
     protected <T> Collection<T> createUniqueContainer() {
         return new HashSet<>();
     }
 
     /* Match with Discovery mode, which means we do not know the all directories, and we should list it one by one */
+    /**
+     * Matches one discovered path and recursively explores its children.
+     *
+     * @param entries collected matches
+     * @param listFunction lists children for a path
+     * @param node current filter-tree node
+     * @param path current path
+     * @param pathIndex segment index being tested
+     * @param lastResult result from the parent filter
+     */
     protected void match(
             Collection<PathEntry> entries,
             Function<PathEntry, Collection<PathEntry>> listFunction,
@@ -140,6 +169,13 @@ public class PathMatcher {
         }
     }
 
+    /**
+     * Matches a pre-collected set of paths through the filter tree.
+     *
+     * @param entries paths to test
+     * @param node tree node at which matching begins
+     * @return matching paths without duplicates
+     */
     public Collection<PathEntry> matchParallel(
             Collection<PathEntry> entries,
             PathEntryFilterTreeNode node
@@ -159,6 +195,17 @@ public class PathMatcher {
         return collected;
     }
 
+    /**
+     * Adds matches from a pre-collected set to the supplied result containers.
+     *
+     * @param parent path containing the current segment
+     * @param matched output collection for accepted paths
+     * @param entries paths currently being tested
+     * @param ignored paths pruned by the no-explore setting
+     * @param node current filter-tree node
+     * @param entryIndex segment index being tested
+     * @param lastTest result from the parent filter
+     */
     public void matchParallel(
             PathEntry parent,
             Collection<PathEntry> matched,

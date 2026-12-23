@@ -45,14 +45,31 @@ public final class ScriptGpuBuffer implements ReusableScriptHandle, ScriptHostRe
         }
     }
 
+    /**
+     * Returns the buffer identifier.
+     *
+     * @return the package-local buffer ID
+     */
     @Api public String id() { return id; }
 
+    /**
+     * Reports the buffer metadata to a callback.
+     *
+     * @param done the callback receiving the buffer metadata
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction done) throws ScriptException {
         game.call(done, () -> Map.of("id", id, "floatCount", floats, "vec4Count", floats / 4,
                 "closed", isClosed()));
     }
 
-    /** Replace the buffer contents. The supplied count must be a multiple of four. */
+    /**
+     * Replaces the complete buffer contents. The supplied count must be a multiple of four.
+     *
+     * @param values the RGBA float values
+     * @param done the callback receiving whether the update was applied
+     * @throws ScriptException if the values or callback are invalid
+     */
     @Api public void set(ScriptValue values, ScriptFunction done) throws ScriptException {
         float[] replacement = values(values);
         game.call(done, () -> {
@@ -63,7 +80,14 @@ public final class ScriptGpuBuffer implements ReusableScriptHandle, ScriptHostRe
         });
     }
 
-    /** Update complete RGBA32F texels at the zero-based vec4 offset. */
+    /**
+     * Updates complete RGBA32F texels at the zero-based vec4 offset.
+     *
+     * @param vec4Offset the destination offset measured in four-float texels
+     * @param values the RGBA float values
+     * @param done the callback receiving whether the update was applied
+     * @throws ScriptException if the values or callback are invalid
+     */
     @Api public void setRange(int vec4Offset, ScriptValue values, ScriptFunction done) throws ScriptException {
         float[] replacement = values(values);
         if (vec4Offset < 0) throw new IllegalArgumentException("GPU buffer offset cannot be negative");
@@ -77,6 +101,12 @@ public final class ScriptGpuBuffer implements ReusableScriptHandle, ScriptHostRe
         });
     }
 
+    /**
+     * Closes the buffer and reports whether it was still open.
+     *
+     * @param done the callback receiving whether the buffer was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             if (isClosed()) return false;

@@ -33,12 +33,18 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+/**
+ * Texture manager that loads color, normal-map, specular, and emissive atlases together.
+ */
 public class CombinedTextureManager extends LatticeTextureManager {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** Normal-map atlas paired with the primary texture atlas. */
     protected final TextureAtlas normalMap;
+    /** Specular or metallic-roughness atlas paired with the primary texture atlas. */
     protected final TextureAtlas specularMap;
+    /** Emission atlas sharing the primary atlas layout. */
     protected final TextureAtlas emissiveMap;
     private final Map<Object, SpriteUploader<?>[]> spriteUploaders;
     private final Map<Object, SpriteContents[]> caches;
@@ -49,10 +55,34 @@ public class CombinedTextureManager extends LatticeTextureManager {
     private final Function<ResourceLocation, SpriteContents>[] missingImages;
     private final DefaultSpriteSupplier[] defaultSprites;
 
+    /** Supplies a generated fallback sprite for one of the auxiliary atlases. */
     public interface DefaultSpriteSupplier {
+        /**
+         * Creates a default sprite for an atlas entry.
+         *
+         * @param rl sprite resource location
+         * @param width sprite width in pixels
+         * @param height sprite height in pixels
+         * @return generated sprite contents
+         */
         SpriteContents get(ResourceLocation rl, int width, int height);
     }
 
+    /**
+     * Creates a manager for color, normal, specular, and emissive texture atlases.
+     *
+     * @param type source type accepted by this manager
+     * @param name manager name
+     * @param textureManager Minecraft texture manager receiving the atlases
+     * @param textureAtlasLocation primary atlas location
+     * @param missingImage primary missing-image supplier, or {@code null}
+     * @param normalMapLocation normal-map atlas location
+     * @param missingNormalMapImage normal-map missing-image supplier, or {@code null}
+     * @param defaultNormalSprite normal-map default sprite supplier
+     * @param specularMapLocation specular atlas location
+     * @param missingSpecularMapImage specular missing-image supplier, or {@code null}
+     * @param defaultSpecularSprite specular default sprite supplier
+     */
     public CombinedTextureManager(SourceType type, String name,
                                   TextureManager textureManager,
                                   ResourceLocation textureAtlasLocation,
@@ -153,7 +183,7 @@ public class CombinedTextureManager extends LatticeTextureManager {
         return next;
     }
 
-    /** Current Lattice atlas missing sprites (texture, normal, specular), or null before first upload. */
+    /** Current Lattice atlas missing sprites (texture, normal, specular, emissive), or null before first upload. */
     private TextureAtlasSprite[] currentMissingSprites() {
         TextureAtlasSprite[] sprites = new TextureAtlasSprite[4];
         boolean any = false;
@@ -170,6 +200,14 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new UnsupportedOperationException("Use combinedLoadAndStitch instead for combined texture manager");
     }
 
+    /**
+     * Loads, stitches, and prepares all four combined atlases.
+     *
+     * @param loaders sprite loaders for the color, normal-map, specular, and emissive atlases
+     * @param mipLevel mipmap level used during stitching
+     * @param executor executor used for loading and stitching
+     * @return future containing the four prepared atlases in color, normal-map, specular, and emissive order
+     */
     protected CompletableFuture<SpriteLoader.Preparations[]> combinedLoadAndStitch(SpriteLoader[] loaders, int mipLevel, Executor executor) {
         return CompletableFuture.supplyAsync(this::combinedList, executor)
                 .thenCompose(list -> runCombinedSuppliers(list, executor))
@@ -199,6 +237,11 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new UnsupportedOperationException("Use combinedList instead for combined texture manager");
     }
 
+    /**
+     * Returns combined color, normal, specular, and emissive sprite suppliers.
+     *
+     * @return sprite suppliers used to build the four atlases
+     */
     protected List<Supplier<Pair<Object, SpriteContents[]>>> combinedList() {
         ResourceLocation missingNo = MissingTextureAtlasSprite.getLocation();
         List<Supplier<Pair<Object, SpriteContents[]>>> combined = new ArrayList<>();
@@ -280,6 +323,13 @@ public class CombinedTextureManager extends LatticeTextureManager {
         return combined;
     }
 
+    /**
+     * Requests a PBR bake for a texture identifier.
+     *
+     * @param identifier texture identifier
+     * @param source source image to bake
+     * @param profile PBR bake profile
+     */
     public void requestPbrBake(Object identifier, BufferedImage source, PbrBakeProfile profile) {
         bakeRequests.compute(identifier, (ignored, request) -> {
             if (request == null) return new BakeRequest(identifier, source, profile);
@@ -380,6 +430,13 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new UnsupportedOperationException("Use runCombinedSuppliers instead for combined texture manager");
     }
 
+    /**
+     * Evaluates combined sprite suppliers on the supplied executor.
+     *
+     * @param factories combined sprite suppliers
+     * @param executor executor used to evaluate suppliers
+     * @return future containing non-null combined sprite contents
+     */
     public CompletableFuture<List<SpriteContents[]>> runCombinedSuppliers(List<Supplier<Pair<Object, SpriteContents[]>>> factories, Executor executor) {
         List<CompletableFuture<SpriteContents[]>> list = factories.stream().map(
                 element -> CompletableFuture.supplyAsync(
@@ -395,6 +452,12 @@ public class CombinedTextureManager extends LatticeTextureManager {
         return Util.sequence(list).thenApply(param -> param.stream().filter(Objects::nonNull).toList());
     }
 
+    /**
+     * Uploads the four prepared atlases.
+     *
+     * @param preparations prepared color, normal-map, specular, and emissive atlas data
+     * @param profiler profiler receiving upload timing information
+     */
     protected void apply(List<SpriteLoader.Preparations> preparations, ProfilerFiller profiler) {
         profiler.startTick();
         profiler.push("upload");
@@ -409,17 +472,42 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new UnsupportedOperationException("Use apply(List<SpriteLoader.Preparations>) instead for combined texture manager");
     }
 
+    /**
+     * Registers a primary texture identifier for combined loading.
+     *
+     * @param sourceIdentifier source texture identifier
+     * @return empty because loading is completed during atlas reload
+     */
     @Override
     public Optional<InputStream> load(@NonNull Object sourceIdentifier) {
         return this.load(sourceIdentifier, null, null, null);
     }
 
+    /**
+     * Registers a texture identifier and optional normal and specular identifiers.
+     *
+     * @param sourceIdentifier primary texture identifier
+     * @param normalMapIdentifier normal-map identifier, or {@code null}
+     * @param specularMapIdentifier specular-map identifier, or {@code null}
+     * @return empty because loading is completed during atlas reload
+     */
     public Optional<InputStream> load(@NonNull Object sourceIdentifier,
                                       @Nullable Object normalMapIdentifier,
                                       @Nullable Object specularMapIdentifier) {
         return this.load(sourceIdentifier, normalMapIdentifier, specularMapIdentifier, null);
     }
 
+    /**
+     * Queues a texture and its optional maps for the next reload. The first registration
+     * for a primary identifier determines which maps are loaded.
+     *
+     * @param sourceIdentifier primary texture identifier
+     * @param normalMapIdentifier normal map identifier, or {@code null}
+     * @param specularMapIdentifier specular map identifier, or {@code null}
+     * @param emissiveMapIdentifier emission map identifier, or {@code null} for transparent emission
+     * @return empty because loading is deferred until reload
+     * @throws IllegalArgumentException if no source accepts the primary identifier
+     */
     public Optional<InputStream> load(@NonNull Object sourceIdentifier,
                                       @Nullable Object normalMapIdentifier,
                                       @Nullable Object specularMapIdentifier,
@@ -441,6 +529,12 @@ public class CombinedTextureManager extends LatticeTextureManager {
         throw new IllegalArgumentException("No source found for identifier: " + sourceIdentifier);
     }
 
+    /**
+     * Returns the uploaded primary sprite or the current missing sprite.
+     *
+     * @param identifier texture identifier
+     * @return uploaded sprite, missing sprite, or {@code null} before atlas upload
+     */
     @Override
     public TextureAtlasSprite get(Object identifier) {
         TextureAtlasSprite[] sprites = loadedSprites.get(identifier);
@@ -456,23 +550,41 @@ public class CombinedTextureManager extends LatticeTextureManager {
         return missing;
     }
 
+    /** @return primary color texture atlas */
     @Override
     public @NonNull TextureAtlas getTextureAtlas() {
         return super.getTextureAtlas();
     }
 
+    /**
+     * Returns the normal-map texture atlas.
+     *
+     * @return normal-map texture atlas
+     */
     public @NonNull TextureAtlas getNormalMap() {
         return normalMap;
     }
 
+    /**
+     * Returns the specular texture atlas.
+     *
+     * @return specular texture atlas
+     */
     public @NonNull TextureAtlas getSpecularMap() {
         return specularMap;
     }
 
+    /** @return the emissive texture atlas */
     public @NonNull TextureAtlas getEmissiveMap() {
         return emissiveMap;
     }
 
+    /**
+     * Returns one of the combined atlases.
+     *
+     * @param index zero for color, one for normal, two for specular, or three for emissive
+     * @return selected texture atlas
+     */
     public @NonNull TextureAtlas getAtlas(int index) {
         return switch (index) {
             case 0 -> getTextureAtlas();
@@ -483,6 +595,11 @@ public class CombinedTextureManager extends LatticeTextureManager {
         };
     }
 
+    /**
+     * Dumps all combined atlas contents to a directory.
+     *
+     * @param destDir destination directory
+     */
     public void dumpAllContents(Path destDir) {
         if (!destDir.toFile().exists()) {
             destDir.toFile().mkdirs();

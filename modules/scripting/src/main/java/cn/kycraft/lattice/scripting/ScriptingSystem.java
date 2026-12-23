@@ -26,6 +26,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+/** Owns script runtimes and connects them to the Minecraft event bus. */
 @Context()
 public class ScriptingSystem implements ScopedResourceManagerConsumer {
 
@@ -35,6 +36,10 @@ public class ScriptingSystem implements ScopedResourceManagerConsumer {
 
     @Inject() @Named("forgeEventBus")
     IEventBus eventBus;
+
+    /** Creates the scripting system bean. */
+    public ScriptingSystem() {
+    }
 
     @PostConstruct()
     void init() {
@@ -89,6 +94,11 @@ public class ScriptingSystem implements ScopedResourceManagerConsumer {
         if (rt != null) rt.finishServerStop();
     }
 
+    /**
+     * Advances the active server script runtime at the start of a server tick.
+     *
+     * @param event the server tick event
+     */
     public void onServerTick(ServerTickEvent.Pre event) {
         ScriptRuntime scriptRuntime = serverRuntime.get(event.getServer());
         if (scriptRuntime != null) scriptRuntime.tick();
@@ -99,11 +109,22 @@ public class ScriptingSystem implements ScopedResourceManagerConsumer {
         if (gameRuntime != null) gameRuntime.finishServerTick();
     }
 
+    /**
+     * Advances the active client script runtime at the start of a client tick.
+     *
+     * @param event the client tick event
+     */
     public void onClientTick(ClientTickEvent.Pre event) {
         ScriptRuntime scriptRuntime = clientRuntime;
         if (scriptRuntime != null) scriptRuntime.tick();
     }
 
+    /**
+     * Returns the game runtime for a server or the current client.
+     *
+     * @param server the target server, or {@code null} for the client runtime
+     * @return the active game runtime, or {@code null} when no runtime is loaded
+     */
     @Nullable
     public ScriptGameRuntime gameRuntime(@Nullable MinecraftServer server) {
         ScriptRuntime scriptRuntime = server == null ? clientRuntime : serverRuntime.get(server);

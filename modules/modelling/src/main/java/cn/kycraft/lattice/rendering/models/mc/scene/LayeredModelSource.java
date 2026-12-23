@@ -10,25 +10,71 @@ import java.util.TreeMap;
 
 /** Reusable layer planning for native renderers, including third-party schematic adapters. */
 public abstract class LayeredModelSource implements MinecraftModelSource {
-    /** Positions and bounds use one source-local coordinate system. */
+    /**
+     * Positions and bounds use one source-local coordinate system.
+     *
+     * @param x element X coordinate
+     * @param y element Y coordinate
+     * @param z element Z coordinate
+     * @param bounds element bounds
+     */
     public record Element(int x, int y, int z, ModelBounds bounds) {}
 
+    /**
+     * One layer slice and its isolation state.
+     *
+     * @param axis layer axis
+     * @param coordinate layer coordinate
+     * @param elements elements in the slice
+     * @param isolated whether the slice is rendered independently
+     */
     public record Slice(LayerLayout.Axis axis, int coordinate, List<Element> elements, boolean isolated) {
         public Slice { elements = List.copyOf(elements); }
     }
 
+    /**
+     * Returns the source-local elements used for layer planning.
+     *
+     * @return source-local elements
+     */
     protected abstract List<Element> elements();
-    /** Opt-in immutable geometry identity. Replace the key when elements change; null keeps live rebuilding. */
+    /**
+     * Returns an immutable identity for cached geometry planning.
+     *
+     * @return geometry identity, or {@code null} to rebuild the plan on every query
+     */
     protected Object geometryKey() { return null; }
+    /**
+     * Renders one planned slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     protected abstract void renderSlice(Slice slice, Context context);
+    /**
+     * Picks the nearest source element intersected by a slice ray.
+     *
+     * @param slice slice to test
+     * @param from source-local ray start
+     * @param to source-local ray end
+     * @return optional block hit
+     */
     protected java.util.Optional<BlockHit> pickSlice(Slice slice, net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 to) {
         return java.util.Optional.empty();
     }
-    /** Override to call an upstream whole-model renderer when all layers are assembled. */
+    /**
+     * Renders the source as one assembled model.
+     *
+     * @param context render context receiving the assembled model
+     */
     protected void renderAssembled(Context context) {
         renderSlice(new Slice(LayerLayout.Axis.Y, 0, elements(), false), context);
     }
-    /** Dynamic sources refresh only their private render data here, once per snapshot. */
+    /**
+     * Refreshes dynamic source data before a snapshot is planned.
+     *
+     * @param partialTick render partial tick for the snapshot
+     */
     protected void prepare(float partialTick) {}
     protected Matrix4f localTransform(float partialTick) { return new Matrix4f(); }
     protected boolean closed;

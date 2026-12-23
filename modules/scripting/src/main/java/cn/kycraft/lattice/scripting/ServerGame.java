@@ -73,6 +73,12 @@ public final class ServerGame {
         this.clicks = clicks;
     }
 
+    /**
+     * Queues a JSON world operation request for the server thread.
+     *
+     * @param requestJson the serialized request
+     * @return whether the request was accepted
+     */
     @Api
     public synchronized boolean submit(String requestJson) {
         if (closed || pending || result != null) return false;
@@ -83,6 +89,11 @@ public final class ServerGame {
         return true;
     }
 
+    /**
+     * Takes the most recent completed response.
+     *
+     * @return the response JSON, or {@code null} when no response is ready
+     */
     @Api
     public synchronized String take() {
         String response = result;

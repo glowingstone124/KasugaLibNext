@@ -21,11 +21,30 @@ public final class ScriptAudioBus implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns this bus's identifier.
+     *
+     * @return bus identifier
+     */
     @Api public String id() { return id; }
+
+    /**
+     * Reads the bus state.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> Map.of("id", id, "gain", gain, "voices", voices.size()));
     }
 
+    /**
+     * Sets the bus gain and reapplies it to all attached voices.
+     *
+     * @param rawGain gain in the inclusive range from zero to one
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void volume(Number rawGain, ScriptFunction callback) throws ScriptException {
         float value = rawGain.floatValue();
         if (!Float.isFinite(value) || value < 0 || value > 1) {

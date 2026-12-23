@@ -26,6 +26,12 @@ public final class ScriptDevices implements ReusableScriptHandle {
 
     ScriptDevices(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns or creates a named device graph.
+     *
+     * @param name graph name
+     * @return graph handle
+     */
     @Api public ScriptDeviceGraph graph(String name) {
         game.requireOwner();
         game.runtime.server();
@@ -38,16 +44,34 @@ public final class ScriptDevices implements ReusableScriptHandle {
         return graph;
     }
 
+    /**
+     * Lists registered device types.
+     *
+     * @return sorted device type ids
+     */
     @Api public List<String> types() {
         game.requireOwner();
         return DeviceRegistries.DEVICE.entrySet().stream().map(entry -> entry.getKey().location().toString()).sorted().toList();
     }
 
+    /**
+     * Returns a device handle by UUID.
+     *
+     * @param id device UUID
+     * @return device handle
+     */
     @Api public ScriptDevice get(String id) {
         game.requireOwner();
         return handles.get(new Address(UUID.fromString(id)), address -> new ScriptDevice(game, address.id()));
     }
 
+    /**
+     * Creates a device of the requested type.
+     *
+     * @param type device type id
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void create(String type, ScriptFunction callback) throws ScriptException {
         ResourceLocation key = GameData.id(type);
         game.runtime.server();
@@ -59,16 +83,39 @@ public final class ScriptDevices implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Lists all device handles.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void list(ScriptFunction callback) throws ScriptException {
         game.runtime.server();
         game.call(callback, () -> game.runtime.deviceManager().getDeviceIds().stream()
                 .map(this::getFromHost).toList());
     }
 
+    /**
+     * Registers a device behavior hook.
+     *
+     * @param type device type id
+     * @param hook hook name
+     * @param listener callback listener
+     * @return behavior subscription id
+     * @throws ScriptException if registration fails
+     */
     @Api public int behavior(String type, String hook, ScriptFunction listener) throws ScriptException {
         return game.behavior(ScriptContentKind.DEVICE, type, hook, listener);
     }
 
+    /**
+     * Finds devices carrying an attribute value.
+     *
+     * @param type attribute type id
+     * @param data attribute data
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void findByAttribute(String type, ScriptValue data,
                                      ScriptFunction callback) throws ScriptException {
         game.runtime.server();

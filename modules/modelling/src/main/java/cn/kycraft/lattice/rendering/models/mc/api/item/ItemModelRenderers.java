@@ -40,6 +40,10 @@ public final class ItemModelRenderers {
      * <p>{@code guiScale} multiplies the standard {@code 0.625} block-item GUI scale. It is applied only
      * in {@link net.minecraft.world.item.ItemDisplayContext#GUI}; hand, ground and fixed displays keep
      * their established sizing.
+     *
+     * @param model model resource id
+     * @param modelName optional model name
+     * @param guiScale GUI scale multiplier
      */
     public record Binding(
             ResourceLocation model,

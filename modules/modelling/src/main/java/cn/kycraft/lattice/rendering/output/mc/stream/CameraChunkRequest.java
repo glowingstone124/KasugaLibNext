@@ -6,8 +6,30 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
+/**
+ * Request to open or close an independent camera chunk subscription window.
+ *
+ * @param camera detached camera id
+ * @param epoch camera-stream epoch
+ * @param dimension requested dimension
+ * @param x chunk-center X coordinate
+ * @param z chunk-center Z coordinate
+ * @param radius requested chunk radius
+ * @param open whether to open the subscription
+ */
 public record CameraChunkRequest(UUID camera, long epoch, ResourceLocation dimension,
                                  int x, int z, int radius, boolean open) implements CustomPacketPayload {
+    /**
+     * Validates a camera chunk subscription request.
+     *
+     * @param camera detached camera id
+     * @param epoch camera-stream epoch
+     * @param dimension requested dimension
+     * @param x chunk-center X coordinate
+     * @param z chunk-center Z coordinate
+     * @param radius requested chunk radius
+     * @param open whether to open the subscription
+     */
     public CameraChunkRequest {
         if (epoch < 0 || radius < 2 || radius > 32 || Math.abs((long) x) > 1875000 || Math.abs((long) z) > 1875000)
             throw new IllegalArgumentException("Invalid camera chunk window");

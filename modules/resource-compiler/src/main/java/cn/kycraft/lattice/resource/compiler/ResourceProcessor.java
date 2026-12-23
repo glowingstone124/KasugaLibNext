@@ -21,8 +21,19 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.stream.Collectors;
 
+/** Processes grouped module resources into a compiled resource-pack directory. */
 public class ResourceProcessor {
+    /** Creates a resource processor utility holder. */
+    public ResourceProcessor() {}
 
+    /**
+     * Processes all target groups concurrently and reports failures after all tasks finish.
+     *
+     * @param grouped resources grouped by their compiled target path
+     * @param outputRoot root directory receiving compiled resources
+     * @throws InterruptedException when the calling thread is interrupted while waiting
+     * @throws ExecutionException when a worker task reports an execution failure
+     */
     public static void process(Map<Path, Set<SourceResource>> grouped, Path outputRoot)
             throws InterruptedException, ExecutionException {
         ForkJoinPool pool = ForkJoinPool.commonPool();

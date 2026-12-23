@@ -26,12 +26,23 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import java.util.Map;
 import java.util.UUID;
 
+/** Provides client-side transport, event, world, and form operations for scripts. */
 @EventBusSubscriber(modid = Lattice.MODID, value = Dist.CLIENT)
 public final class ScriptGameClient {
     private ScriptGameClient() {}
 
+    /**
+     * Schedules an action on the Minecraft client thread.
+     *
+     * @param action the client-thread action
+     */
     public static void execute(Runnable action) { Minecraft.getInstance().execute(action); }
 
+    /**
+     * Returns the current client world, or {@code null} when no world is loaded.
+     *
+     * @return the current client world, or {@code null}
+     */
     public static Level currentLevel() { return MinecraftWorldViews.sourceLevel(); }
 
     static ClientLevel level() {
@@ -47,22 +58,45 @@ public final class ScriptGameClient {
         throw new IllegalArgumentException("Entity is outside the client view: " + id);
     }
 
+    /**
+     * Sends a custom payload to the connected server when its channel is available.
+     *
+     * @param packet the payload to send
+     * @return {@code true} when the payload was sent
+     */
     public static boolean send(CustomPacketPayload packet) {
         if (!hasChannel(packet.type().id())) return false;
         PacketDistributor.sendToServer(packet);
         return true;
     }
 
+    /**
+     * Returns whether the connected server accepted a payload channel.
+     *
+     * @param channel the payload channel
+     * @return whether the channel is available
+     */
     public static boolean hasChannel(ResourceLocation channel) {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         return connection != null && NetworkRegistry.hasChannel(connection, channel);
     }
 
+    /**
+     * Returns the active client connection, or {@code null} when disconnected.
+     *
+     * @return the active connection, or {@code null}
+     */
     public static Connection connection() {
         ClientPacketListener listener = Minecraft.getInstance().getConnection();
         return listener == null ? null : listener.getConnection();
     }
 
+    /**
+     * Sends a command through the active client connection.
+     *
+     * @param command the command string without a leading slash
+     * @return {@code true} when a connection accepted the command
+     */
     public static boolean sendCommand(String command) {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         if (connection == null) return false;
@@ -70,17 +104,32 @@ public final class ScriptGameClient {
         return true;
     }
 
+    /**
+     * Delivers a server message packet to the current client runtime.
+     *
+     * @param message the received message packet
+     */
     public static void receive(ScriptGamePackets.Message message) {
         ScriptGameRuntime runtime = runtime();
         if (runtime != null) ScriptGamePackets.receive(runtime, message, null);
     }
 
+    /**
+     * Delivers a server RPC packet to the current client runtime.
+     *
+     * @param packet the received RPC packet
+     */
     public static void receive(ScriptGamePackets.Rpc packet) {
         ScriptGameRuntime runtime = runtime();
         Connection connection = connection();
         if (runtime != null && connection != null) ScriptGamePackets.receiveRpc(runtime, packet, null, connection);
     }
 
+    /**
+     * Emits a script client key event when the game has an active player screen.
+     *
+     * @param event the client key event
+     */
     @SubscribeEvent
     public static void key(InputEvent.Key event) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -88,6 +137,11 @@ public final class ScriptGameClient {
         clientEvent("client.key", Map.of("key", event.getKey(), "action", event.getAction(), "modifiers", event.getModifiers()));
     }
 
+    /**
+     * Emits a script client mouse event when the game has an active player screen.
+     *
+     * @param event the client mouse event
+     */
     @SubscribeEvent
     public static void mouse(InputEvent.MouseButton.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -95,11 +149,21 @@ public final class ScriptGameClient {
         clientEvent("client.mouse", Map.of("button", event.getButton(), "action", event.getAction(), "modifiers", event.getModifiers()));
     }
 
+    /**
+     * Emits the script client join event after the player enters a server.
+     *
+     * @param event the client login event
+     */
     @SubscribeEvent
     public static void joined(ClientPlayerNetworkEvent.LoggingIn event) {
         clientEvent("client.join", Map.of("player", event.getPlayer().getStringUUID()));
     }
 
+    /**
+     * Emits the script client leave event and disconnects the client runtime.
+     *
+     * @param event the client logout event
+     */
     @SubscribeEvent
     public static void left(ClientPlayerNetworkEvent.LoggingOut event) {
         ScriptGameRuntime runtime = runtime();
@@ -116,6 +180,11 @@ public final class ScriptGameClient {
         return Lattice.getBean(ScriptingSystem.class).gameRuntime(null);
     }
 
+    /**
+     * Opens or dismisses a complete script form received from the server.
+     *
+     * @param form the form packet
+     */
     public static void open(ScriptGamePackets.Form form) {
         Minecraft client = Minecraft.getInstance();
         Screen screen = client.screen;
@@ -132,6 +201,11 @@ public final class ScriptGameClient {
         }
     }
 
+    /**
+     * Applies a revisioned live-form update received from the server.
+     *
+     * @param frame the live-form update packet
+     */
     public static void open(ScriptGamePackets.FormFrame frame) {
         Minecraft client = Minecraft.getInstance();
         ScriptFormScreen current = client.screen instanceof ScriptFormScreen screen ? screen : null;

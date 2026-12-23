@@ -49,12 +49,29 @@ public class AnimationBlockEntity extends BlockEntity implements AnimationHost {
 
     private final FsmAnimatedModel model;
 
+    /**
+     * Creates an animation host without assigning a machine or model definition.
+     *
+     * @param type block-entity type registered for this host
+     * @param pos block position occupied by the host
+     * @param state block state at the host position
+     */
     public AnimationBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
         this.model = new FsmAnimatedModel(this, worldPosition.asLong(), this::rootTransform,
                 null, null, null, this::onMachineBuilt, this::onClientModelBound);
     }
 
+    /**
+     * Creates an animation host with its initial machine and model definitions.
+     *
+     * @param type block-entity type registered for this host
+     * @param pos block position occupied by the host
+     * @param state block state at the host position
+     * @param stateMachineId initial state-machine definition id, or {@code null}
+     * @param modelLoc initial model resource id, or {@code null}
+     * @param modelName model name within the resource, or {@code null}
+     */
     public AnimationBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state,
                                 @Nullable Id stateMachineId,
                                 @Nullable ResourceLocation modelLoc, @Nullable String modelName) {
@@ -85,49 +102,94 @@ public class AnimationBlockEntity extends BlockEntity implements AnimationHost {
 
     //region config + accessors (delegate to the wrapper)
 
-    /** Programmatic machine assignment; takes effect on the next tick (machine rebuilt lazily). */
+    /**
+     * Assigns a machine definition for lazy construction on a later tick.
+     *
+     * @param id machine definition id, or {@code null} to clear the assignment
+     */
     public void stateMachine(@Nullable Id id) {
         model.stateMachine(id, level);
     }
 
-    /** Programmatic model assignment; unbinds the previous binding, if any. */
+    /**
+     * Assigns the model definition and unbinds the previous client binding when necessary.
+     *
+     * @param loc model resource id, or {@code null} to clear the assignment
+     * @param name model name within the resource, or {@code null} when the resource has no named entry
+     */
     public void model(@Nullable ResourceLocation loc, @Nullable String name) {
         model.model(loc, name, level);
     }
 
-    /** Enables per-bone collision from the specified data-pack model, including its file extension. */
+    /**
+     * Enables per-bone collision from the specified data-pack model, including its file extension.
+     *
+     * @param location collision model resource id, or {@code null} to disable collision
+     */
     public void collisionModel(@Nullable ResourceLocation location) {
         model.collisionModel(location);
         if (level != null && !level.isClientSide()) setChanged();
     }
 
-    /** Attach the per-entity rendering variable provider — forwarded to the {@link FsmAnimatedModel}. */
+    /**
+     * Attaches the per-entity rendering variable provider.
+     *
+     * @param provider provider forwarded to the animation model, or {@code null} to clear it
+     */
     public void setVarProvider(@Nullable VarProvider provider) {
         model.setVarProvider(provider);
     }
 
+    /**
+     * Returns the assigned state-machine definition id.
+     *
+     * @return the assigned id, or {@code null} when no machine is configured
+     */
     public @Nullable Id stateMachineId() {
         return model.stateMachineId();
     }
 
+    /**
+     * Reports whether the client model is currently bound.
+     *
+     * @return {@code true} when a client model is bound
+     */
     public boolean isModelBound() {
         return model.isModelBound();
     }
 
-    /** {@code -1} until the machine is built (definitions not ready / model not bound yet). */
+    /**
+     * Returns the current machine version.
+     *
+     * @return machine version, or {@code -1} until the machine is built
+     */
     public int machineVersion() {
         return model.machineVersion();
     }
 
+    /**
+     * Returns the active state name for each animation layer.
+     *
+     * @return active layer states, or an empty map before the machine is built
+     */
     public Map<String, String> activeStates() {
         return model.activeStates();
     }
 
-    /** Unique per-owner discriminator for sync keys: block position packed as a long. */
+    /**
+     * Returns the unique discriminator used in synchronization keys.
+     *
+     * @return the block position packed as a long
+     */
     public long ownerDiscriminator() {
         return worldPosition.asLong();
     }
 
+    /**
+     * Returns the synchronization key for this block entity.
+     *
+     * @return synchronization key for the current level and machine assignment
+     */
     public FsmSyncKey syncKey() {
         return model.syncKey(level);
     }
@@ -155,13 +217,22 @@ public class AnimationBlockEntity extends BlockEntity implements AnimationHost {
     /**
      * The three programmatic ids persisted to NBT. Runtime state is NOT persisted — the machine rebuilds
      * lazily from the restored definition id.
+     *
+     * @param stateMachineId state-machine definition id
+     * @param modelLoc model resource id
+     * @param modelName model name within the resource
      */
     public record PersistedIds(
             @Nullable Id stateMachineId,
             @Nullable ResourceLocation modelLoc,
             @Nullable String modelName
     ) {
-        /** Read the persisted ids from a tag (fields absent when null at save time). */
+        /**
+         * Reads the persisted ids from a tag.
+         *
+         * @param tag tag containing the persisted values
+         * @return restored ids, with absent fields represented by {@code null}
+         */
         public static PersistedIds read(CompoundTag tag) {
             return new PersistedIds(
                     tag.contains("stateMachine") ? Id.tryParse(tag.getString("stateMachine")) : null,
@@ -170,7 +241,14 @@ public class AnimationBlockEntity extends BlockEntity implements AnimationHost {
         }
     }
 
-    /** Write the persisted ids to a tag (omits nulls). Static + pure so it can be unit-tested without a BE. */
+    /**
+     * Writes the persisted ids to a tag and omits values that are {@code null}.
+     *
+     * @param tag tag receiving the persisted values
+     * @param stateMachineId state-machine definition id, or {@code null}
+     * @param modelLoc model resource id, or {@code null}
+     * @param modelName model name within the resource, or {@code null}
+     */
     public static void writePersistedIds(CompoundTag tag,
                                          @Nullable Id stateMachineId,
                                          @Nullable ResourceLocation modelLoc,
@@ -215,11 +293,19 @@ public class AnimationBlockEntity extends BlockEntity implements AnimationHost {
 
     //region extension points
 
-    /** Called once when the machine is first built (both sides). */
+    /**
+     * Called once when the machine is first built on either side.
+     *
+     * @param machine newly built state machine
+     */
     protected void onMachineBuilt(StateMachine<?> machine) {
     }
 
-    /** Called whenever a model instance is (re)bound on the client. */
+    /**
+     * Called whenever a model instance is bound or rebound on the client.
+     *
+     * @param modelInstance newly bound model instance
+     */
     protected void onClientModelBound(ModelInstance modelInstance) {
     }
 

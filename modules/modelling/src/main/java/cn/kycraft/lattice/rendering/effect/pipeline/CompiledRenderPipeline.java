@@ -19,14 +19,29 @@ public final class CompiledRenderPipeline {
     private final Map<String, RenderType> nativeVariants = new ConcurrentHashMap<>();
     private volatile RenderType defaultRenderType;
 
+    /**
+     * Creates a compiled pipeline cache for a descriptor.
+     *
+     * @param descriptor immutable pipeline descriptor
+     */
     public CompiledRenderPipeline(RenderPipelineDescriptor descriptor) {
         this.descriptor = Objects.requireNonNull(descriptor, "descriptor");
     }
 
+    /**
+     * Returns the source descriptor.
+     *
+     * @return pipeline descriptor
+     */
     public RenderPipelineDescriptor descriptor() {
         return descriptor;
     }
 
+    /**
+     * Returns the cached default render type.
+     *
+     * @return default render type
+     */
     public RenderType renderType() {
         RenderType cached = defaultRenderType;
         if (cached != null) return cached;
@@ -42,6 +57,14 @@ public final class CompiledRenderPipeline {
         return cached;
     }
 
+    /**
+     * Returns a render type for a texture and sampling flags.
+     *
+     * @param texture texture resource location
+     * @param blur whether linear filtering is enabled
+     * @param mipmap whether mipmapping is enabled
+     * @return cached render type
+     */
     public RenderType renderType(ResourceLocation texture, boolean blur, boolean mipmap) {
         Objects.requireNonNull(texture, "texture");
         int index = (blur ? 1 : 0) | (mipmap ? 2 : 0);
@@ -61,7 +84,13 @@ public final class CompiledRenderPipeline {
         return cached;
     }
 
-    /** Advanced native-state variant. The variant name must uniquely identify the state. */
+    /**
+     * Returns an advanced native-state render type variant.
+     *
+     * @param variant unique variant name
+     * @param textureState native texture state
+     * @return cached render type
+     */
     public RenderType renderType(
             String variant,
             RenderStateShard.EmptyTextureStateShard textureState
@@ -82,6 +111,11 @@ public final class CompiledRenderPipeline {
         return cached;
     }
 
+    /**
+     * Returns the number of cached render type variants.
+     *
+     * @return cached variant count
+     */
     public int cachedVariantCount() {
         int textureCount = 0;
         for (Map<ResourceLocation, RenderType> variants : textureVariants) {

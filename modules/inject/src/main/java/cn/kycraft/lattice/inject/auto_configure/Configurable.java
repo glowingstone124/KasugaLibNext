@@ -16,7 +16,13 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * created at context startup, its configuration values are ready before registries dispatch.</p>
  */
 public interface Configurable {
-    /** Collects configuration from all beans and registers every non-empty config category. */
+    /**
+     * Collects configuration from all beans and registers every non-empty config category.
+     *
+     * @param context running Micronaut context containing configurable beans
+     * @param modEventBus mod event bus used by the owning mod
+     * @param modContainer container receiving the generated config specifications
+     */
     public static void configure(ApplicationContext context, IEventBus modEventBus, ModContainer modContainer) {
         ModConfigSpec.Builder specClient = new ModConfigSpec.Builder();
         ModConfigSpec.Builder specServer = new ModConfigSpec.Builder();
@@ -59,12 +65,28 @@ public interface Configurable {
             configureStartup(builder);
     }
 
-    /** Adds client-only settings to the client configuration. */
+    /**
+     * Adds client-only settings to the client configuration.
+     *
+     * @param builder client configuration builder
+     */
     public default void configureClient(ModConfigSpec.Builder builder){}
-    /** Adds server-authoritative settings to the server configuration. */
+    /**
+     * Adds server-authoritative settings to the server configuration.
+     *
+     * @param builder server configuration builder
+     */
     public default void configureServer(ModConfigSpec.Builder builder){}
-    /** Adds settings shared by client and server. */
+    /**
+     * Adds settings shared by client and server.
+     *
+     * @param builder common configuration builder
+     */
     public default void configureCommon(ModConfigSpec.Builder builder){}
-    /** Adds startup settings that must be available before world loading. */
+    /**
+     * Adds startup settings that must be available before world loading.
+     *
+     * @param builder startup configuration builder
+     */
     public default void configureStartup(ModConfigSpec.Builder builder){}
 }

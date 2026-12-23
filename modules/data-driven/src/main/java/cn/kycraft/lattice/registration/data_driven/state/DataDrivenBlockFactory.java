@@ -7,10 +7,12 @@ import net.minecraft.world.level.block.Block;
 
 /** Registration of the plain block factory shipped with data-driven. */
 public final class DataDrivenBlockFactory {
+    /** Factory type name used in block definitions. */
     public static final String TYPE = "data_driven_block";
 
     private DataDrivenBlockFactory() {}
 
+    /** Registers the factory when no factory with {@link #TYPE} is already present. */
     public static void registerIfAbsent() {
         if (!FactoryRegistry.contains(TYPE)) {
             FactoryRegistry.register(

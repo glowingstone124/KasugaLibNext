@@ -17,6 +17,15 @@ public final class ScriptCommandResults {
 
     private ScriptCommandResults() {}
 
+    /**
+     * Creates a result observer when the runtime listens for command results.
+     *
+     * @param source command source
+     * @param command command text
+     * @param nodes parsed command nodes
+     * @param functionLine whether the command came from a function line
+     * @return result observer, or {@code null} when no runtime listener is active
+     */
     public static @Nullable Result observe(CommandSourceStack source, String command,
                                            List<? extends ParsedCommandNode<?>> nodes, boolean functionLine) {
         if (!Lattice.isRunning() || source.getServer() == null
@@ -30,10 +39,17 @@ public final class ScriptCommandResults {
         return new Result(runtime, source, command, root, id, functionLine);
     }
 
+    /** Queue hook used to retain a command result until dispatch completes. */
     public interface Queue {
+        /**
+         * Retains a result observer until dispatch completes.
+         *
+         * @param result result observer to retain
+         */
         void lattice$trackResult(Result result);
     }
 
+    /** Captures and publishes one command result. */
     public static final class Result implements CommandResultCallback {
         private final ScriptGameRuntime runtime;
         private final CommandSourceStack source;
@@ -64,17 +80,24 @@ public final class ScriptCommandResults {
             source.callback().onResult(success, value);
         }
 
+        /**
+         * Adds this result to the dispatch queue once.
+         *
+         * @param queue result queue
+         */
         public void enqueue(Queue queue) {
             if (queued) return;
             queued = true;
             queue.lattice$trackResult(this);
         }
 
+        /** Publishes an unqueued result after dispatch completes. */
         public void afterDispatch() {
             // Parse errors and cancelled CommandEvents never enter the execution queue.
             if (!queued) publish();
         }
 
+        /** Publishes the captured result to the script runtime. */
         public void publish() {
             Map<String, Object> snapshot = ScriptCommands.sourceSnapshot(source);
             snapshot.put("event", EVENT);

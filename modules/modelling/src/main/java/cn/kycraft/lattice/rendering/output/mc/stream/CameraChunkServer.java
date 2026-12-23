@@ -27,7 +27,19 @@ public final class CameraChunkServer {
     private static final TicketType<UUID> TICKET = TicketType.create("lattice_camera", UUID::compareTo, 600);
     private CameraChunkServer() {}
 
+    /**
+     * Marks a loaded chunk for resending to matching camera subscribers.
+     *
+     * @param level server level containing the chunk
+     * @param chunk dirty chunk position
+     */
     public static void dirty(ServerLevel level, ChunkPos chunk) { DIRTY.add(new Dirty(level, chunk.toLong())); }
+    /**
+     * Handles a camera chunk subscription request from a player.
+     *
+     * @param player requesting player
+     * @param request camera subscription request
+     */
     public static void request(ServerPlayer player, CameraChunkRequest request) {
         Key key = new Key(player.getUUID(), request.camera());
         Subscription previous = SUBSCRIPTIONS.get(key);
@@ -40,6 +52,11 @@ public final class CameraChunkServer {
         if (previous != null) previous.close();
         SUBSCRIPTIONS.put(key, new Subscription(player, request));
     }
+    /**
+     * Advances camera subscriptions and emits ready chunk and entity snapshots.
+     *
+     * @param server server whose subscriptions are advanced
+     */
     public static void tick(MinecraftServer server) {
         Set<Dirty> changes = new HashSet<>(DIRTY); DIRTY.removeAll(changes);
         for (var entry : List.copyOf(SUBSCRIPTIONS.entrySet())) {
@@ -56,11 +73,21 @@ public final class CameraChunkServer {
             }
         }
     }
+    /**
+     * Removes all camera subscriptions owned by a player.
+     *
+     * @param player player UUID
+     */
     public static void removePlayer(UUID player) {
         for (var entry : List.copyOf(SUBSCRIPTIONS.entrySet())) if (entry.getKey().player.equals(player)) {
             SUBSCRIPTIONS.remove(entry.getKey()); entry.getValue().close();
         }
     }
+    /**
+     * Closes camera subscriptions owned by a stopping server.
+     *
+     * @param server stopping server
+     */
     public static void stop(MinecraftServer server) {
         for (var entry : List.copyOf(SUBSCRIPTIONS.entrySet())) if (entry.getValue().player.server == server) {
             SUBSCRIPTIONS.remove(entry.getKey()); entry.getValue().close();

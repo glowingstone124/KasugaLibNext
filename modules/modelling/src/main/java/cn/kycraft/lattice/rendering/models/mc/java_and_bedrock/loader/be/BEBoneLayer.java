@@ -13,7 +13,12 @@ import org.joml.Vector3f;
 
 import java.util.HashMap;
 
+/** Builds a skeleton bone and its child cube and locator layers from Bedrock geometry JSON. */
 public class BEBoneLayer extends Layer<JsonObject> {
+
+    /** Creates a Bedrock bone layer processor. */
+    public BEBoneLayer() {
+    }
 
     @Override
     public void process(JsonObject input, Context context) {

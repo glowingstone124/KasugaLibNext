@@ -8,7 +8,17 @@ import cn.kycraft.lattice.scripting.value.ScriptValue;
 
 import java.util.Map;
 
+/** Script handle for displaying a camera in a screen region. */
 public final class ScriptViewport implements ReusableScriptHandle, ScriptHostResources.Resource {
+    /**
+     * Screen-relative layout for a camera viewport.
+     *
+     * @param x the left edge as a fraction of screen width
+     * @param y the top edge as a fraction of screen height
+     * @param width the width as a fraction of screen width
+     * @param height the height as a fraction of screen height
+     * @param order the render order
+     */
     public record Layout(double x, double y, double width, double height, int order) {
         static Layout parse(ScriptValue definition) throws ScriptException {
             ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -23,9 +33,21 @@ public final class ScriptViewport implements ReusableScriptHandle, ScriptHostRes
         }
     }
 
+    /** Operations provided by a client-side viewport display. */
     public interface Display {
+        /**
+         * Returns the current layout.
+         *
+         * @return viewport layout
+         */
         Layout layout();
+        /**
+         * Updates the layout.
+         *
+         * @param layout new viewport layout
+         */
         void layout(Layout layout);
+        /** Closes the display. */
         void close();
     }
 
@@ -40,6 +62,12 @@ public final class ScriptViewport implements ReusableScriptHandle, ScriptHostRes
         this.view = view;
     }
 
+    /**
+     * Reports the viewport layout and camera identifier.
+     *
+     * @param done callback receiving the viewport snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             Layout layout = view.layout();
@@ -48,6 +76,13 @@ public final class ScriptViewport implements ReusableScriptHandle, ScriptHostRes
         });
     }
 
+    /**
+     * Updates the viewport layout.
+     *
+     * @param definition layout definition
+     * @param done callback receiving whether the update was applied
+     * @throws ScriptException if the definition or callback cannot be processed
+     */
     @Api public void layout(ScriptValue definition, ScriptFunction done) throws ScriptException {
         Layout layout = Layout.parse(definition);
         game.call(done, () -> {
@@ -57,6 +92,12 @@ public final class ScriptViewport implements ReusableScriptHandle, ScriptHostRes
         });
     }
 
+    /**
+     * Closes the viewport.
+     *
+     * @param done callback receiving whether the viewport was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             if (isClosed()) return false;

@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
+/** Owns a script-visible rigid-body simulation bound to one Minecraft level. */
 public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHostResources.Resource {
     final ScriptGame game;
     final Level level;
@@ -47,8 +48,20 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         }
     }
 
+    /**
+     * Returns the dimension containing this simulation.
+     *
+     * @return the dimension resource location
+     */
     @Api public String dimension() { return level.dimension().location().toString(); }
 
+    /**
+     * Creates a rigid body from a shape definition.
+     *
+     * @param definition the rigid-body definition
+     * @param callback the callback receiving the body handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api
     public void body(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -78,6 +91,13 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Adds a static ground plane.
+     *
+     * @param y the ground Y coordinate
+     * @param callback the callback receiving whether the collider was added
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void ground(Number y, ScriptFunction callback) throws ScriptException {
         float height = (float) GameData.coordinate(y);
@@ -90,6 +110,13 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Creates a kinematic character capsule.
+     *
+     * @param definition the character definition
+     * @param callback the callback receiving the character handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api
     public void character(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -112,6 +139,13 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
     boolean has(ScriptPhysicsCharacter character) { return !isClosed() && characters.contains(character); }
     boolean remove(ScriptPhysicsCharacter character) { return !isClosed() && characters.remove(character); }
 
+    /**
+     * Advances the simulation by a duration in seconds.
+     *
+     * @param delta simulation duration in seconds
+     * @param callback the callback receiving the fixed-step count
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void step(Number delta, ScriptFunction callback) throws ScriptException {
         float seconds = positive(delta, .1F, "Step duration");
@@ -123,6 +157,15 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Sets the world gravity vector.
+     *
+     * @param x gravity X component
+     * @param y gravity Y component
+     * @param z gravity Z component
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void gravity(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vector3f gravity = vector(x, y, z);
@@ -133,6 +176,19 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Raycasts through the physics world.
+     *
+     * @param x ray origin X
+     * @param y ray origin Y
+     * @param z ray origin Z
+     * @param dx ray direction X
+     * @param dy ray direction Y
+     * @param dz ray direction Z
+     * @param distance maximum ray distance
+     * @param callback the callback receiving the hit snapshot or {@code null}
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void raycast(Number x, Number y, Number z, Number dx, Number dy, Number dz, Number distance,
                         ScriptFunction callback) throws ScriptException {
@@ -152,6 +208,15 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Adds a distance joint between two bodies.
+     *
+     * @param a the first body
+     * @param b the second body
+     * @param length the rest length
+     * @param callback the callback receiving the joint handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void distanceJoint(ScriptRigidBody a, ScriptRigidBody b, Number length, ScriptFunction callback) throws ScriptException {
         float rest = positive(length, 1024, "Joint length");
@@ -167,6 +232,12 @@ public final class ScriptPhysicsWorld implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Closes the physics world and releases its bodies and joints.
+     *
+     * @param callback the callback receiving whether the world was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             if (isClosed()) return false;

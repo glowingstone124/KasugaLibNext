@@ -33,7 +33,14 @@ public final class PhysicsLightSampler {
 
     private PhysicsLightSampler() {}
 
-    /** Result consumed by both the vanilla fallback and the optional GI shader. */
+    /**
+     * Result consumed by both the vanilla fallback and the optional GI shader.
+     *
+     * @param packedLight packed Minecraft light value
+     * @param indirectLight indirect RGB light
+     * @param fallback whether the fallback sample was used
+     * @param irradiance diffuse irradiance sample
+     */
     public record Sample(int packedLight, Vector3f indirectLight, boolean fallback, DiffuseIrradiance irradiance) {
         public Sample(int packedLight, Vector3f indirectLight, boolean fallback) {
             this(packedLight, indirectLight, fallback, new DiffuseIrradiance(
@@ -62,7 +69,13 @@ public final class PhysicsLightSampler {
         }
     }
 
-    /** Pure selection result used by JVM tests and by the world sampler. */
+    /**
+     * Pure selection result used by JVM tests and by the world sampler.
+     *
+     * @param packedLight selected packed light value
+     * @param indirectStrength selected indirect-light strength
+     * @param fallback whether the fallback path was selected
+     */
     public record Choice(int packedLight, float indirectStrength, boolean fallback) {
         public Choice {
             if (!Float.isFinite(indirectStrength) || indirectStrength < 0f || indirectStrength > 1f) {

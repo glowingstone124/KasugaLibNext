@@ -65,6 +65,12 @@ public class ScriptRuntime implements ScopedResourcePackListener {
     @Inject
     ScriptContentRegistration content;
 
+    /**
+     * Creates a runtime for a resource manager.
+     *
+     * @param server the owning server, or {@code null} for a client runtime
+     * @param resourceManager the resource manager whose packs are scanned
+     */
     public ScriptRuntime(@Nullable MinecraftServer server, ScopedResourceManager resourceManager) {
         this.server = server;
         this.resourceManager = resourceManager;
@@ -239,6 +245,7 @@ public class ScriptRuntime implements ScopedResourcePackListener {
         root.addChild(candidate);
     }
 
+    /** Advances game-side scripting and dispatches the current script tick. */
     public void tick() {
         if (server != null) blockClicks.values().removeIf(click -> server.getTickCount() - click.tick() > 4);
         ScriptGameRuntime game = gameRuntime;
@@ -258,6 +265,12 @@ public class ScriptRuntime implements ScopedResourcePackListener {
         }
     }
 
+    /**
+     * Records a server-side block click for script event processing.
+     *
+     * @param player the player who clicked
+     * @param position the clicked block position
+     */
     public void recordBlockClick(ServerPlayer player, BlockPos position) {
         if (server != null) blockClicks.put(player.getUUID(), new ServerGame.BlockClick(position.immutable(), server.getTickCount()));
     }

@@ -20,7 +20,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
+/** Stores registry-group definitions for later registration-handler inheritance. */
 public class RegistryGroupHandler extends MetaTypeHandler<RegistryGroupDef> {
+
+    /** Creates the registry-group metadata handler. */
+    public RegistryGroupHandler() {}
 
     @Override
     public String getTypeName() { return "registry_groups"; }

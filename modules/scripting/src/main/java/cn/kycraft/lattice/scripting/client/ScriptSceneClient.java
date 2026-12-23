@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
+/** Receives and renders client-side scenes sent by scripts. */
 @EventBusSubscriber(modid = Lattice.MODID, value = Dist.CLIENT)
 public final class ScriptSceneClient {
     private static final Gson GSON = new Gson();
@@ -39,6 +40,11 @@ public final class ScriptSceneClient {
 
     private ScriptSceneClient() {}
 
+    /**
+     * Applies a scene payload for the current client dimension.
+     *
+     * @param payload the scene payload
+     */
     public static void receive(ScriptScenePayload payload) {
         ClientLevel current = Minecraft.getInstance().level;
         if (current == null || !current.dimension().location().equals(payload.dimension())) return;
@@ -75,10 +81,22 @@ public final class ScriptSceneClient {
         }
     }
 
+    /**
+     * Clears expired scenes during the client tick.
+     *
+     * @param event the client tick event
+     */
+
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         if (level != null && (Minecraft.getInstance().level != level || --remaining <= 0)) clear();
     }
+
+    /**
+     * Clears scene resources when the client logs out.
+     *
+     * @param event the logout event
+     */
 
     @SubscribeEvent
     public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) { clear(); }
@@ -93,17 +111,35 @@ public final class ScriptSceneClient {
         json = "";
     }
 
+    /**
+     * Renders scene windows after translucent world geometry.
+     *
+     * @param event the world render event
+     */
+
     @SubscribeEvent
     public static void renderWorld(RenderLevelStageEvent event) {
         if (scene == null || event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
         for (ScriptSceneWindow window : WINDOWS.values()) window.render(event);
     }
 
+    /**
+     * Applies the scene's crosshair visibility setting.
+     *
+     * @param event the GUI layer event
+     */
+
     @SubscribeEvent
     public static void crosshair(RenderGuiLayerEvent.Pre event) {
         if (scene != null && scene.hud() != null && scene.hud().hideCrosshair()
                 && event.getName().equals(VanillaGuiLayers.CROSSHAIR)) event.setCanceled(true);
     }
+
+    /**
+     * Renders scene HUD rectangles and labels.
+     *
+     * @param event the GUI render event
+     */
 
     @SubscribeEvent
     public static void renderHud(RenderGuiEvent.Post event) {

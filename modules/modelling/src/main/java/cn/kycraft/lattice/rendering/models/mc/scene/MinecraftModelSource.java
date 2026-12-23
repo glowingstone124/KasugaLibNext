@@ -22,16 +22,32 @@ import java.util.Objects;
 public interface MinecraftModelSource extends AutoCloseable {
     Snapshot snapshot(LayerLayout layout, float partialTick);
 
-    /** Keeps per-layer parts even when the model is fully assembled, for display animation. */
+    /**
+     * Creates a snapshot that retains per-layer parts when the model is assembled.
+     *
+     * @param layout layer layout
+     * @param partialTick render partial tick
+     * @return model snapshot
+     */
     default Snapshot snapshotLayers(LayerLayout layout, float partialTick) { return snapshot(layout, partialTick); }
 
-    /** Nonempty source-local layers. Adapters may override without building a render snapshot. */
+    /**
+     * Returns nonempty source-local layer coordinates.
+     *
+     * @param axis axis used to group layers
+     * @return sorted layer coordinates
+     */
     default List<Integer> layerCoordinates(LayerLayout.Axis axis) {
         var frame = snapshot(LayerLayout.ASSEMBLED.axis(axis).separation(.000001), 0);
         return frame == null ? List.of() : frame.parts().stream().map(Part::layer).distinct().sorted().toList();
     }
 
-    /** Counts source blocks, never rendered faces; models without block data return an empty map. */
+    /**
+     * Counts source blocks by layer and block type.
+     *
+     * @param axis axis used to group blocks
+     * @return block counts, or an empty map for sources without block data
+     */
     default java.util.Map<Integer, java.util.Map<net.minecraft.resources.ResourceLocation, Integer>> blockStatistics(LayerLayout.Axis axis) {
         return java.util.Map.of();
     }
@@ -43,11 +59,26 @@ public interface MinecraftModelSource extends AutoCloseable {
         void render(Context context);
     }
 
-    /** Source block coordinates are stable; location is in the caller's display coordinate system. */
+    /**
+     * Source block coordinates are stable. Location is in the caller's display coordinate system.
+     *
+     * @param position source block position
+     * @param state source block state
+     * @param location hit location in display coordinates
+     * @param face hit face
+     */
     record BlockHit(BlockPos position, BlockState state, Vec3 location, Direction face) {}
     @FunctionalInterface interface Picker { Optional<BlockHit> pick(Vec3 from, Vec3 to); }
 
     /** Applies exactly the same affine placement used to draw a source or exploded layer. */
+    /**
+     * Wraps a source-local picker with the affine placement used for rendering.
+     *
+     * @param placement source-to-display affine transform
+     * @param picker source-local picker
+     * @return picker that accepts and returns display-space coordinates
+     * @throws IllegalArgumentException when the placement is non-affine or non-invertible
+     */
     static Picker placedPicker(Matrix4fc placement, Picker picker) {
         var forward = new Matrix4f(placement); var inverse = new Matrix4f(forward).invert();
         if (!forward.isFinite() || !forward.isAffine() || !inverse.isFinite()) throw new IllegalArgumentException("Invalid pick placement");
@@ -59,14 +90,31 @@ public interface MinecraftModelSource extends AutoCloseable {
         return new Vec3(result.x, result.y, result.z);
     }
 
-    /** Pose includes the view and source transform; projection is supplied explicitly for UML draws. */
+    /**
+     * Pose includes the view and source transform. Projection is supplied explicitly for UML draws.
+     *
+     * @param pose current pose stack
+     * @param buffers vertex buffer source
+     * @param projection projection matrix
+     * @param partialTick render partial tick
+     * @param packedLight packed light value
+     * @param modelView model-view matrix
+     */
     record Context(PoseStack pose, MultiBufferSource buffers, Matrix4f projection, float partialTick, int packedLight, Matrix4f modelView) {
         public Context(PoseStack pose, MultiBufferSource buffers, Matrix4f projection, float partialTick, int packedLight) {
             this(pose, buffers, projection, partialTick, packedLight, new Matrix4f());
         }
     }
 
-    /** Renderer and bounds describe one frame. Borrowed callbacks are valid until the next snapshot or close. */
+    /**
+     * Renderer and bounds describe one frame. Borrowed callbacks are valid until the next snapshot or close.
+     *
+     * @param id part id
+     * @param layer layer coordinate
+     * @param bounds part bounds
+     * @param renderer part renderer
+     * @param picker part picker
+     */
     record Part(String id, int layer, ModelBounds bounds, Renderer renderer, Picker picker) {
         public Part(String id, int layer, ModelBounds bounds, Renderer renderer) {
             this(id, layer, bounds, renderer, (from, to) -> Optional.empty());
@@ -79,7 +127,12 @@ public interface MinecraftModelSource extends AutoCloseable {
         }
     }
 
-    /** Empty parts mean no visible layers; bounds still describe the full exploded model for stable framing. */
+    /**
+     * Empty parts mean no visible layers. Bounds still describe the full exploded model for stable framing.
+     *
+     * @param bounds complete snapshot bounds
+     * @param parts renderable parts
+     */
     record Snapshot(ModelBounds bounds, List<Part> parts) {
         public Snapshot {
             Objects.requireNonNull(bounds, "bounds");

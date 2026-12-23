@@ -7,7 +7,16 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 
-/** Declares one pass, its resource access and explicit ordering constraints. */
+/**
+ * Declares one pass, its resource access and explicit ordering constraints.
+ *
+ * @param id pass id
+ * @param priority ordering priority
+ * @param reads graph targets read by the pass
+ * @param writes graph targets written by the pass
+ * @param after pass ids that must run first
+ * @param pass pass implementation
+ */
 public record PostProcessGraphPassDescriptor(
         ResourceLocation id,
         int priority,

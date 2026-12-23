@@ -27,6 +27,11 @@ public final class StateValueCoercer {
     /**
      * Coerce a script value to {@code type}, or {@code null} if it cannot be coerced. Used by
      * {@link AnimatorApi#set} (writes) and {@link AnimatorBuilderApi#registerStateVar} (default values).
+     *
+     * @param type the target state variable type
+     * @param value the script value
+     * @param <T> the target Java type
+     * @return the coerced value, or {@code null} when coercion is not possible
      */
     @SuppressWarnings("unchecked")
     public static <T> T coerce(StateVarType<T> type, Object value) {
@@ -70,7 +75,12 @@ public final class StateValueCoercer {
         return (T) result;
     }
 
-    /** Box a stored value for return to the script. */
+    /**
+     * Boxes a stored value for return to the script.
+     *
+     * @param value the stored value
+     * @return the script-friendly value
+     */
     public static Object box(Object value) {
         if (value instanceof ResourceLocation rl) {
             return rl.toString();
@@ -81,6 +91,12 @@ public final class StateValueCoercer {
         return value;
     }
 
+    /**
+     * Returns the runtime class name of a value.
+     *
+     * @param value the value to inspect
+     * @return the class name, or {@code null} for a null value
+     */
     public static String className(Object value) {
         return value == null ? "null" : value.getClass().getName();
     }

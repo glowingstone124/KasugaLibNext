@@ -26,34 +26,62 @@ public final class ScriptFsmContext {
     private final StateContext<?> delegate;
     private final StateVarRegistry stateVars;
 
+    /**
+     * Creates a script-facing state context.
+     *
+     * @param delegate underlying state context
+     * @param stateVars shared state variable registry
+     */
     public ScriptFsmContext(StateContext<?> delegate, StateVarRegistry stateVars) {
         this.delegate = delegate;
         this.stateVars = stateVars;
     }
 
-    /** The owning actor passed to {@code AnimatorBuilder.instantiate} — for JS, the live JS owner object. */
+    /**
+     * Returns the owning actor passed to {@code AnimatorBuilder.instantiate}.
+     *
+     * @return owning actor object
+     */
     @Api
     public Object owner() {
         return delegate.owner();
     }
 
+    /**
+     * Tests whether this context is client-side.
+     *
+     * @return whether the context is client-side
+     */
     @Api
     public boolean isClientSide() {
         return delegate.isClientSide();
     }
 
-    /** Ticks the active state has been running (0 immediately after entering). */
+    /**
+     * Returns ticks the active state has been running.
+     *
+     * @return elapsed ticks
+     */
     @Api
     public int stateElapsedTicks() {
         return delegate.stateElapsedTicks();
     }
 
-    /** Configured duration of the active state, or {@code -1} if it has none. */
+    /**
+     * Returns the configured active-state duration.
+     *
+     * @return duration in ticks, or {@code -1} when unbounded
+     */
     @Api
     public int stateDurationTicks() {
         return delegate.stateDurationTicks();
     }
 
+    /**
+     * Tests whether the current layer is locked.
+     *
+     * @return whether the layer is locked
+     */
     @Api
     public boolean isLayerLocked() {
         return delegate.isLayerLocked();
@@ -61,7 +89,12 @@ public final class ScriptFsmContext {
 
     //region typed value store (string-id access — the JS analog of StateContext.get/set)
 
-    /** Read a typed var by full id; returns the var's default when unset. {@code null} if the id is unknown. */
+    /**
+     * Reads a typed variable by full id.
+     *
+     * @param varId variable id
+     * @return variable value or default, or {@code null} when unknown
+     */
     @Api
     public Object get(String varId) {
         StateVar<?> var = stateVars.resolve(varId);
@@ -71,6 +104,12 @@ public final class ScriptFsmContext {
         return StateValueCoercer.box(readRaw(var));
     }
 
+    /**
+     * Tests whether a variable exists and has an explicit value.
+     *
+     * @param varId variable id
+     * @return whether the variable is present and set
+     */
     @Api
     public boolean has(String varId) {
         StateVar<?> var = stateVars.resolve(varId);
@@ -80,6 +119,9 @@ public final class ScriptFsmContext {
     /**
      * Validate and store {@code value} for {@code varId}. JS numbers arrive as Integer/Double and are
      * coerced to the var's type. No-op (returns) if the id is unknown or the value is not coerceable.
+     *
+     * @param varId variable id
+     * @param value value to validate and store
      */
     @Api
     public void set(String varId, Object value) {
@@ -98,7 +140,11 @@ public final class ScriptFsmContext {
         writeRaw(var, coerced);
     }
 
-    /** Fire a tick-scoped ephemeral boolean trigger by id. No-op if unknown or non-boolean. */
+    /**
+     * Fires a tick-scoped ephemeral boolean trigger by id.
+     *
+     * @param triggerId trigger variable id
+     */
     @Api
     public void trigger(String triggerId) {
         StateVar<Boolean> trigger = asBooleanVar(stateVars.resolve(triggerId));
@@ -107,6 +153,12 @@ public final class ScriptFsmContext {
         }
     }
 
+    /**
+     * Tests whether a trigger is set during this tick.
+     *
+     * @param triggerId trigger variable id
+     * @return whether the trigger is set
+     */
     @Api
     public boolean isTriggered(String triggerId) {
         StateVar<Boolean> trigger = asBooleanVar(stateVars.resolve(triggerId));

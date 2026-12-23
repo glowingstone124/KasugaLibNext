@@ -21,6 +21,9 @@ import java.util.function.Function;
  */
 public class ItemTypeHandler extends RegTypeHandler<ItemDef> {
 
+    /** Creates the built-in item definition handler. */
+    public ItemTypeHandler() {}
+
     @Override
     public String getTypeName() { return "items"; }
 

@@ -17,6 +17,9 @@ import java.util.Set;
  */
 public abstract class ServiceMixinPlugin implements IMixinConfigPlugin {
 
+    /** Creates a service Mixin plugin. */
+    public ServiceMixinPlugin() {}
+
     @Override
     public void onLoad(String mixinPackage) {
     }

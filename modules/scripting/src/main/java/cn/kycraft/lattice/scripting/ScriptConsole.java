@@ -2,30 +2,62 @@ package cn.kycraft.lattice.scripting;
 
 import org.slf4j.Logger;
 
+/** Console sink used by script engines for diagnostic output. */
 public interface ScriptConsole {
+    /**
+     * Writes a general log message.
+     *
+     * @param message message text
+     */
     void log(String message);
+    /**
+     * Writes a warning message.
+     *
+     * @param message message text
+     */
     void warn(String message);
+    /**
+     * Writes a debug message.
+     *
+     * @param message message text
+     */
     void debug(String message);
+    /**
+     * Writes an informational message.
+     *
+     * @param message message text
+     */
     void info(String message);
+    /**
+     * Writes an error message.
+     *
+     * @param message message text
+     */
     void error(String message);
 
     /**
-     * A console that discards all output.
+     * Returns a console that discards all output.
+     *
+     * @return no-op console
      */
     static ScriptConsole noop() {
         return NoopScriptConsole.INSTANCE;
     }
 
     /**
-     * A console that delegates all output to the given SLF4J logger.
+     * Creates a console that delegates all output to an SLF4J logger.
+     *
+     * @param logger logger receiving messages
+     * @return logger-backed console
      */
     static ScriptConsole slf4j(Logger logger) {
         return new Slf4jScriptConsole(logger);
     }
 
     /**
-     * A console that suppresses log/warn/debug/info but routes error to System.err.
-     * Useful for tests.
+     * Returns a console that routes errors to {@code System.err} and suppresses other output.
+     *
+     * @return stderr console
      */
     static ScriptConsole errorsToStderr() {
         return ErrorsOnlyScriptConsole.INSTANCE;

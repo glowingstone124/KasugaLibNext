@@ -12,6 +12,13 @@ public final class FsmApiRegistration {
 
     private FsmApiRegistration() {}
 
+    /**
+     * Installs the Animator globals on an engine type builder.
+     *
+     * @param builder engine type builder to extend
+     * @param <T> script engine type
+     * @return the supplied builder
+     */
     public static <T extends ScriptEngine> ScriptEngineType.Builder<T> install(ScriptEngineType.Builder<T> builder) {
         // Engine-aware suppliers: AnimatorApi/AnimatorBuilderApi capture the engine back-reference so they
         // can wrap Java objects (StateContext) into ScriptValues when invoking JS callbacks. Explicit

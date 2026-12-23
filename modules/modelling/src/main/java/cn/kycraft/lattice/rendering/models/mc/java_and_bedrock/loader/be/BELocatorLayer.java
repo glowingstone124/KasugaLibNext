@@ -11,7 +11,12 @@ import org.joml.Vector3f;
 
 import java.util.List;
 
+/** Converts a Bedrock locator entry into a skeleton anchor. */
 public class BELocatorLayer extends Layer<JsonElement> {
+
+    /** Creates a Bedrock locator layer processor. */
+    public BELocatorLayer() {
+    }
 
     @Override
     public void process(JsonElement input, Context context) {

@@ -108,6 +108,8 @@ public class BlockProxy<T extends BlockEntity> implements ElementProxy<T> {
     /**
      * The configuration this proxy was built with. Subclasses use it as the base case of a
      * per-element decision, as in the class example.
+     *
+     * @return fixed proxy configuration
      */
     public ProxyConfig config() {
         return config;

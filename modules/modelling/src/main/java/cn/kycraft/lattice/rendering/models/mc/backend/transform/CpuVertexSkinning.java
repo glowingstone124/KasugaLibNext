@@ -29,7 +29,15 @@ import java.util.function.Consumer;
 /** Cached bind-pose data and CPU skinning for the packed model vertex layout. */
 @ApiStatus.Internal
 public final class CpuVertexSkinning {
-    public enum Tangents { SKIN, KEEP, CLEAR }
+    /** Selects how tangent data is handled during skinning. */
+    public enum Tangents {
+        /** Recalculate and write tangent data. */
+        SKIN,
+        /** Preserve existing tangent data. */
+        KEEP,
+        /** Clear tangent data instead of preserving it. */
+        CLEAR
+    }
 
     private final ByteBuffer buffer;
     private final int vertexSize;
@@ -48,6 +56,17 @@ public final class CpuVertexSkinning {
     private final Map<Bone, int[]> skinningIndicesByBone;
     private final BitSet dirtySkinningIndices;
 
+    /**
+     * Creates cached skinning data for a packed vertex buffer.
+     *
+     * @param buffer packed vertex buffer to update
+     * @param vertexSize size of one packed vertex in bytes
+     * @param offsets offsets of vertex elements within a packed vertex
+     * @param skeleton skeleton providing bind transforms
+     * @param vertices vertices associated with the meshes
+     * @param meshes meshes associated with the vertices
+     * @param identityForMissingBindTransform whether missing bind transforms use the identity transform
+     */
     public CpuVertexSkinning(ByteBuffer buffer, int vertexSize, Map<VertexFormatElement, Integer> offsets,
                              Skeleton skeleton, List<Vertex> vertices, List<Mesh> meshes,
                              boolean identityForMissingBindTransform) {
@@ -112,14 +131,29 @@ public final class CpuVertexSkinning {
         this.dirtySkinningIndices = new BitSet(vertices.size());
     }
 
+    /**
+     * Returns the number of vertices managed by this skinning cache.
+     *
+     * @return managed vertex count
+     */
     public int vertexCount() {
         return skinningVertices.length;
     }
 
+    /**
+     * Adds the meshes intersecting a vertex range to a destination set.
+     *
+     * @param startInclusive first vertex index to include
+     * @param endExclusive exclusive upper vertex index
+     * @param destination set receiving the corresponding meshes
+     */
     public void addMeshes(int startInclusive, int endExclusive, Set<Mesh> destination) {
         destination.addAll(Arrays.asList(skinningMeshes).subList(startInclusive, endExclusive));
     }
 
+    /**
+     * Captures the current packed tangent values as the bind-pose tangent data.
+     */
     public void captureBaseTangents() {
         if (vertexCount() == 0) return;
         int tangentOffset = offsets.get(RenderState.TANGENT);
@@ -133,6 +167,12 @@ public final class CpuVertexSkinning {
         }
     }
 
+    /**
+     * Collects vertex indices affected by the supplied dirty bones.
+     *
+     * @param dirtyBones bones whose dependent vertices should be marked
+     * @return reusable bit set containing the affected vertex indices
+     */
     public BitSet collectDirtyIndices(Set<Bone> dirtyBones) {
         dirtySkinningIndices.clear();
         if (dirtyBones == null || dirtyBones.isEmpty()) {
@@ -150,6 +190,11 @@ public final class CpuVertexSkinning {
         return dirtySkinningIndices;
     }
 
+    /**
+     * Returns whether dynamic tangent recalculation is enabled by configuration.
+     *
+     * @return {@code true} when dynamic tangents should be recalculated
+     */
     public static boolean recalculateDynamicTangents() {
         String env = System.getenv("LATTICE_PROFILE_MODEL_RECALCULATE_DYNAMIC_TANGENTS");
         if (env != null && !env.isBlank()) {
@@ -162,7 +207,15 @@ public final class CpuVertexSkinning {
         return false;
     }
 
-    /** Writes one range. Scratch vectors belong to this call so ranges can run in parallel. */
+    /**
+     * Writes one skinned vertex range. Scratch vectors belong to this call so ranges can run in parallel.
+     *
+     * @param skeleton skeleton providing the current absolute bone transforms
+     * @param startInclusive first vertex index to update
+     * @param endExclusive exclusive upper vertex index
+     * @param tangents tangent update mode
+     * @param includePosition optional callback receiving each transformed position
+     */
     public void updateRange(SkeletonInstance skeleton, int startInclusive, int endExclusive, Tangents tangents,
                             @Nullable Consumer<Vector3f> includePosition) {
         if (startInclusive >= endExclusive) return;
@@ -281,7 +334,14 @@ public final class CpuVertexSkinning {
         }
     }
 
-    /** Orthogonalize once after all bone contributions, before packing the normal as bytes. */
+    /**
+     * Orthogonalizes a BDEF tangent after all bone contributions.
+     *
+     * @param normal accumulated normal vector
+     * @param tangent accumulated tangent and handedness
+     * @param handedness tangent handedness component
+     * @param scratch reusable vector for orthogonalization
+     */
     public static void finishBdefTangent(Vector3f normal, Vector4f tangent, float handedness, Vector3f scratch) {
         float normalLengthSq = normal.lengthSquared();
         if (!(normalLengthSq > 0f) || !Float.isFinite(normalLengthSq)) {

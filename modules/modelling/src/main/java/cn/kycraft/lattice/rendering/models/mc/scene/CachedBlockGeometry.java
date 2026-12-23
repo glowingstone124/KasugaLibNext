@@ -13,15 +13,36 @@ import java.util.List;
 
 /** Source-local static native geometry. Texture animation and all view/entity transforms remain live. */
 public final class CachedBlockGeometry implements AutoCloseable {
+    /** Sink used to capture and replay cached native geometry. */
     public interface Sink extends MultiBufferSource {
-        /** Depth captures can use the original unsorted vertices for every layer. */
+        /**
+         * Reports whether translucent layers need per-frame sorting.
+         *
+         * @return {@code true} when translucent layers should be sorted
+         */
         default boolean needsTranslucentSort() { return true; }
-        /** Optional second consumer for retaining a world draw for a later pass. */
+        /**
+         * Returns an optional second consumer for a later pass.
+         *
+         * @return capture sink, or {@code null} when no capture is needed
+         */
         default Sink capture() { return null; }
+        /**
+         * Replays one cached layer into the current render context.
+         *
+         * @param layer cached layer to draw
+         * @param context render context
+         */
         void drawCached(Layer layer, MinecraftModelSource.Context context);
     }
     private final List<Layer> layers;
     private CachedBlockGeometry(List<Layer> layers) { this.layers = List.copyOf(layers); }
+    /**
+     * Captures static native geometry produced by a renderer callback.
+     *
+     * @param draw callback that emits native geometry
+     * @return cached geometry
+     */
     public static CachedBlockGeometry build(MinecraftModelSource.Renderer draw) {
         var collectors = new LinkedHashMap<RenderType, Collector>();
         var layers = new ArrayList<Layer>();
@@ -36,6 +57,11 @@ public final class CachedBlockGeometry implements AutoCloseable {
         } catch (RuntimeException | Error failure) { layers.forEach(Layer::close); throw failure; }
         finally { collectors.values().forEach(collector -> collector.storage.close()); }
     }
+    /**
+     * Renders all cached layers through a geometry sink.
+     *
+     * @param context render context with a {@link Sink} buffer source
+     */
     public void render(MinecraftModelSource.Context context) {
         Sink sink = (Sink) context.buffers();
         Sink capture = sink.capture();
@@ -54,6 +80,7 @@ public final class CachedBlockGeometry implements AutoCloseable {
             vertices = new BufferBuilder(storage,type.mode(),type.format());
         }
     }
+    /** One cached render layer and its optional translucent sorting data. */
     public static final class Layer implements AutoCloseable {
         private final RenderType type;
         private VertexBuffer gpu;
@@ -81,6 +108,11 @@ public final class CachedBlockGeometry implements AutoCloseable {
                 if (!transferred) mesh.close(); if (gpu!=null) gpu.close(); if (indices != null) indices.close(); throw error;
             } finally { VertexBuffer.unbind(); }
         }
+        /**
+         * Returns the render type captured for this layer.
+         *
+         * @return captured render type
+         */
         public RenderType type() { return type; }
         private void replayTranslucent(MinecraftModelSource.Context context) {
             // Keep all transparent quads in the caller's shared sort, including other layers and
@@ -115,9 +147,19 @@ public final class CachedBlockGeometry implements AutoCloseable {
                 }
             }
         }
-        /** A scene can retire a layer between its normal draw and a shadow replay. */
+        /**
+         * Reports whether a scene has retired this layer.
+         *
+         * @return {@code true} when this layer has been closed
+         */
         public boolean isClosed() { return closed; }
 
+        /**
+         * Draws this layer with the supplied matrices.
+         *
+         * @param modelView model-view matrix
+         * @param projection projection matrix
+         */
         public void draw(Matrix4f modelView, Matrix4f projection) {
             if (closed) throw new IllegalStateException("Cached native geometry is closed");
             if (gpu == null) uploadUnsorted();

@@ -10,7 +10,12 @@ import org.joml.Vector3f;
 
 import java.util.HashMap;
 
+/** Dispatches a Bedrock model document to texture and geometry child layers. */
 public class BEModelLayer extends Layer<JsonObject> {
+
+    /** Creates a Bedrock model root layer processor. */
+    public BEModelLayer() {
+    }
 
     @Override
     public void process(JsonObject input, Context context) {

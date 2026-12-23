@@ -5,12 +5,19 @@ import cn.kycraft.lattice.registration.data_driven.source.SourceDescriptor;
 
 import java.util.Objects;
 
-/** One approved index manifest that may participate in the reload domain. */
+/**
+ * One approved index manifest that may participate in the reload domain.
+ *
+ * @param source source descriptor containing the manifest
+ * @param sourceOrder source priority used for overrides
+ * @param logicalPath manifest path inside the source
+ */
 public record LocatedIndexPath(
         SourceDescriptor source,
         int sourceOrder,
         LogicalPath logicalPath
 ) {
+    /** Validates the source provenance and manifest path. */
     public LocatedIndexPath {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(logicalPath, "logicalPath");

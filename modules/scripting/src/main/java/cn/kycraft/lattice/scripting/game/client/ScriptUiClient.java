@@ -11,9 +11,17 @@ import net.minecraft.world.phys.Vec3;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 
+/** Creates client-side script forms and overlays. */
 public final class ScriptUiClient {
     private ScriptUiClient() {}
 
+    /**
+     * Opens a script form screen.
+     *
+     * @param definition the form definition
+     * @param reply callback receiving cancellation state and submitted JSON
+     * @return the local form handle
+     */
     public static LocalForm open(ScriptFormDefinition definition, BiConsumer<Boolean, String> reply) {
         Minecraft client = Minecraft.getInstance();
         ClientLevel level = ScriptGameClient.level();
@@ -24,16 +32,34 @@ public final class ScriptUiClient {
         return new LocalForm(level, id, screen);
     }
 
+    /**
+     * Handle for a form screen opened by a script.
+     *
+     * @param level the client level where the form was opened
+     * @param id the form identifier
+     * @param screen the form screen
+     */
     public record LocalForm(ClientLevel level, UUID id, ScriptFormScreen screen) {
+        /**
+         * Returns whether the form is closed or belongs to an old client level.
+         *
+         * @return whether the form is closed
+         */
         public boolean isClosed() {
             if (level != ScriptGameClient.currentLevel()) close();
             return Minecraft.getInstance().screen != screen;
         }
+        /** Closes the form when it is the active client screen. */
         public void close() {
             if (Minecraft.getInstance().screen == screen) screen.onClose();
         }
     }
 
+    /**
+     * Opens a client world overlay.
+     *
+     * @return the overlay view
+     */
     public static ScriptOverlay.View overlay() { return new Overlay(ScriptGameClient.level(), SceneOverlay.open()); }
 
     private static final class Overlay implements ScriptOverlay.View {

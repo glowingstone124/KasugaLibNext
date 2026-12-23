@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
+/** Provides operations for one registered script menu definition. */
 public final class ScriptMenu implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -28,12 +29,32 @@ public final class ScriptMenu implements ReusableScriptHandle {
         this.definition = definition;
     }
 
+    /**
+     * Returns the menu ID.
+     *
+     * @return the menu resource location
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Opens this menu for a player without storage slots.
+     *
+     * @param player the player UUID
+     * @param done the callback receiving the open result
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void open(String player, ScriptFunction done) throws ScriptException {
         open(player, null, done);
     }
 
+    /**
+     * Opens this menu for a player with optional unsided block storage.
+     *
+     * @param player the player UUID
+     * @param inventory the menu storage inventory, or {@code null}
+     * @param done the callback receiving the open result
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void open(String player, @Nullable ScriptInventory inventory, ScriptFunction done) throws ScriptException {
         UUID viewer = UUID.fromString(player);
         if ((inventory == null) != (definition.storageSize() == 0)) {
@@ -46,14 +67,38 @@ public final class ScriptMenu implements ReusableScriptHandle {
         game.call(done, () -> open(game.runtime.player(viewer), inventory));
     }
 
+    /**
+     * Registers a menu action listener.
+     *
+     * @param listener the action callback
+     * @return the listener subscription ID
+     * @throws ScriptException if the listener cannot be registered
+     */
     @Api public int onAction(ScriptFunction listener) throws ScriptException {
         return game.events().register("menu.action", id.toString(), false, listener);
     }
 
+    /**
+     * Registers a menu input listener.
+     *
+     * @param listener the input callback
+     * @return the listener subscription ID
+     * @throws ScriptException if the listener cannot be registered
+     */
     @Api public int onInput(ScriptFunction listener) throws ScriptException {
         return game.events().register("menu.input", id.toString(), false, listener);
     }
 
+    /**
+     * Updates a progress component in an open menu.
+     *
+     * @param player the player UUID
+     * @param window the menu window ID
+     * @param id the progress component ID
+     * @param value the progress fraction from zero to one
+     * @param done the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void setProgress(String player, int window, String id, Number value, ScriptFunction done) throws ScriptException {
         UUID viewer = UUID.fromString(player);
         double next = GameData.coordinate(value);

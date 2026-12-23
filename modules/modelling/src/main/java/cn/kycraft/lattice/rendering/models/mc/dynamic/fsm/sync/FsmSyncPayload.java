@@ -45,7 +45,15 @@ public record FsmSyncPayload(
         List<VarEntry> vars
 ) implements CustomPacketPayload {
 
-    /** One layer's runtime state, indexed into the shared definition. */
+    /**
+     * One layer's runtime state, indexed into the shared definition.
+     *
+     * @param layerIndex layer index
+     * @param stateIndex state index, or {@code -1} when absent
+     * @param elapsedTicks elapsed state ticks
+     * @param transitionIndex transition index, or {@code -1} when absent
+     * @param transitionElapsedSeconds elapsed transition seconds
+     */
     public record LayerEntry(
             int layerIndex,
             int stateIndex /* -1 = none */,
@@ -68,6 +76,10 @@ public record FsmSyncPayload(
      * One synchronized parameter: the var's id, its {@code StateVarType} token and the raw value,
      * dispatched on the token during (de)serialization. Unknown tokens fail fast (programmer error:
      * the server and client share the same {@code StateVarType} catalog).
+     *
+     * @param varId synchronized variable id
+     * @param type variable type token
+     * @param value raw variable value
      */
     public record VarEntry(String varId, String type, Object value) {
 

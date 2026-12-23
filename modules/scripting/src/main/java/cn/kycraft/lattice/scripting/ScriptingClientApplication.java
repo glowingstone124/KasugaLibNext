@@ -14,6 +14,7 @@ import net.neoforged.bus.api.IEventBus;
 
 import java.util.Set;
 
+/** Connects client resource reloads to script-engine availability screens. */
 @Context()
 @BeanOnlyIn.Client
 public class ScriptingClientApplication {
@@ -24,6 +25,11 @@ public class ScriptingClientApplication {
     @Inject()
     PackageSystem packageSystem;
 
+    /** Creates the client scripting application bean. */
+    public ScriptingClientApplication() {
+    }
+
+    /** Registers the client resource reload listener. */
     @PostConstruct()
     public void init() {
         eventBus.addListener(this::onResourceReloadFinished);

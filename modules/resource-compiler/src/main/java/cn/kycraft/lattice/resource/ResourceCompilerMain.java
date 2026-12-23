@@ -20,7 +20,19 @@ import java.util.concurrent.ExecutionException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/** Command-line entry point for compiling module resources into a resource pack. */
 public class ResourceCompilerMain {
+    /** Creates the command-line entry-point holder. */
+    public ResourceCompilerMain() {}
+
+    /**
+     * Compiles resources from the source root into the target root.
+     *
+     * @param args source root, target root, and mod namespace in that order
+     * @throws IOException when source or target files cannot be read or written
+     * @throws InterruptedException when a worker scan is interrupted
+     * @throws ExecutionException when a worker scan fails
+     */
     public static void main(String[] args) throws IOException, InterruptedException, ExecutionException {
         File fromFolder = new File(args[0]);
         File toFolder = new File(args[1]);

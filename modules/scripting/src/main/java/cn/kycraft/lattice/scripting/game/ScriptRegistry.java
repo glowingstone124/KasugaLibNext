@@ -10,6 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.ArrayList;
 import java.util.List;
 
+/** Provides access to one native script registry. */
 public final class ScriptRegistry implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -20,13 +21,32 @@ public final class ScriptRegistry implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the registry ID.
+     *
+     * @return the registry resource location
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Returns a handle for one registry entry.
+     *
+     * @param id the entry resource location
+     * @return the registry-entry handle
+     */
     @Api public ScriptRegistryEntry entry(String id) {
         game.requireOwner();
         return entries.get(GameData.id(id), key -> new ScriptRegistryEntry(game, this, key));
     }
 
+    /**
+     * Reports registry entry IDs to a callback.
+     *
+     * @param namespace an optional namespace filter
+     * @param limit the maximum number of IDs to return
+     * @param done the callback receiving the sorted entry IDs
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void entries(String namespace, int limit, ScriptFunction done) throws ScriptException {
         ScriptGameplayData.checkLimit(limit);
         game.call(done, () -> {

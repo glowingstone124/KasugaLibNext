@@ -16,9 +16,14 @@ import java.util.stream.Stream;
  */
 public class GlobMatcher {
 
+    /** Root of the compiled pattern tree. */
     protected GlobTreeNode root = new GlobTreeNode();
 
-    /** Creates a matcher from a list of segment-pattern lists. */
+    /**
+     * Creates a matcher from a list of segment-pattern lists.
+     *
+     * @param patterns patterns whose segments are matched one path segment at a time
+     */
     public GlobMatcher(List<List<String>> patterns){
         for (List<String> pattern : patterns) {
             GlobTreeNode current = root;
@@ -70,17 +75,34 @@ public class GlobMatcher {
         return result;
     }
 
-    /** Runs lazy traversal from the root. */
+    /**
+     * Runs lazy traversal from the root.
+     *
+     * @param listProvider returns child names for the current path
+     * @param willNext controls whether traversal may descend further
+     * @return all matching paths
+     */
     public List<List<String>> match(Function<List<String>, List<String>> listProvider, Predicate<List<String>> willNext){
         return match(listProvider, willNext, true, root, new LinkedList<>());
     }
 
-    /** Filters a stream of existing paths to those matching this matcher. */
+    /**
+     * Filters a stream of existing paths to those matching this matcher.
+     *
+     * @param fileEntries existing paths represented as segment lists
+     * @return matching paths in encounter order
+     */
     public List<List<String>> collect(Stream<List<String>> fileEntries) {
         return fileEntries.filter((path)->validate(path, root)).toList();
     }
 
-    /** Validates one path against the prefix tree rooted at {@code node}. */
+    /**
+     * Validates one path against the prefix tree rooted at {@code node}.
+     *
+     * @param entry path segments to validate
+     * @param node pattern-tree node at which validation starts
+     * @return whether the complete path matches
+     */
     public boolean validate(List<String> entry, GlobTreeNode node){
         String currentEntry = entry.get(0);
         List<GlobTreeNode> children = node.test(currentEntry);
@@ -102,6 +124,11 @@ public class GlobMatcher {
         return result;
     }
 
+    /**
+     * Runs a small command-line matching example.
+     *
+     * @param args command-line arguments, which are ignored by the example
+     */
     public static void main(String[] args){
         GlobMatcher matcher = new GlobMatcher(List.of(List.of("a","b","d"), List.of("a","**","d")));
 

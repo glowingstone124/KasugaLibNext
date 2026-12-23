@@ -9,6 +9,9 @@ import cn.kycraft.lattice.registration.data_driven.validation.ValidationContext;
 public interface ArtifactPreparationContext {
     /**
      * Returns a validation context whose current definition is {@code definition}.
+     *
+     * @param definition definition being prepared
+     * @return validation context scoped to the definition
      */
     ValidationContext validationFor(LocatedDefinition<?> definition);
 }

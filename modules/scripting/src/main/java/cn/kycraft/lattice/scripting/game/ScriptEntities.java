@@ -34,6 +34,13 @@ public final class ScriptEntities implements ReusableScriptHandle {
 
     ScriptEntities(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns a reusable entity handle.
+     *
+     * @param dimension dimension resource id
+     * @param uuid entity UUID
+     * @return entity handle
+     */
     @Api
     public ScriptEntity get(String dimension, String uuid) {
         game.requireOwner();
@@ -52,6 +59,12 @@ public final class ScriptEntities implements ReusableScriptHandle {
         return handle;
     }
 
+    /**
+     * Lists players on the server.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void players(ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -64,12 +77,37 @@ public final class ScriptEntities implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Finds entities near a position.
+     *
+     * @param dimension dimension resource id
+     * @param x center X coordinate
+     * @param y center Y coordinate
+     * @param z center Z coordinate
+     * @param radius search radius
+     * @param limit maximum result count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void near(String dimension, Number x, Number y, Number z, Number radius, int limit, ScriptFunction callback)
             throws ScriptException {
         find(dimension, null, x, y, z, radius, limit, callback);
     }
 
+    /**
+     * Finds entities of a type near a position.
+     *
+     * @param dimension dimension resource id
+     * @param typeId entity type id
+     * @param x center X coordinate
+     * @param y center Y coordinate
+     * @param z center Z coordinate
+     * @param radius search radius
+     * @param limit maximum result count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void near(String dimension, String typeId, Number x, Number y, Number z, Number radius, int limit,
                      ScriptFunction callback) throws ScriptException {
@@ -99,6 +137,17 @@ public final class ScriptEntities implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Spawns an entity.
+     *
+     * @param dimension dimension resource id
+     * @param typeId entity type id
+     * @param x spawn X coordinate
+     * @param y spawn Y coordinate
+     * @param z spawn Z coordinate
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void spawn(String dimension, String typeId, Number x, Number y, Number z, ScriptFunction callback)
             throws ScriptException {
@@ -121,6 +170,15 @@ public final class ScriptEntities implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Launches a projectile from a definition.
+     *
+     * @param dimension dimension resource id
+     * @param typeId projectile type id
+     * @param definition projectile position, velocity and optional owner
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void launch(String dimension, String typeId, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ResourceLocation levelId = GameData.id(dimension);
         ResourceLocation id = GameData.id(typeId);
@@ -161,16 +219,43 @@ public final class ScriptEntities implements ReusableScriptHandle {
         return ScriptEntity.snapshot(entity);
     }
 
+    /**
+     * Registers an entity event callback.
+     *
+     * @param id entity id filter
+     * @param event event name
+     * @param callback callback function
+     * @return subscription id
+     * @throws ScriptException if registration fails
+     */
     @Api
     public int on(String id, String event, ScriptFunction callback) throws ScriptException {
         return game.events().on("entity." + event, id, callback);
     }
 
+    /**
+     * Registers an intercepting entity event callback.
+     *
+     * @param id entity id filter
+     * @param event event name
+     * @param callback callback function
+     * @return subscription id
+     * @throws ScriptException if registration fails
+     */
     @Api
     public int intercept(String id, String event, ScriptFunction callback) throws ScriptException {
         return game.events().intercept("entity." + event, id, callback);
     }
 
+    /**
+     * Registers an entity behavior hook.
+     *
+     * @param id entity id filter
+     * @param hook hook name
+     * @param callback callback function
+     * @return behavior id
+     * @throws ScriptException if registration fails
+     */
     @Api
     public int behavior(String id, String hook, ScriptFunction callback) throws ScriptException {
         return game.behavior(ScriptContentKind.ENTITY, id, hook, callback);

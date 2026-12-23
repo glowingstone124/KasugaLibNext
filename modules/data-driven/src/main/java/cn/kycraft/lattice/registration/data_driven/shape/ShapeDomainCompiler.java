@@ -35,13 +35,23 @@ import java.util.Set;
  * shape.</p>
  */
 public final class ShapeDomainCompiler {
+    /** Handler type name for shape definitions. */
     public static final String TYPE_NAME = "shapes";
+    /** Maximum nesting depth accepted by the shapes DSL. */
     public static final int MAX_EXPRESSION_DEPTH = 64;
+    /** Maximum operands accepted by one shape operation. */
     public static final int MAX_OPERATION_ARGS = 64;
 
     private ShapeDomainCompiler() {
     }
 
+    /**
+     * Compiles selected shape definitions with strict validation diagnostics.
+     *
+     * @param definitions selected shape definitions with source provenance
+     * @param contexts validation contexts for the definitions
+     * @return compiled shape catalog
+     */
     public static ShapeCatalog compileStrict(
             List<? extends LocatedDefinition<?>> definitions,
             ArtifactPreparationContext contexts
@@ -65,6 +75,14 @@ public final class ShapeDomainCompiler {
         return compile(units, false, List.of());
     }
 
+    /**
+     * Compiles legacy shape definitions and aggregates failures into one exception.
+     *
+     * @param ownerId owner id used for legacy visibility
+     * @param definitions shape definitions to compile
+     * @return compiled shape catalog
+     * @throws ShapeCompilationException when one or more definitions fail
+     */
     public static ShapeCatalog compileLegacy(
             String ownerId,
             Collection<? extends ShapeDefinition> definitions

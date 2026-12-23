@@ -8,7 +8,11 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** Configuration and lifecycle factory for a registered script engine implementation. */
+/**
+ * Configuration and lifecycle factory for a registered script engine implementation.
+ *
+ * @param <T> concrete script engine type
+ */
 public class ScriptEngineType<T extends ScriptEngine> {
     /** Language or script format identifier handled by this engine. */
     public final String scriptType;
@@ -68,7 +72,11 @@ public class ScriptEngineType<T extends ScriptEngine> {
         this.globalApis = List.copyOf(globalApis);
     }
 
-    /** Records an issue that prevents this engine from being selected as available. */
+    /**
+     * Records an issue that prevents this engine from being selected as available.
+     *
+     * @param issue loading issue reported by the engine backend
+     */
     public void addLoadingIssue(Throwable issue) {
         this.loadingIssues.add(issue);
     }
@@ -156,57 +164,127 @@ public class ScriptEngineType<T extends ScriptEngine> {
         }
     }
 
+    /**
+     * Fluent builder for an engine type descriptor.
+     *
+     * @param <T> concrete script engine type
+     */
     public static class Builder<T extends ScriptEngine> {
 
+        /** Script format identifier. */
         protected String scriptType;
+        /** Factory for fresh engine instances. */
         protected Supplier<T> engineSupplier;
+        /** Module resolver for the script format. */
         protected ModuleResolver resolver;
+        /** Whether instances support multi-threaded execution. */
         protected boolean multiThreadSupporting = false;
+        /** Engine selection precedence. */
         protected int priority = 0;
+        /** Feature types installed on each engine. */
         protected final Set<EngineFeatureType<?>> featureTypes = new HashSet<>();
+        /** Global APIs installed on each engine. */
         protected final List<GlobalApiEntry> globalApis = new ArrayList<>();
 
+        /** Creates an empty engine type builder. */
+        public Builder() {
+        }
+
+        /**
+         * Sets the language or script format identifier.
+         *
+         * @param scriptType script format identifier
+         * @return this builder
+         */
         public Builder<T> scriptType(String scriptType) {
             this.scriptType = scriptType;
             return this;
         }
 
+        /**
+         * Sets the resolver used to locate modules.
+         *
+         * @param resolver module resolver
+         * @return this builder
+         */
         public Builder<T> resolver(ModuleResolver resolver) {
             this.resolver = resolver;
             return this;
         }
 
+        /**
+         * Sets the factory for fresh engine instances.
+         *
+         * @param engineSupplier engine supplier
+         * @return this builder
+         */
         public Builder<T> engineSupplier(Supplier<T> engineSupplier) {
             this.engineSupplier = engineSupplier;
             return this;
         }
 
+        /**
+         * Sets whether engine instances support multi-threaded execution.
+         *
+         * @param multiThreadSupporting whether multi-threaded execution is supported
+         * @return this builder
+         */
         public Builder<T> multiThreadSupporting(boolean multiThreadSupporting) {
             this.multiThreadSupporting = multiThreadSupporting;
             return this;
         }
 
+        /**
+         * Sets the selection precedence for this engine type.
+         *
+         * @param priority selection precedence
+         * @return this builder
+         */
         public Builder<T> priority(int priority) {
             this.priority = priority;
             return this;
         }
 
+        /**
+         * Adds a feature to install on each created engine.
+         *
+         * @param featureType feature type
+         * @return this builder
+         */
         public Builder<T> addFeature(EngineFeatureType<?> featureType) {
             this.featureTypes.add(featureType);
             return this;
         }
 
+        /**
+         * Adds a global API whose supplier receives the initialized engine.
+         *
+         * @param name global name
+         * @param supplier engine-aware API supplier
+         * @return this builder
+         */
         public Builder<T> addGlobalApi(String name, Function<ScriptEngine, Object> supplier) {
             this.globalApis.add(new GlobalApiEntry(name, supplier));
             return this;
         }
 
-        /** Convenience for APIs that don't need an engine back-reference (wrapped to ignore the engine). */
+        /**
+         * Adds a global API whose supplier does not need an engine reference.
+         *
+         * @param name global name
+         * @param supplier API supplier
+         * @return this builder
+         */
         public Builder<T> addGlobalApi(String name, Supplier<Object> supplier) {
             this.globalApis.add(new GlobalApiEntry(name, engine -> supplier.get()));
             return this;
         }
 
+        /**
+         * Builds the configured engine type descriptor.
+         *
+         * @return engine type descriptor
+         */
         public ScriptEngineType<T> build() {
             return new ScriptEngineType<>(scriptType, engineSupplier, resolver, multiThreadSupporting, priority, featureTypes, globalApis);
         }

@@ -18,7 +18,13 @@ public final class ScriptValues {
 
     private ScriptValues() {}
 
-    /** Copies an engine value into data that can safely leave its script thread. */
+    /**
+     * Copies an engine value into data that can safely leave its script thread.
+     *
+     * @param value the engine value to copy
+     * @return detached Java data
+     * @throws ScriptException if a value cannot be read from the engine
+     */
     public static Object toData(ScriptValue value) throws ScriptException {
         return toData(value, 0, new int[]{16_384});
     }
@@ -68,6 +74,12 @@ public final class ScriptValues {
      * false. Callers must not pattern-match on the value type themselves — that is what made the
      * old shared implementation silently wrong for non-JS engines.
      */
+    /**
+     * Evaluates a value using its engine-specific truthiness rule.
+     *
+     * @param value the value to evaluate
+     * @return whether the value is truthy
+     */
     public static boolean isTrue(ScriptValue value) {
         if (value == null) {
             return false;
@@ -90,6 +102,12 @@ public final class ScriptValues {
      * {@code []}, {@code {}}, {@code set()} and {@code ()} as false, and treats {@code "false"} and
      * {@code "0"} as true. Engines whose language differs override {@link ScriptValue#isTrue()} on
      * their own value types rather than changing this default.
+     */
+    /**
+     * Evaluates a value using JavaScript truthiness rules.
+     *
+     * @param value the value to evaluate
+     * @return whether the value is truthy under JavaScript rules
      */
     public static boolean javascriptTruthy(ScriptValue value) {
         if (value instanceof ScriptPrimitive primitive) {

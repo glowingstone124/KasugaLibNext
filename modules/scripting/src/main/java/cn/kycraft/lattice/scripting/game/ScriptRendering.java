@@ -28,6 +28,13 @@ public final class ScriptRendering implements ReusableScriptHandle {
 
     ScriptRendering(ScriptGame game) { this.game = game; }
 
+    /**
+     * Creates a client-side black-hole effect.
+     *
+     * @param definition the effect definition
+     * @param callback the callback receiving the effect handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void blackHole(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         Vec3 position = new Vec3(options.numberInRange("x", 0, -30_000_000, 30_000_000),
@@ -48,6 +55,13 @@ public final class ScriptRendering implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Creates a client-side billboard effect.
+     *
+     * @param definition the billboard definition
+     * @param done the callback receiving the effect handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void billboard(ScriptValue definition, ScriptFunction done) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         ResourceLocation texture = GameData.id(options.string("texture", ""));
@@ -86,14 +100,38 @@ public final class ScriptRendering implements ReusableScriptHandle {
                 (rgb & 255) / 255f, alpha);
     }
 
+    /**
+     * Creates a linear post-process pipeline.
+     *
+     * @param name the package-local pipeline name
+     * @param definition the pipeline definition
+     * @param callback the callback receiving the pipeline handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void postProcess(String name, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         postProcess(name, ScriptRenderPipeline.Definition.parse(GameData.object(definition)), callback);
     }
 
+    /**
+     * Creates a graph-based post-process pipeline.
+     *
+     * @param name the package-local pipeline name
+     * @param definition the graph definition
+     * @param callback the callback receiving the pipeline handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void postProcessGraph(String name, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         postProcess(name, ScriptRenderPipeline.Definition.graph(GameData.object(definition)), callback);
     }
 
+    /**
+     * Creates a client-side world mesh.
+     *
+     * @param name the package-local mesh name
+     * @param definition the mesh definition
+     * @param callback the callback receiving the mesh handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void worldMesh(String name, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptWorldMesh.Definition mesh = ScriptWorldMesh.Definition.parse(
                 GameData.parse(GameData.encode(definition, ScriptWorldMesh.MAX_DEFINITION_LENGTH)));
@@ -106,6 +144,14 @@ public final class ScriptRendering implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Creates a client-side GPU buffer.
+     *
+     * @param name the package-local buffer name
+     * @param values initial RGBA float values
+     * @param callback the callback receiving the buffer handle
+     * @throws ScriptException if the values or callback are invalid
+     */
     @Api public void buffer(String name, ScriptValue values, ScriptFunction callback) throws ScriptException {
         float[] initial = ScriptGpuBuffer.values(values);
         ResourceLocation id = GameData.id(game.packageName + ":" + GameData.name(name)).withPrefix("script/gpu_buffer/");
@@ -138,6 +184,20 @@ public final class ScriptRendering implements ReusableScriptHandle {
         return buffer.textureBuffer();
     }
 
+    /**
+     * Spawns particles on the server or current client dimension.
+     *
+     * @param dimension the dimension resource location
+     * @param x particle origin X
+     * @param y particle origin Y
+     * @param z particle origin Z
+     * @param definition the particle definition
+     * @param count particle count
+     * @param spread Gaussian position spread
+     * @param speed Gaussian velocity spread
+     * @param callback the callback receiving the spawn result
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void particles(String dimension, Number x, Number y, Number z, ScriptValue definition, int count,
                                Number spread, Number speed, ScriptFunction callback) throws ScriptException {
         ResourceLocation id = GameData.id(dimension);

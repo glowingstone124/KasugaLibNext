@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Locale;
 import java.util.Map;
 
+/** Controls a client-side panel owned by a script package. */
 public final class ScriptPanel implements ReusableScriptHandle, ScriptHostResources.Resource {
     enum Mode { SCREEN, HUD, WORLD }
 
@@ -76,13 +77,32 @@ public final class ScriptPanel implements ReusableScriptHandle, ScriptHostResour
         this.view = view;
     }
 
+    /**
+     * Returns the panel ID.
+     *
+     * @return the panel resource location
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Reports panel metadata to a callback.
+     *
+     * @param done the callback receiving panel metadata
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction done) throws ScriptException {
         game.call(done, () -> Map.of("id", id(), "mode", definition.mode().name().toLowerCase(Locale.ROOT),
                 "closed", isClosed()));
     }
 
+    /**
+     * Updates a panel progress component.
+     *
+     * @param id the progress component ID
+     * @param value the progress fraction from zero to one
+     * @param done the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void setProgress(String id, Number value, ScriptFunction done) throws ScriptException {
         double next = GameData.coordinate(value);
         if (next < 0 || next > 1) throw new IllegalArgumentException("Panel progress must be between 0 and 1");
@@ -94,6 +114,13 @@ public final class ScriptPanel implements ReusableScriptHandle, ScriptHostResour
         });
     }
 
+    /**
+     * Updates the placement of a world panel.
+     *
+     * @param definition the world placement definition
+     * @param done the callback receiving whether the update was applied
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void placement(ScriptValue definition, ScriptFunction done) throws ScriptException {
         if (this.definition.mode() != Mode.WORLD) throw new IllegalStateException("This panel has no world placement");
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -106,11 +133,23 @@ public final class ScriptPanel implements ReusableScriptHandle, ScriptHostResour
         });
     }
 
+    /**
+     * Opens the world panel pointer interaction.
+     *
+     * @param done the callback receiving whether the pointer opened
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void openPointer(ScriptFunction done) throws ScriptException {
         if (definition.mode() != Mode.WORLD) throw new IllegalStateException("This panel has no world placement");
         game.call(done, () -> !isClosed() && view.openPointer());
     }
 
+    /**
+     * Closes the panel.
+     *
+     * @param done the callback receiving whether the panel was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             if (isClosed()) return false;

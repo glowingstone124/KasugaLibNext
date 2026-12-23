@@ -17,6 +17,11 @@ public final class BillboardEffects {
 
     private BillboardEffects() {}
 
+    /**
+     * Registers the built-in translucent and additive billboard pipelines.
+     *
+     * @param registrar render pipeline registrar
+     */
     public static synchronized void initialize(RenderPipelineRegistrar registrar) {
         if (translucent != null) return;
         java.util.Objects.requireNonNull(registrar, "registrar");
@@ -38,11 +43,26 @@ public final class BillboardEffects {
         );
     }
 
+    /**
+     * Spawns an effect into the pipeline selected by its blend mode.
+     *
+     * @param blendMode blend mode selecting the pipeline
+     * @param effect effect to spawn
+     * @return the supplied effect
+     */
     public static BillboardEffect spawn(BillboardBlendMode blendMode, BillboardEffect effect) {
         spawnManaged(blendMode, effect);
         return effect;
     }
 
+    /**
+     * Spawns an effect and returns its managed handle.
+     *
+     * @param blendMode blend mode selecting the pipeline
+     * @param effect effect to spawn
+     * @return managed effect handle
+     * @throws IllegalStateException when the pipelines have not been initialized
+     */
     public static EffectHandle<BillboardEffect> spawnManaged(BillboardBlendMode blendMode, BillboardEffect effect) {
         if (translucent == null || additive == null) {
             throw new IllegalStateException("Billboard pipelines have not been registered");
@@ -53,6 +73,7 @@ public final class BillboardEffects {
         };
     }
 
+    /** Removes all active built-in billboard effects. */
     public static void clear() {
         if (translucent != null) translucent.clear();
         if (additive != null) additive.clear();

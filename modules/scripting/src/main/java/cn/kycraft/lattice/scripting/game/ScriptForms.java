@@ -21,6 +21,14 @@ public final class ScriptForms implements ReusableScriptHandle {
 
     ScriptForms(ScriptGame game) { this.game = game; }
 
+    /**
+     * Opens a one-shot form for a player.
+     *
+     * @param player player UUID
+     * @param definition form definition
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be scheduled
+     */
     @Api
     public void open(String player, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -32,6 +40,15 @@ public final class ScriptForms implements ReusableScriptHandle {
                 game.runtime.player(id), request, game, spec, json, false, completion));
     }
 
+    /**
+     * Opens a live form and returns its request id.
+     *
+     * @param player player UUID
+     * @param definition live form definition
+     * @param callback completion callback
+     * @return form request UUID
+     * @throws ScriptException if the callback cannot be scheduled
+     */
     @Api
     public String openLive(String player, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -44,6 +61,16 @@ public final class ScriptForms implements ReusableScriptHandle {
         return request.toString();
     }
 
+    /**
+     * Updates a live form.
+     *
+     * @param player player UUID
+     * @param form form request UUID
+     * @param revision expected form revision
+     * @param definition updated form definition
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void update(String player, String form, int revision, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -54,6 +81,13 @@ public final class ScriptForms implements ReusableScriptHandle {
         game.call(callback, () -> game.runtime.pendingForms.update(game.runtime.player(id), game, request, revision, spec, json));
     }
 
+    /**
+     * Closes a player's pending form.
+     *
+     * @param player player UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void close(String player, ScriptFunction callback) throws ScriptException {
         game.runtime.server();

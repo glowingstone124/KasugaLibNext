@@ -32,6 +32,9 @@ public abstract class RegTypeHandler<T> implements TypeHandler<T> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** Creates a registration handler template. */
+    protected RegTypeHandler() {}
+
     /**
      * Returns the raw registration id from a parsed definition.
      *
@@ -58,30 +61,60 @@ public abstract class RegTypeHandler<T> implements TypeHandler<T> {
      * The factory type carried by the JSON object definition (e.g. {@code "simple_block"}),
      * as opposed to {@link #getTypeName()} which is the top-level field name (e.g. {@code "blocks"}).
      * Used in diagnostics so log messages name the actual {@code type} value.
+     *
+     * @param definition parsed content definition
+     * @return the factory type name used by the definition
      */
     protected String resolveType(T definition) { return getTypeName(); }
 
-    /** Applies registration modifiers specific to this definition type after common setup. */
+    /**
+     * Applies registration modifiers specific to this definition type after common setup.
+     *
+     * @param definition parsed content definition
+     * @param reg registration node being configured
+     */
     protected void configureTypeSpecific(T definition, Reg<?, ?> reg) {}
 
-    /** Returns the optional registry-group id to which the generated node should attach. */
+    /**
+     * Returns the optional registry-group id to which the generated node should attach.
+     *
+     * @param definition parsed content definition
+     * @return registry-group id, or {@code null} for the root group
+     */
     protected String resolveRegistryGroup(T definition) { return null; }
 
     /**
      * Reserved hook for resolving item properties. The current template does not call this hook;
      * subclasses that need item modifiers should apply them from {@link #configureTypeSpecific}.
+     *
+     * @param definition parsed content definition
+     * @return item properties, or {@code null} when none are supplied
      */
     protected JsonObject resolveItemProperties(T definition) { return null; }
 
-    /** Returns an explicit creative-tab id, or {@code null} to inherit it from the registry group. */
+    /**
+     * Returns an explicit creative-tab id, or {@code null} to inherit it from the registry group.
+     *
+     * @param definition parsed content definition
+     * @return creative-tab id, or {@code null} when the group should provide it
+     */
     protected ResourceLocation resolveCreativeTab(T definition) { return null; }
 
-    /** Returns the factory category used by strict preflight for this handler. */
+    /**
+     * Returns the factory category used by strict preflight for this handler.
+     *
+     * @return factory category
+     */
     protected ValidationContext.FactoryType factoryType() {
         return ValidationContext.FactoryType.BLOCK;
     }
 
-    /** Returns the Minecraft registry id claimed by this handler, or {@code null} for no claim. */
+    /**
+     * Returns the Minecraft registry id claimed by this handler, or {@code null} for no claim.
+     *
+     * @param definition parsed content definition
+     * @return registry id, or {@code null} when this definition claims no registry entry
+     */
     protected String claimRegistry(T definition) {
         return switch (getTypeName()) {
             case "blocks" -> "minecraft:block";
@@ -90,12 +123,23 @@ public abstract class RegTypeHandler<T> implements TypeHandler<T> {
         };
     }
 
+    /**
+     * Resolves the namespace portion of a raw id.
+     *
+     * @param rawId raw id with or without a namespace
+     * @return explicit namespace, or {@code "minecraft"} when none is present
+     */
     protected String resolveNamespace(String rawId) {
         String[] parts = rawId.split(":", 2);
         return parts.length > 1 ? parts[0] : "minecraft";
     }
 
-    /** Returns the path segment of a raw id, or the whole id when it has no namespace. */
+    /**
+     * Returns the path segment of a raw id, or the whole id when it has no namespace.
+     *
+     * @param rawId raw id with or without a namespace
+     * @return path segment
+     */
     protected String resolvePath(String rawId) {
         String[] parts = rawId.split(":", 2);
         return parts.length > 1 ? parts[1] : parts[0];

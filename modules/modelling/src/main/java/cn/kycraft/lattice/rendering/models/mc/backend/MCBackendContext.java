@@ -30,7 +30,12 @@ public class MCBackendContext {
     @Nullable
     private final ItemLighting itemLighting;
 
-    /** Vanilla item callers supply light and overlay instead of sampling the model's origin. */
+    /**
+     * Vanilla item callers supply light and overlay instead of sampling the model's origin.
+     *
+     * @param packedLight packed block light
+     * @param packedOverlay packed overlay light
+     */
     public record ItemLighting(int packedLight, int packedOverlay) {
     }
 

@@ -11,5 +11,11 @@ import cn.kycraft.lattice.rendering.models.uml.dynamic.fsm.function.*;
  * A block entity or entity implements this and returns its (typed) machine; the cap provider unwraps it.
  */
 public interface AnimationHost {
+
+    /**
+     * Returns the state machine owned by this animation host.
+     *
+     * @return the owned state machine, or {@code null} when the host has no available definition
+     */
     StateMachine<?> machine();
 }

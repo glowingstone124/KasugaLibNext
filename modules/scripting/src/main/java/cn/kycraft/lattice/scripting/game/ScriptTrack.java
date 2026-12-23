@@ -9,6 +9,7 @@ import cn.kycraft.lattice.scripting.value.ScriptValue;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 
+/** A script handle for a registered music track. */
 public final class ScriptTrack implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -18,8 +19,19 @@ public final class ScriptTrack implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the track identifier.
+     *
+     * @return the resource identifier
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Reports the track metadata available to the client.
+     *
+     * @param callback callback receiving track metadata
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             game.runtime.requireClient();
@@ -27,6 +39,16 @@ public final class ScriptTrack implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Plays the track in the local client.
+     *
+     * @param x the x coordinate
+     * @param y the y coordinate
+     * @param z the z coordinate
+     * @param options playback options
+     * @param callback callback receiving the sound voice
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void play(Number x, Number y, Number z, ScriptValue options, ScriptFunction callback)
             throws ScriptException {
         Vec3 pos = ScriptSound.position(x, y, z);

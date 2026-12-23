@@ -26,10 +26,16 @@ import java.util.Objects;
  * <p>Register with {@code BlockEntityRenderers.register(type, context ->
  * new UmlBlockEntityRenderer<>(context, be -> ...model...)}) after mounting
  * the model with the scheduler mode above.</p>
+ *
+ * @param <T> block-entity type rendered by this bridge
  */
 public final class UmlBlockEntityRenderer<T extends BlockEntity> implements BlockEntityRenderer<T> {
 
-    /** Resolves which mounted instance this block entity drives this frame. */
+    /**
+     * Resolves which mounted instance this block entity drives this frame.
+     *
+     * @param <T> block-entity type accepted by the resolver
+     */
     @FunctionalInterface
     public interface ModelResolver<T extends BlockEntity> {
         @Nullable ModelInstance resolve(T blockEntity);

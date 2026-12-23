@@ -30,6 +30,14 @@ public final class ScriptStructures implements ReusableScriptHandle {
 
     ScriptStructures(ScriptGame game) { this.game = game; }
 
+    /**
+     * Lists available structure templates.
+     *
+     * @param namespace optional namespace filter
+     * @param limit maximum number of results
+     * @param callback callback receiving structure identifiers
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void list(String namespace, int limit, ScriptFunction callback) throws ScriptException {
         if (limit < 1 || limit > 4096) throw new IllegalArgumentException("Structure result limit must be 1–4096");
         game.call(callback, () -> manager().listTemplates()
@@ -37,11 +45,27 @@ public final class ScriptStructures implements ReusableScriptHandle {
                 .distinct().sorted().limit(limit).map(ResourceLocation::toString).toList());
     }
 
+    /**
+     * Reports metadata for a structure template.
+     *
+     * @param id the structure resource identifier
+     * @param callback callback receiving metadata or {@code null}
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void info(String id, ScriptFunction callback) throws ScriptException {
         ResourceLocation key = GameData.id(id);
         game.call(callback, () -> manager().get(key).map(template -> snapshot(key, template)).orElse(null));
     }
 
+    /**
+     * Lists valid structure starts in a loaded chunk.
+     *
+     * @param dimension the dimension identifier
+     * @param chunkX the chunk x coordinate
+     * @param chunkZ the chunk z coordinate
+     * @param callback callback receiving structure start snapshots
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void starts(String dimension, int chunkX, int chunkZ, ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);
         game.call(callback, () -> {
@@ -61,6 +85,19 @@ public final class ScriptStructures implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Places a structure template in a dimension.
+     *
+     * @param dimension the dimension identifier
+     * @param id the structure resource identifier
+     * @param x the placement x coordinate
+     * @param y the placement y coordinate
+     * @param z the placement z coordinate
+     * @param rotation the structure rotation
+     * @param entities whether entities should be placed
+     * @param callback callback receiving whether placement succeeded
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void place(String dimension, String id, int x, int y, int z, String rotation, boolean entities,
                            ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);
@@ -78,6 +115,21 @@ public final class ScriptStructures implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Saves a world region as a package structure template.
+     *
+     * @param dimension the dimension identifier
+     * @param id the package-local structure identifier
+     * @param x the first region x coordinate
+     * @param y the first region y coordinate
+     * @param z the first region z coordinate
+     * @param endX the second region x coordinate
+     * @param endY the second region y coordinate
+     * @param endZ the second region z coordinate
+     * @param entities whether entities should be included
+     * @param callback callback receiving whether the structure was saved
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void save(String dimension, String id, int x, int y, int z, int endX, int endY, int endZ,
                           boolean entities, ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);

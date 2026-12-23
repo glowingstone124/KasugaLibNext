@@ -8,7 +8,12 @@ import org.joml.Vector3d;
 
 import java.util.Objects;
 
-/** A world origin in doubles and an origin-relative affine transform. No camera is baked in. */
+/**
+ * A world origin in doubles and an origin-relative affine transform. No camera is baked in.
+ *
+ * @param origin world-space origin
+ * @param transform origin-relative affine transform
+ */
 public record ScenePose(Vec3 origin, Matrix4f transform) {
     public ScenePose(Vec3 origin, Matrix4fc transform) { this(origin, new Matrix4f(transform)); }
 

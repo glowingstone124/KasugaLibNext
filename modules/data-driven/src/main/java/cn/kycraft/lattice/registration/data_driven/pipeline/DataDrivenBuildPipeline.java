@@ -62,6 +62,13 @@ public final class DataDrivenBuildPipeline {
     private final Set<String> reservedSymbols;
     private final Set<RegistryClaim.RegistryKey> reservedRegistryClaims;
 
+    /**
+     * Creates a pipeline using the standard registration target and no reserved names or claims.
+     *
+     * @param hostModId mod that owns the build
+     * @param handlers definition handlers used during preparation and apply
+     * @param finalizers callbacks invoked after definitions are applied
+     */
     public DataDrivenBuildPipeline(
             String hostModId,
             Collection<? extends TypeHandler<?>> handlers,
@@ -70,6 +77,15 @@ public final class DataDrivenBuildPipeline {
         this(hostModId, handlers, finalizers, RegistrationTarget.standard(), Set.of(), Set.of());
     }
 
+    /**
+     * Creates a pipeline with a custom target and reserved symbol names.
+     *
+     * @param hostModId mod that owns the build
+     * @param handlers definition handlers used during preparation and apply
+     * @param finalizers callbacks invoked after definitions are applied
+     * @param registrationTarget target used by {@link #build(PreparedContent)}
+     * @param reservedSymbols symbols unavailable to prepared content
+     */
     public DataDrivenBuildPipeline(
             String hostModId,
             Collection<? extends TypeHandler<?>> handlers,
@@ -87,6 +103,16 @@ public final class DataDrivenBuildPipeline {
         );
     }
 
+    /**
+     * Creates a fully configured data-driven build pipeline.
+     *
+     * @param hostModId mod that owns the build
+     * @param handlers definition handlers used during preparation and apply
+     * @param finalizers callbacks invoked after definitions are applied
+     * @param registrationTarget target used by the build phase
+     * @param reservedSymbols symbols unavailable to prepared content
+     * @param reservedRegistryClaims registry entries unavailable to prepared content
+     */
     public DataDrivenBuildPipeline(
             String hostModId,
             Collection<? extends TypeHandler<?>> handlers,
@@ -127,6 +153,7 @@ public final class DataDrivenBuildPipeline {
      * @param sources      sources; input order breaks ties in explicit priority
      * @param options      legacy or strict policy
      * @param dependencies direct owner dependencies, keyed by owner id
+     * @return prepared definitions and diagnostics; no registrations have been applied
      */
     public PreparedContent prepare(
             Collection<? extends ContentSource> sources,
@@ -144,6 +171,7 @@ public final class DataDrivenBuildPipeline {
      * @param options            legacy or strict policy
      * @param dependencies       direct owner dependencies, keyed by owner id
      * @param sharedAssetOwners  owners whose ASSETS resources are available to every definition
+     * @return prepared definitions and diagnostics; no registrations have been applied
      */
     public PreparedContent prepare(
             Collection<? extends ContentSource> sources,
@@ -247,6 +275,12 @@ public final class DataDrivenBuildPipeline {
         );
     }
 
+    /**
+     * Applies prepared content to this pipeline's configured registration target.
+     *
+     * @param prepared prepared definitions and diagnostics
+     * @return build result describing applied registrations or failure
+     */
     public BuildResult build(PreparedContent prepared) {
         return build(prepared, registrationTarget);
     }
@@ -256,6 +290,10 @@ public final class DataDrivenBuildPipeline {
      *
      * <p>Strict preparations with blocking diagnostics are rejected before the target is created.
      * Apply and finalizer failures are fatal for the result and do not attempt partial rollback.
+     *
+     * @param prepared prepared definitions and diagnostics
+     * @param target mutable registration target
+     * @return build result describing applied registrations or failure
      */
     public BuildResult build(PreparedContent prepared, RegistrationTarget target) {
         Objects.requireNonNull(prepared, "prepared");

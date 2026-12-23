@@ -12,6 +12,7 @@ import net.minecraft.world.effect.MobEffect;
 import java.util.Locale;
 import java.util.Map;
 
+/** Script handle for a registered status effect type. */
 public final class ScriptEffect implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -21,8 +22,19 @@ public final class ScriptEffect implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the effect resource id.
+     *
+     * @return effect id
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Reads effect metadata.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> snapshot(id, resolve(id).value()));

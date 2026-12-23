@@ -33,22 +33,35 @@ import net.minecraft.client.player.RemotePlayer;
 public final class CameraChunkClient {
     private static final Map<UUID, Session> SESSIONS = new HashMap<>();
     private CameraChunkClient() {}
+    /**
+     * Delivers a chunk fragment to its camera session.
+     *
+     * @param fragment chunk fragment
+     */
     public static void receive(CameraChunkFragment fragment) {
         RenderSystem.assertOnRenderThread();
         Session session = SESSIONS.get(fragment.camera());
         if (session != null) session.receive(fragment);
     }
+    /**
+     * Delivers an entity packet to its camera session.
+     *
+     * @param payload entity payload
+     */
     public static void receiveEntity(CameraEntityPayload payload) {
         RenderSystem.assertOnRenderThread();
         var session = SESSIONS.get(payload.camera());
         if (session != null) session.receiveEntity(payload);
     }
+    /** Ticks entities in all active camera levels. */
     public static void tickEntities() {
         for (var session : List.copyOf(SESSIONS.values())) if (!session.closed) session.level.tickEntities();
     }
+    /** Client-side isolated level and chunk subscription for one camera. */
     public static final class Session implements AutoCloseable {
         private final UUID id = UUID.randomUUID();
         private final int radius;
+        /** Isolated client level receiving camera chunks and entities. */
         public final ClientLevel level;
         private final net.minecraft.network.ProtocolInfo<net.minecraft.network.protocol.game.ClientGamePacketListener> entityProtocol;
         private final Set<Long> loaded = new HashSet<>();
@@ -58,6 +71,13 @@ public final class CameraChunkClient {
         private long lastEntityVisualTick = Long.MIN_VALUE;
         private int x = Integer.MIN_VALUE, z = Integer.MIN_VALUE;
         private boolean subscribed, closed;
+        /**
+         * Creates a camera session.
+         *
+         * @param main main client level used for shared metadata and nearby startup chunks
+         * @param renderer level renderer receiving the isolated level
+         * @param radius chunk subscription radius
+         */
         public Session(ClientLevel main, LevelRenderer renderer, int radius) {
             this.radius = radius;
             var mc = Minecraft.getInstance();
@@ -68,6 +88,12 @@ public final class CameraChunkClient {
             entityProtocol = GameProtocols.CLIENTBOUND_TEMPLATE.bind(b -> new RegistryFriendlyByteBuf(b, level.registryAccess()));
             SESSIONS.put(id, this);
         }
+        /**
+         * Updates the camera center, time state, and server subscription.
+         *
+         * @param view camera world view
+         * @param main main client level
+         */
         public void update(WorldCameraView view, ClientLevel main) {
             if (closed) throw new IllegalStateException("Camera world closed");
             int cx = SectionPos.blockToSectionCoord(view.x()), cz = SectionPos.blockToSectionCoord(view.z());
@@ -97,6 +123,12 @@ public final class CameraChunkClient {
             level.pollLightUpdates(); level.getLightEngine().runLightUpdates();
         }
 
+        /**
+         * Returns the current tree filter for this camera level.
+         *
+         * @param enabled whether tree filtering is enabled
+         * @return block filter for the camera view
+         */
         public CameraRenderFilter.BlockRule treeFilter(boolean enabled) {
             if (!enabled) {
                 trees = null;
@@ -114,6 +146,7 @@ public final class CameraChunkClient {
         }
         private boolean inRange(int cx, int cz) { return Math.abs((long) cx - x) <= radius + 1 && Math.abs((long) cz - z) <= radius + 1; }
         private CameraChunkRequest request(boolean open) { return new CameraChunkRequest(id, epoch, level.dimension().location(), x, z, radius, open); }
+        /** Pauses the server subscription and advances the camera epoch. */
         public void pause() {
             if (subscribed && Minecraft.getInstance().getConnection() != null) PacketDistributor.sendToServer(request(false));
             subscribed = false; epoch++; assembling.clear();

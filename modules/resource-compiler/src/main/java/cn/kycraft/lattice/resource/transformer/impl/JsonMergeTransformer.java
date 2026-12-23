@@ -20,7 +20,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+/** Merges multiple JSON object resources, combining objects and appending arrays. */
 public class JsonMergeTransformer implements Transformer {
+    /** Creates a JSON merge transformer. */
+    public JsonMergeTransformer() {}
 
     private static final int PRIORITY = 100;
 
@@ -30,17 +33,20 @@ public class JsonMergeTransformer implements Transformer {
             .thenComparing(r -> r.source() == null ? "" : String.valueOf(r.source().namespace()))
             .thenComparing(r -> r.source() == null ? "" : normalizedPath(r.source().file().toPath().toAbsolutePath()));
 
+    /** Returns the priority of the JSON merge stage. */
     @Override
     public int getPriority() {
         return PRIORITY;
     }
 
+    /** Applies when multiple source files at one target are all JSON files. */
     @Override
     public boolean shouldTransform(Set<SourceResource> resources) {
         return resources.size() > 1
                 && resources.stream().allMatch(r -> r.file().getName().toLowerCase(Locale.ROOT).endsWith(".json"));
     }
 
+    /** Merges loaded JSON resources into one UTF-8 encoded resource. */
     @Override
     public Set<LoadedResource> transform(Set<LoadedResource> loadedResources) {
         List<LoadedResource> sorted = loadedResources.stream()

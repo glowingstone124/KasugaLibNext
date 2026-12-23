@@ -7,7 +7,16 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-/** Immutable host light policy, also part of the native global-batch key. */
+/**
+ * Immutable host light policy, also part of the native global-batch key.
+ *
+ * @param mode lighting mode
+ * @param item whether item lighting is used
+ * @param downShade down-face shade
+ * @param upShade up-face shade
+ * @param zShade Z-face shade
+ * @param xShade X-face shade
+ */
 public record ModelLighting(
         ModelLightingMode mode,
         boolean item,

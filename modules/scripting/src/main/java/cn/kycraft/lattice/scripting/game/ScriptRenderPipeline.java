@@ -20,12 +20,50 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+/** Base script handle for a client-side render pipeline. */
 public abstract sealed class ScriptRenderPipeline implements ReusableScriptHandle, ScriptHostResources.Resource
         permits ScriptPostProcessPipeline, ScriptWorldMesh {
+    /**
+     * Render target declaration.
+     *
+     * @param name the target name
+     * @param scale the target size as a fraction of the view size
+     * @param depth whether the target has a depth attachment
+     */
     public record Target(String name, float scale, boolean depth) {}
+    /**
+     * Sampler input declaration.
+     *
+     * @param target the source render target
+     * @param sampler the shader sampler name
+     * @param depth whether the depth attachment is sampled
+     */
     public record Input(String target, String sampler, boolean depth) {}
+    /**
+     * Static texture sampler declaration.
+     *
+     * @param sampler the shader sampler name
+     * @param resource the texture resource
+     */
     public record Texture(String sampler, ResourceLocation resource) {}
+    /**
+     * GPU buffer sampler declaration.
+     *
+     * @param sampler the shader sampler name
+     * @param resource the buffer resource
+     */
     public record Buffer(String sampler, ResourceLocation resource) {}
+    /**
+     * One shader or copy stage in a render pipeline.
+     *
+     * @param shader the shader resource, or {@code null} for a copy stage
+     * @param output the output render target
+     * @param inputs render-target inputs
+     * @param copyDepth whether the stage copies depth data
+     * @param textures static texture inputs
+     * @param buffers GPU buffer inputs
+     * @param uniforms shader uniform definitions
+     */
     public record Stage(@Nullable ResourceLocation shader, String output, List<Input> inputs, boolean copyDepth,
                         List<Texture> textures, List<Buffer> buffers, List<ShaderParameter> uniforms) {
         static Stage copy(String output, String source, boolean depth) {
@@ -33,6 +71,14 @@ public abstract sealed class ScriptRenderPipeline implements ReusableScriptHandl
                     List.of(), List.of(), List.of());
         }
     }
+    /**
+     * Validated render pipeline definition.
+     *
+     * @param targets render targets declared by the pipeline
+     * @param passes pipeline stages in execution order
+     * @param priority the ordering priority relative to other pipelines
+     * @param view the optional camera view identifier
+     */
     public record Definition(List<Target> targets, List<Stage> passes, int priority, @Nullable String view) {
         static Definition parse(JsonObject json) {
             ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(json);
@@ -223,10 +269,27 @@ public abstract sealed class ScriptRenderPipeline implements ReusableScriptHandl
         throw new IllegalArgumentException("Expected a shader uniform value");
     }
 
+    /** Operations provided by a client-side render pipeline implementation. */
     public interface Pipeline {
+        /**
+         * Returns whether the pipeline has been closed.
+         *
+         * @return whether the pipeline is closed
+         */
         boolean isClosed();
+        /**
+         * Returns a snapshot of pipeline state.
+         *
+         * @return the pipeline state snapshot
+         */
         Map<String, Object> snapshot();
+        /**
+         * Enables or disables the pipeline.
+         *
+         * @param enabled whether the pipeline should render
+         */
         void enabled(boolean enabled);
+        /** Releases pipeline resources. */
         void close();
     }
 
@@ -238,7 +301,21 @@ public abstract sealed class ScriptRenderPipeline implements ReusableScriptHandl
         this.pipeline = pipeline;
     }
 
+    /**
+     * Reports the pipeline state snapshot.
+     *
+     * @param done the callback receiving pipeline state
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction done) throws ScriptException { game.call(done, pipeline::snapshot); }
+
+    /**
+     * Enables or disables the pipeline.
+     *
+     * @param enabled whether the pipeline should render
+     * @param done the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void enabled(boolean enabled, ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             if (isClosed()) return false;
@@ -247,6 +324,12 @@ public abstract sealed class ScriptRenderPipeline implements ReusableScriptHandl
         });
     }
 
+    /**
+     * Closes the pipeline.
+     *
+     * @param done the callback receiving whether the pipeline was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             if (isClosed()) return false;

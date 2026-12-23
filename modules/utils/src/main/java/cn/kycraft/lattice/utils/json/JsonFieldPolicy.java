@@ -15,6 +15,9 @@ import java.util.List;
 
 /** Opt-in input policies layered over Gson's field bindings, without duplicating format schemas. */
 public final class JsonFieldPolicy implements TypeAdapterFactory {
+    /** Creates the field-policy adapter factory. */
+    public JsonFieldPolicy() {}
+
     /** Missing fields retain DTO defaults; an explicit null for a known field is invalid. */
     @Inherited @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE)
     public @interface NonNullFields {}

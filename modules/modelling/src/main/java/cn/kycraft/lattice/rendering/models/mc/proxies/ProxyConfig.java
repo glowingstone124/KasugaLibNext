@@ -44,6 +44,15 @@ public record ProxyConfig(
         List<ModelPart> parts
 ) {
 
+    /**
+     * Creates and validates a proxy configuration.
+     *
+     * @param machine state-machine definition, or {@code null}
+     * @param model single-model binding, or {@code null} when using parts
+     * @param modelName MMD model name, or {@code null}
+     * @param rootTransform root transform supplier, or {@code null}
+     * @param parts multi-part bindings, or {@code null} for an empty list
+     */
     public ProxyConfig {
         parts = parts == null || parts.isEmpty() ? List.of() : List.copyOf(parts);
         if (model != null && !parts.isEmpty()) {
@@ -54,36 +63,76 @@ public record ProxyConfig(
         }
     }
 
-    /** Legacy single-shape config: a machine and/or a single model, no parts. */
+    /**
+     * Creates a legacy single-shape configuration without parts.
+     *
+     * @param machine state-machine definition, or {@code null}
+     * @param model single-model binding, or {@code null}
+     * @param modelName MMD model name, or {@code null}
+     * @param rootTransform root transform supplier, or {@code null}
+     */
     public ProxyConfig(@Nullable Id machine, @Nullable ResourceLocation model, @Nullable String modelName,
                        @Nullable Supplier<Transform> rootTransform) {
         this(machine, model, modelName, rootTransform, List.of());
     }
 
+    /**
+     * Creates a machine and single-model configuration.
+     *
+     * @param id state-machine definition id
+     * @param model model resource id
+     * @return proxy configuration
+     */
     public static ProxyConfig machine(Id id, ResourceLocation model) {
         return new ProxyConfig(id, model, null, null);
     }
 
+    /**
+     * Creates a static single-model configuration.
+     *
+     * @param model model resource id
+     * @return proxy configuration
+     */
     public static ProxyConfig model(ResourceLocation model) {
         return new ProxyConfig(null, model, null, null);
     }
 
-    /** Model-only multi-part proxy: no machine, every part static. */
+    /**
+     * Creates a model-only multi-part proxy.
+     *
+     * @param parts model parts, each rendered statically
+     * @return proxy configuration
+     */
     public static ProxyConfig parts(List<ModelPart> parts) {
         return new ProxyConfig(null, null, null, null, parts);
     }
 
-    /** Multi-part proxy whose parts may read machine parameters (e.g. spin angles). */
+    /**
+     * Creates a multi-part proxy whose parts may read machine parameters.
+     *
+     * @param machine state-machine definition id
+     * @param parts model parts
+     * @return proxy configuration
+     */
     public static ProxyConfig parts(Id machine, List<ModelPart> parts) {
         return new ProxyConfig(machine, null, null, null, parts);
     }
 
-    /** Replaces the root transform, keeping everything else. */
+    /**
+     * Replaces the root transform while keeping the other settings.
+     *
+     * @param rootTransform new root transform supplier, or {@code null}
+     * @return copied proxy configuration
+     */
     public ProxyConfig withRoot(Supplier<Transform> rootTransform) {
         return new ProxyConfig(machine, model, modelName, rootTransform, parts);
     }
 
-    /** Whether this config asks for nothing at all — the element should be refused. */
+    /**
+     * Reports whether this configuration attaches no machine, model, or part.
+     *
+     * @return {@code true} when the configuration is empty
+     */
     public boolean isEmpty() {
         return machine == null && model == null && parts.isEmpty();
     }

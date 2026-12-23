@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/** A script handle for one server dimension. */
 public final class ScriptWorld implements ReusableScriptHandle {
     private static final int REGION_LIMIT = 4096;
     private final ScriptGame game;
@@ -43,23 +44,57 @@ public final class ScriptWorld implements ReusableScriptHandle {
         this.dimension = dimension;
     }
 
+    /**
+     * Returns the dimension identifier.
+     *
+     * @return the dimension resource identifier
+     */
     @Api public String dimension() { return dimension.toString(); }
 
+    /**
+     * Returns a block handle at a position.
+     *
+     * @param x the block x coordinate
+     * @param y the block y coordinate
+     * @param z the block z coordinate
+     * @return the block handle
+     */
     @Api
     public ScriptBlock block(int x, int y, int z) {
         return game.blocks().at(dimension(), x, y, z);
     }
 
+    /**
+     * Reports dimension metadata.
+     *
+     * @param callback callback receiving the dimension snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> snapshot(level()));
     }
 
+    /**
+     * Reports the state of a loaded chunk.
+     *
+     * @param chunkX the chunk x coordinate
+     * @param chunkZ the chunk z coordinate
+     * @param callback callback receiving the chunk snapshot or {@code null}
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void chunk(int chunkX, int chunkZ, ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> chunkSnapshot(level(), chunkX, chunkZ));
     }
 
+    /**
+     * Returns a reusable handle for a chunk.
+     *
+     * @param chunkX the chunk x coordinate
+     * @param chunkZ the chunk z coordinate
+     * @return the chunk handle
+     */
     @Api
     public ScriptChunk chunkHandle(int chunkX, int chunkZ) {
         game.requireOwner();
@@ -75,6 +110,15 @@ public final class ScriptWorld implements ReusableScriptHandle {
                 "status", status.name().toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * Reports the biome at a block position.
+     *
+     * @param x the block x coordinate
+     * @param y the block y coordinate
+     * @param z the block z coordinate
+     * @param callback callback receiving the biome identifier or {@code null}
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void biomeAt(int x, int y, int z, ScriptFunction callback) throws ScriptException {
         BlockPos pos = new BlockPos(x, y, z);
@@ -85,6 +129,15 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reports a live heightmap value.
+     *
+     * @param x the block x coordinate
+     * @param z the block z coordinate
+     * @param type the heightmap type
+     * @param callback callback receiving the height
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void heightAt(int x, int z, String type, ScriptFunction callback) throws ScriptException {
         Heightmap.Types heightmap = switch (type) {
@@ -101,6 +154,18 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads block snapshots in an inclusive region.
+     *
+     * @param x the first x coordinate
+     * @param y the first y coordinate
+     * @param z the first z coordinate
+     * @param endX the second x coordinate
+     * @param endY the second y coordinate
+     * @param endZ the second z coordinate
+     * @param callback callback receiving block snapshots
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void blocks(int x, int y, int z, int endX, int endY, int endZ, ScriptFunction callback) throws ScriptException {
         BlockPos min = new BlockPos(Math.min(x, endX), Math.min(y, endY), Math.min(z, endZ));
@@ -116,6 +181,20 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Fills an inclusive region with a block state.
+     *
+     * @param x the first x coordinate
+     * @param y the first y coordinate
+     * @param z the first z coordinate
+     * @param endX the second x coordinate
+     * @param endY the second y coordinate
+     * @param endZ the second z coordinate
+     * @param id the block identifier
+     * @param values block state properties
+     * @param callback callback receiving the number of changed blocks
+     * @throws ScriptException if the state or callback cannot be processed
+     */
     @Api
     public void fill(int x, int y, int z, int endX, int endY, int endZ, String id, ScriptValue values,
                      ScriptFunction callback) throws ScriptException {
@@ -135,6 +214,13 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Casts a ray through the dimension.
+     *
+     * @param definition ray endpoints and clip options
+     * @param callback callback receiving the hit snapshot or {@code null}
+     * @throws ScriptException if the definition or callback cannot be processed
+     */
     @Api
     public void raycast(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -176,6 +262,12 @@ public final class ScriptWorld implements ReusableScriptHandle {
         return new Vec3(components[0], components[1], components[2]);
     }
 
+    /**
+     * Reports the shared spawn position.
+     *
+     * @param callback callback receiving the spawn snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void spawn(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -185,6 +277,16 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the overworld spawn position and angle.
+     *
+     * @param x the spawn x coordinate
+     * @param y the spawn y coordinate
+     * @param z the spawn z coordinate
+     * @param angle the spawn angle
+     * @param callback callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setSpawn(int x, int y, int z, Number angle, ScriptFunction callback) throws ScriptException {
         BlockPos position = new BlockPos(x, y, z);
@@ -197,17 +299,37 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reports the overworld game rules.
+     *
+     * @param callback callback receiving game rule values
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void gameRules(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> ScriptGameRules.snapshot(level().getGameRules()));
     }
 
+    /**
+     * Updates an overworld game rule.
+     *
+     * @param rule the game rule name
+     * @param value the new game rule value
+     * @param callback callback receiving the update result
+     * @throws ScriptException if the value or callback cannot be processed
+     */
     @Api
     public void setGameRule(String rule, ScriptValue value, ScriptFunction callback) throws ScriptException {
         JsonElement input = GameData.json(value, 128);
         game.call(callback, () -> ScriptGameRules.set(overworld().getServer(), rule, input));
     }
 
+    /**
+     * Reports the world border state.
+     *
+     * @param callback callback receiving the border snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void border(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -219,6 +341,16 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Updates the overworld border center, diameter and transition.
+     *
+     * @param centerX the border center x coordinate
+     * @param centerZ the border center z coordinate
+     * @param size the border diameter
+     * @param seconds the transition duration in seconds
+     * @param callback callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setBorder(Number centerX, Number centerZ, Number size, int seconds, ScriptFunction callback) throws ScriptException {
         double x = GameData.coordinate(centerX);
@@ -236,6 +368,13 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the overworld day time.
+     *
+     * @param ticks the new day time in ticks
+     * @param callback callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setDayTime(Number ticks, ScriptFunction callback) throws ScriptException {
         double time = GameData.coordinate(ticks);
@@ -250,6 +389,14 @@ public final class ScriptWorld implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the overworld weather.
+     *
+     * @param type {@code clear}, {@code rain} or {@code thunder}
+     * @param duration the weather duration in ticks
+     * @param callback callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setWeather(String type, int duration, ScriptFunction callback) throws ScriptException {
         if (duration < 1) throw new IllegalArgumentException("Weather duration must be positive");

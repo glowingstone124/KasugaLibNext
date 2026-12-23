@@ -18,7 +18,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-/** A typed reference to one actual block-state property of a particular block. */
+/**
+ * A typed reference to one actual block-state property of a particular block.
+ *
+ * @param <T> comparable property value type
+ */
 public final class StateProperty<T extends Comparable<T>> {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final ConcurrentMap<Key, CopyOnWriteArrayList<Listener<?>>> LISTENERS = new ConcurrentHashMap<>();
@@ -32,7 +36,16 @@ public final class StateProperty<T extends Comparable<T>> {
         this.property = property;
     }
 
-    /** Resolve the actual property instance; JSON-created properties are not global constants. */
+    /**
+     * Resolves the actual property instance. JSON-created properties are not global constants.
+     *
+     * @param block block owning the property
+     * @param name property name
+     * @param valueType expected property value type
+     * @param <T> comparable property value type
+     * @return typed state-property reference
+     * @throws IllegalArgumentException when the property is absent or has another value type
+     */
     @SuppressWarnings("unchecked")
     public static <T extends Comparable<T>> StateProperty<T> of(Block block, String name, Class<T> valueType) {
         Objects.requireNonNull(block, "block");
@@ -49,33 +62,74 @@ public final class StateProperty<T extends Comparable<T>> {
         return new StateProperty<>(block, (Property<T>) property);
     }
 
+    /**
+     * Returns the block owning this property.
+     *
+     * @return owning block
+     */
     public Block block() { return block; }
 
+    /**
+     * Returns the actual Minecraft property instance.
+     *
+     * @return Minecraft property
+     */
     public Property<T> property() { return property; }
 
+    /**
+     * Returns this property's value from a compatible block state.
+     *
+     * @param state compatible block state
+     * @return property value
+     */
     public T get(BlockState state) {
         requireBlock(state);
         return state.getValue(property);
     }
 
+    /**
+     * Returns this property's value at a world position.
+     *
+     * @param level block reader
+     * @param pos block position
+     * @return property value
+     */
     public T get(BlockGetter level, BlockPos pos) {
         return get(level.getBlockState(pos));
     }
 
-    /** Return another immutable state; this does not change the world or fire listeners. */
+    /**
+     * Returns another immutable state. This does not change the world or fire listeners.
+     *
+     * @param state compatible source state
+     * @param value new property value
+     * @return updated immutable block state
+     */
     public BlockState with(BlockState state, T value) {
         requireBlock(state);
         return state.setValue(property, Objects.requireNonNull(value, "value"));
     }
 
-    /** Change the server world, notifying neighbours and clients using Minecraft's flags 3. */
+    /**
+     * Changes the server world, notifying neighbours and clients using Minecraft's flags 3.
+     *
+     * @param level server level to modify
+     * @param pos block position
+     * @param value new property value
+     * @return whether the world accepted a changed state
+     */
     public boolean set(ServerLevel level, BlockPos pos, T value) {
         return set(level, pos, value, Block.UPDATE_ALL);
     }
 
     /**
-     * Change the server world with explicit Minecraft update flags. Returns false for a no-op or a
-     * rejected world update; true has the same meaning as {@link Level#setBlock(BlockPos, BlockState, int)}.
+     * Changes the server world with explicit Minecraft update flags.
+     *
+     * @param level server level to modify
+     * @param pos block position
+     * @param value new property value
+     * @param flags Minecraft block-update flags
+     * @return whether the world accepted a changed state
      */
     public boolean set(ServerLevel level, BlockPos pos, T value, int flags) {
         Objects.requireNonNull(level, "level");
@@ -91,14 +145,22 @@ public final class StateProperty<T extends Comparable<T>> {
         return next != previous && level.setBlock(pos, next, flags);
     }
 
-    /** Listen on the logical server until the returned subscription is closed. */
+    /**
+     * Listens on the logical server until the returned subscription is closed.
+     *
+     * @param callback synchronous read-only state-change callback
+     * @return subscription that removes the callback when closed
+     */
     public Subscription onChange(Consumer<Change<T>> callback) {
         return onChange(Side.SERVER, callback);
     }
 
     /**
-     * Listen on the selected logical side. A callback is synchronous and read-only: NeoForge does not
-     * permit modifying the level from its state-change hook. Do not write through other APIs either.
+     * Listens on the selected logical side.
+     *
+     * @param side side receiving callbacks
+     * @param callback synchronous read-only state-change callback
+     * @return subscription that removes the callback when closed
      */
     public Subscription onChange(Side side, Consumer<Change<T>> callback) {
         Objects.requireNonNull(side, "side");
@@ -128,8 +190,12 @@ public final class StateProperty<T extends Comparable<T>> {
     }
 
     /**
-     * Forward the NeoForge block callback here from opted-in custom block classes. Do not invoke it
-     * twice if a superclass already forwards it. Placement and removal are intentionally excluded.
+     * Forwards a NeoForge block callback to registered property listeners.
+     *
+     * @param reader level reader receiving the callback
+     * @param pos changed block position
+     * @param oldState state before the change
+     * @param newState state after the change
      */
     public static void notifyChanges(LevelReader reader, BlockPos pos, BlockState oldState, BlockState newState) {
         if (LISTENERS.isEmpty() || oldState == newState || oldState.getBlock() != newState.getBlock()
@@ -163,19 +229,35 @@ public final class StateProperty<T extends Comparable<T>> {
         }
     }
 
+    /** Logical side on which a property listener receives callbacks. */
     public enum Side {
-        SERVER, CLIENT, BOTH;
+        /** Server-side callbacks. */
+        SERVER,
+        /** Client-side callbacks. */
+        CLIENT,
+        /** Callbacks on both logical sides. */
+        BOTH;
 
         private boolean matches(boolean clientSide) {
             return this == BOTH || (clientSide ? this == CLIENT : this == SERVER);
         }
     }
 
-    /** An immutable observation; its level is read-only during the synchronous callback. */
+    /**
+     * An immutable observation. Its level is read-only during the synchronous callback.
+     *
+     * @param <T> comparable property value type
+     * @param level level containing the changed block
+     * @param pos immutable block position
+     * @param oldState state before the change
+     * @param newState state after the change
+     * @param oldValue property value before the change
+     * @param newValue property value after the change
+     */
     public record Change<T extends Comparable<T>>(LevelReader level, BlockPos pos,
             BlockState oldState, BlockState newState, T oldValue, T newValue) {}
 
-    /** Closing a subscription is idempotent; the owner is responsible for its lifecycle. */
+    /** Closing a subscription is idempotent. The owner is responsible for its lifecycle. */
     @FunctionalInterface
     public interface Subscription extends AutoCloseable {
         @Override void close();

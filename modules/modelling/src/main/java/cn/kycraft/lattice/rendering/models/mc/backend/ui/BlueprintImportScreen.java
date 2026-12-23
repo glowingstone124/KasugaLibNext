@@ -13,11 +13,26 @@ import java.nio.file.Path;
 
 /** Local file import UI. The host owns the returned world scene; failed imports leave it untouched. */
 public final class BlueprintImportScreen extends Screen {
-    @FunctionalInterface public interface WorldMount { void mounted(SceneModels scene,ModelDisplayTarget display); }
+    /** Callback used to mount an imported scene into the world view. */
+    @FunctionalInterface public interface WorldMount {
+        /**
+         * Receives the imported scene and its display target.
+         *
+         * @param scene imported world scene
+         * @param display imported model display target
+         */
+        void mounted(SceneModels scene,ModelDisplayTarget display);
+    }
     private final WorldMount mount;
     private final Runnable returnTo;
     private EditBox path;
     private String error;
+    /**
+     * Creates an import screen.
+     *
+     * @param mount callback receiving world-mounted imports
+     * @param returnTo callback used by the Back action
+     */
     public BlueprintImportScreen(WorldMount mount,Runnable returnTo) {
         super(Component.literal("Import blueprint / 导入蓝图"));this.mount=java.util.Objects.requireNonNull(mount);this.returnTo=returnTo;
     }

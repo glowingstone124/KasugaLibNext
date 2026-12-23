@@ -35,12 +35,22 @@ public final class DualCameraDebug {
     private static Boolean previousPauseOnLostFocus;
     private DualCameraDebug() {}
 
+    /**
+     * Hides the local player's body from the first-person debug camera.
+     *
+     * @param event living-entity render event
+     */
     @SubscribeEvent public static void hideFirstPersonBody(RenderLivingEvent.Pre<?, ?> event) {
         var player = Minecraft.getInstance().player;
         if (ENABLED && player != null && MinecraftWorldViews.currentViewId().equals("debug:first-person")
                 && event.getEntity().getUUID().equals(player.getUUID())) event.setCanceled(true);
     }
 
+    /**
+     * Creates the debug camera views before the main frame is rendered.
+     *
+     * @param event frame pre-render event
+     */
     @SubscribeEvent public static void before(RenderFrameEvent.Pre event) {
         if (!ENABLED || failed || finished) return;
         var mc = Minecraft.getInstance();
@@ -93,6 +103,11 @@ public final class DualCameraDebug {
                 mc.options.fov().get(), Math.max(1, target.width / 2), Math.max(1, target.height));
     }
 
+    /**
+     * Composites the debug camera views after the main frame is rendered.
+     *
+     * @param event frame post-render event
+     */
     @SubscribeEvent public static void after(RenderFrameEvent.Post event) {
         if (!ENABLED || failed || finished || CAMERAS[0] == null) return;
         var mc = Minecraft.getInstance();
@@ -139,6 +154,7 @@ public final class DualCameraDebug {
         close();
         if (CAPTURE_FRAMES > 0) Minecraft.getInstance().stop();
     }
+    /** Closes all debug camera resources and restores the previous pause setting. */
     public static void close() {
         for (int slot = 0; slot < 2; slot++) {
             if (CAMERAS[slot] != null) try { CAMERAS[slot].close(); }

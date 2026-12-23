@@ -14,12 +14,25 @@ public final class ScriptFluids implements ReusableScriptHandle {
 
     ScriptFluids(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns a reusable fluid handle.
+     *
+     * @param id fluid resource id
+     * @return fluid handle
+     */
     @Api
     public ScriptFluid type(String id) {
         game.requireOwner();
         return handles.get(GameData.id(id), key -> new ScriptFluid(game, key));
     }
 
+    /**
+     * Lists fluid ids in a namespace.
+     *
+     * @param namespace namespace filter, or an empty string for all namespaces
+     * @param limit maximum result count
+     * @return sorted fluid ids
+     */
     @Api
     public List<String> types(String namespace, int limit) {
         game.requireOwner();

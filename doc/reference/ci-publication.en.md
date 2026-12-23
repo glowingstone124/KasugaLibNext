@@ -1,6 +1,12 @@
 # CI Builds and Maven Publication
 
-`build-nightly-lattice` builds the publication family from one commit using the nightly channel, verifies it, and uploads it to `https://maven.kycraft.cn/maven/nightly/`. It supports manual dispatch and a daily schedule at 20:17 UTC (04:17 China time); scheduled execution requires the entry workflow to be on the GitHub default branch.
+`build-nightly-lattice` builds the publication family from one commit using the nightly channel, verifies it, and uploads it to `https://maven.kycraft.cn/maven/nightly/`. It supports manual dispatch and a daily schedule at 22:13 UTC (06:13 China time); scheduled execution requires the entry workflow to be on the GitHub default branch.
+
+## Nightly update notices
+
+Published nightly builds fetch [Maven metadata](https://maven.kycraft.cn/maven/nightly/cn/kycraft/lattice/lattice/maven-metadata.xml) once in the background at startup. The publisher appends versions in publication order. An update is available when the installed version appears before `latest` in that list, including for builds published on the same day.
+
+Clients and dedicated servers log the result. Each time the player joins a world, the client reuses the startup result and shows the versions and a download link in local chat if an update is available. Follow the link to download the JAR and close the game before replacing the old file. To disable checks, set `versionCheck = false` in `config/fml.toml` and restart.
 
 ## Workflows and Artifact Interfaces
 

@@ -33,11 +33,17 @@ public final class EffectDiagnosticsScreen extends Screen {
     private Button shadersButton;
     private Button pipelinesButton;
 
+    /**
+     * Creates the effect diagnostics screen.
+     *
+     * @param parent screen to return to when this screen closes
+     */
     public EffectDiagnosticsScreen(Screen parent) {
         super(Component.literal("Lattice Effect Inspector"));
         this.parent = parent;
     }
 
+    /** Opens the diagnostics screen over the current client screen. */
     public static void open() {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.setScreen(new EffectDiagnosticsScreen(minecraft.screen));

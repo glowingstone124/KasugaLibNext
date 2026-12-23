@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
+/** Client-side implementation of a script post-process pipeline. */
 public final class ScriptPostProcess implements ScriptPostProcessPipeline.Passes {
     private static final PostProcessGraphTarget MAIN = PostProcessGraphTarget.main();
     private record Binding(PostProcessGraphTarget target, String sampler, boolean depth) {}
@@ -39,6 +40,13 @@ public final class ScriptPostProcess implements ScriptPostProcessPipeline.Passes
     private boolean enabled = true;
     private long frames;
 
+    /**
+     * Creates and installs a post-process pipeline.
+     *
+     * @param id pipeline resource location
+     * @param definition validated pipeline definition
+     * @param bufferLookup resolves script GPU buffers by resource ID
+     */
     public ScriptPostProcess(ResourceLocation id, ScriptRenderPipeline.Definition definition,
                              Function<ResourceLocation, TBOBuffer> bufferLookup) {
         scope = RenderPipelineScope.create(id);

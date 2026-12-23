@@ -50,6 +50,10 @@ public final class EffectiveId {
     /**
      * Historical normalization used by the legacy JAR loader. It maps an explicit
      * {@code minecraft:} namespace under the host mod as an old compatibility quirk.
+     *
+     * @param modId owning mod's id, used when {@code rawId} has no namespace
+     * @param rawId raw id from JSON
+     * @return effective legacy id, or {@code null} when {@code rawId} is {@code null}
      */
     public static String ofLegacy(String modId, String rawId) {
         if (rawId == null) {

@@ -27,6 +27,9 @@ import java.util.function.Function;
  */
 public class BlockTypeHandler extends RegTypeHandler<BlockDef> {
 
+    /** Creates the built-in block definition handler. */
+    public BlockTypeHandler() {}
+
     @Override
     public String getTypeName() { return "blocks"; }
 

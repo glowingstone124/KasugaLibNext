@@ -26,26 +26,114 @@ import java.util.function.Consumer;
 
 /** A package-owned client camera with preview, animation and frame-readback controls. */
 public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResources.Resource {
+    /** Backend view contract used by a script camera. */
     public interface View {
+        /**
+         * Returns the stable view identifier.
+         *
+         * @return stable view identifier
+         */
         String id();
+        /**
+         * Tests whether the view has been closed.
+         *
+         * @return whether the view has been closed
+         */
         boolean isClosed();
+        /**
+         * Returns the current camera state snapshot.
+         *
+         * @return current camera state snapshot
+         */
         Map<String, Object> snapshot();
+        /**
+         * Moves the view to an absolute world position.
+         *
+         * @param position absolute world position
+         */
         void move(Vec3 position);
+        /**
+         * Rotates the view.
+         *
+         * @param yaw yaw in degrees
+         * @param pitch pitch in degrees
+         * @param roll roll in degrees
+         */
         void rotate(float yaw, float pitch, float roll);
+        /**
+         * Replaces the projection configuration.
+         *
+         * @param projection projection configuration
+         */
         void projection(CameraProjection projection);
+        /**
+         * Replaces the follow offset configuration.
+         *
+         * @param offsets follow offset configuration
+         */
         void offsets(CameraFollowSettings offsets);
+        /**
+         * Replaces the render settings.
+         *
+         * @param settings render settings
+         */
         void renderSettings(CameraRenderSettings settings);
+        /**
+         * Replaces the render filter.
+         *
+         * @param filter render filter
+         */
         void filter(CameraRenderFilter filter);
+        /**
+         * Returns the animation player.
+         *
+         * @return animation player
+         */
         CameraAnimationPlayer animation();
+        /**
+         * Opens a native preview window.
+         *
+         * @param title window title
+         * @param width window width
+         * @param height window height
+         * @param mode frame output mode
+         * @return native window handle
+         */
         ScriptCameraWindow.Window window(String title, int width, int height, FrameOutputMode mode);
+        /**
+         * Pauses or resumes output.
+         *
+         * @param paused whether output is paused
+         */
         void paused(boolean paused);
+        /**
+         * Requests the next frame.
+         *
+         * @param completion completion callback receiving the frame or failure
+         */
         void capture(BiConsumer<Map<String, Object>, String> completion);
+        /**
+         * Subscribes to published frames.
+         *
+         * @param interval sampling interval
+         * @param ready readiness predicate
+         * @param listener frame listener
+         * @return frame subscription
+         */
         FrameFeed subscribe(int interval, BooleanSupplier ready, Consumer<Map<String, Object>> listener);
+        /** Closes the view. */
         void close();
     }
 
+    /** Subscription to periodic camera frame output. */
     public interface FrameFeed {
+        /**
+         * Tests whether the subscription has been closed.
+         *
+         * @return whether the subscription has been closed
+         */
         boolean isClosed();
+        /** Closes the subscription. */
         void close();
     }
 
@@ -69,6 +157,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param callback completion receiving id, type, state, frame, failure and a possibly absent
      * pose
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void get(ScriptFunction callback) throws ScriptException { game.call(callback, view::snapshot); }
 
@@ -79,6 +168,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * @param y finite world Y in blocks
      * @param z finite world Z in blocks
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void move(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vec3 position = GameData.vector(x, y, z);
@@ -92,6 +182,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * @param pitch pitch from -90 to 90
      * @param roll roll from -360 to 360
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void rotate(Number yaw, Number pitch, Number roll, ScriptFunction callback) throws ScriptException {
         float y = angle(yaw, 360), p = angle(pitch, 90), r = angle(roll, 360);
@@ -103,6 +194,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param definition fov in degrees (1–179), width and height in pixels (16–1024)
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void projection(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -117,6 +209,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * @param definition x/y/z within ±4096 blocks, yaw/pitch/roll and an optional followRotation
      * flag
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void offsets(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -133,6 +226,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param paused true to pause, false to resume
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void paused(boolean paused, ScriptFunction callback) throws ScriptException {
         change(callback, () -> view.paused(paused));
@@ -143,6 +237,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param definition distance (2–16), quality (fast or fancy), mipmaps (0–4) and ambientOcclusion
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void renderSettings(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -156,6 +251,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param definition all or godview preset, with optional block, entity and particle rules
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void filter(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         CameraRenderFilter filter = ScriptCameraFilter.parse(GameData.object(definition));
@@ -168,6 +264,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * @param definition encoded camera animation clip
      * @param loop whether to repeat
      * @param callback completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void playAnimation(ScriptValue definition, boolean loop, ScriptFunction callback) throws ScriptException {
         CameraAnimationClip clip = CameraAnimationClip.CODEC.parse(JsonOps.INSTANCE, GameData.object(definition)).getOrThrow();
@@ -190,6 +287,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * Reads playback state without moving the playhead.
      *
      * @param callback completion receiving clip (possibly null), time and playing
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void animation(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -208,18 +306,21 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * Stops animation playback without closing the camera.
      *
      * @param done completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void stopAnimation(ScriptFunction done) throws ScriptException { change(done, () -> view.animation().stop()); }
     /**
      * Pauses animation without pausing camera output.
      *
      * @param done completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void pauseAnimation(ScriptFunction done) throws ScriptException { change(done, () -> view.animation().pause()); }
     /**
      * Resumes animation independently of camera output.
      *
      * @param done completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void resumeAnimation(ScriptFunction done) throws ScriptException { change(done, () -> view.animation().resume()); }
 
@@ -228,6 +329,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param seconds finite, nonnegative time in seconds
      * @param done completion receiving true on success
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void seekAnimation(Number seconds, ScriptFunction done) throws ScriptException {
         float time = seconds.floatValue();
@@ -240,6 +342,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      *
      * @param definition title, dimensions (64–2048 pixels), and mirror or offscreen_only mode
      * @param callback completion receiving the preview window handle
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void window(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
@@ -268,6 +371,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * Requests the next published frame of a ready camera. Only one one-shot capture may be pending.
      *
      * @param callback completion receiving width, height, frame and rgbaBase64 or an error
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void capture(ScriptFunction callback) throws ScriptException {
         game.schedule(callback, completion -> {
@@ -283,6 +387,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * @param interval select one frame every 1–120 published output frames
      * @param listener listener receiving a frame payload as in capture
      * @param callback completion receiving a removable frame subscription
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void watchFrames(int interval, ScriptFunction listener, ScriptFunction callback) throws ScriptException {
         if (interval < 1 || interval > 120) throw new IllegalArgumentException("Frame interval must be 1–120");
@@ -311,6 +416,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * @param layout normalized x, y, width and height, and optional draw order; the entire rectangle
      * must fit
      * @param callback completion receiving the viewport handle
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void viewport(ScriptValue layout, ScriptFunction callback) throws ScriptException {
         ScriptViewport.Layout definition = ScriptViewport.Layout.parse(layout);
@@ -326,6 +432,7 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
      * Closes the camera and its preview windows rather than pausing output.
      *
      * @param callback completion receiving whether the camera was removed
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void remove(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {

@@ -19,10 +19,17 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 @Context
 public final class AnimationCapabilityRegistrar {
 
+    /** Creates the capability registrar used by the application context. */
+    public AnimationCapabilityRegistrar() {
+    }
+
     @Inject
     @Named("modEventBus")
     IEventBus modEventBus;
 
+    /**
+     * Registers the NeoForge capability event listener.
+     */
     @PostConstruct
     public void init() {
         modEventBus.addListener(this::onRegisterCapabilities);

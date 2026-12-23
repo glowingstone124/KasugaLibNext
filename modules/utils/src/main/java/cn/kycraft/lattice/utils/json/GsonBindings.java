@@ -30,7 +30,11 @@ public final class GsonBindings {
 
     private GsonBindings() {}
 
-    /** Starts a builder with Lattice's snake_case naming policy and {@link JsonFieldPolicy}. */
+    /**
+     * Starts a builder with Lattice's snake_case naming policy and {@link JsonFieldPolicy}.
+     *
+     * @return a configured Gson builder
+     */
     public static GsonBuilder builder() {
         return new GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
                 .registerTypeAdapterFactory(new JsonFieldPolicy());
@@ -40,23 +44,40 @@ public final class GsonBindings {
         if (reader.peek() != token) throw new JsonParseException("Expected " + token + " at " + reader.getPath());
     }
 
+    /** Strict adapter that accepts only JSON strings. */
     public static final class StringAdapter extends TypeAdapter<String> {
+        /** Creates a string adapter. */
+        public StringAdapter() {}
+
+        /** Reads one JSON string value. */
         @Override public String read(JsonReader reader) throws IOException {
             require(reader, JsonToken.STRING);
             return reader.nextString();
         }
+        /** Writes one JSON string value. */
         @Override public void write(JsonWriter writer, String value) throws IOException { writer.value(value); }
     }
 
+    /** Strict adapter that accepts only JSON boolean values. */
     public static final class BooleanAdapter extends TypeAdapter<Boolean> {
+        /** Creates a boolean adapter. */
+        public BooleanAdapter() {}
+
+        /** Reads one JSON boolean value. */
         @Override public Boolean read(JsonReader reader) throws IOException {
             require(reader, JsonToken.BOOLEAN);
             return reader.nextBoolean();
         }
+        /** Writes one JSON boolean value. */
         @Override public void write(JsonWriter writer, Boolean value) throws IOException { writer.value(value); }
     }
 
+    /** Strict adapter that accepts only exact JSON integer values. */
     public static final class IntegerAdapter extends TypeAdapter<Integer> {
+        /** Creates an integer adapter. */
+        public IntegerAdapter() {}
+
+        /** Reads one exact JSON integer value. */
         @Override public Integer read(JsonReader reader) throws IOException {
             require(reader, JsonToken.NUMBER);
             try { return new BigDecimal(reader.nextString()).intValueExact(); }
@@ -64,6 +85,7 @@ public final class GsonBindings {
                 throw new JsonParseException("Expected an exact integer at " + reader.getPath(), failure);
             }
         }
+        /** Writes one JSON integer value. */
         @Override public void write(JsonWriter writer, Integer value) throws IOException { writer.value(value); }
     }
 }

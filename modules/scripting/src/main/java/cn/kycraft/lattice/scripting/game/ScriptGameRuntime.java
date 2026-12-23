@@ -54,15 +54,30 @@ public final class ScriptGameRuntime implements AutoCloseable {
     private volatile boolean contentReady;
     private long hostTick;
 
-    /** Creates a runtime for a client when {@code server} is {@code null}, otherwise for that server. */
+    /**
+     * Creates a runtime for a client when {@code server} is {@code null}, otherwise for that server.
+     *
+     * @param server the server that owns the runtime, or {@code null} for a client runtime
+     */
     public ScriptGameRuntime(@Nullable MinecraftServer server) { this(server, null); }
 
-    /** Creates a runtime with optional content registration for a server or client side. */
+    /**
+     * Creates a runtime with optional content registration for a server or client side.
+     *
+     * @param server the server that owns the runtime, or {@code null} for a client runtime
+     * @param content content registration owned by this runtime, or {@code null}
+     */
     public ScriptGameRuntime(@Nullable MinecraftServer server, @Nullable ScriptContentRegistration content) {
         this(server, content, () -> -1);
     }
 
-    /** Creates a runtime with an explicit source for the server-started tick. */
+    /**
+     * Creates a runtime with an explicit source for the server-started tick.
+     *
+     * @param server the server that owns the runtime, or {@code null} for a client runtime
+     * @param content content registration owned by this runtime, or {@code null}
+     * @param serverStartedTick supplies the tick at which server startup completed
+     */
     public ScriptGameRuntime(@Nullable MinecraftServer server, @Nullable ScriptContentRegistration content,
                              java.util.function.IntSupplier serverStartedTick) {
         this.server = server;
@@ -70,12 +85,27 @@ public final class ScriptGameRuntime implements AutoCloseable {
         this.serverStartedTick = serverStartedTick;
     }
 
-    /** Attaches a non-content-owning package to this reload generation. */
+    /**
+     * Attaches a non-content-owning package to this reload generation.
+     *
+     * @param packageName the package name
+     * @param thread the package script thread
+     * @param engine the package script engine
+     * @return the attached package game API
+     */
     public ScriptGame attach(String packageName, ScriptThread thread, ScriptEngine engine) {
         return attach(packageName, thread, engine, false);
     }
 
-    /** Attaches a package and optionally grants it ownership of content registration. */
+    /**
+     * Attaches a package and optionally grants it ownership of content registration.
+     *
+     * @param packageName the package name
+     * @param thread the package script thread
+     * @param engine the package script engine
+     * @param contentOwner whether the package owns content registration
+     * @return the attached package game API
+     */
     public ScriptGame attach(String packageName, ScriptThread thread, ScriptEngine engine, boolean contentOwner) {
         return attach(packageName, thread, engine, contentOwner, null);
     }
@@ -83,6 +113,12 @@ public final class ScriptGameRuntime implements AutoCloseable {
     /**
      * Attaches a package with its resolved source and content-ownership policy.
      *
+     * @param packageName the package name
+     * @param thread the package script thread
+     * @param engine the package script engine
+     * @param contentOwner whether the package owns content registration
+     * @param source the resolved package source, or {@code null}
+     * @return the attached package game API
      * @throws IllegalStateException if this runtime has started retiring
      * @throws IllegalArgumentException if the package name is already attached
      */
@@ -110,7 +146,11 @@ public final class ScriptGameRuntime implements AutoCloseable {
         game.hostResources.close();
     }
 
-    /** Begins shutdown and returns a future completed after the terminal lifecycle callbacks finish. */
+    /**
+     * Begins shutdown and returns a future completed after the terminal lifecycle callbacks finish.
+     *
+     * @return a future completed when shutdown callbacks finish
+     */
     public CompletableFuture<Void> beginStop() {
         stopping = true;
         worldChanges.clear();
@@ -251,7 +291,12 @@ public final class ScriptGameRuntime implements AutoCloseable {
         return false;
     }
 
-    /** Dispatches a client-host event to active packages. */
+    /**
+     * Dispatches a client-host event to active packages.
+     *
+     * @param event the event name
+     * @param fields event fields copied into the callback snapshot
+     */
     public void clientEvent(String event, Map<String, Object> fields) {
         if (server != null || !listens(event)) return;
         Map<String, Object> snapshot = new LinkedHashMap<>(fields);
@@ -358,7 +403,11 @@ public final class ScriptGameRuntime implements AutoCloseable {
         }
     }
 
-    /** Clears pending per-player state after that player's network connection closes. */
+    /**
+     * Clears pending per-player state after that player's network connection closes.
+     *
+     * @param player the disconnected player UUID, or {@code null} for a connection without a player
+     */
     public void networkDisconnected(@Nullable UUID player) {
         if (!active) return;
         for (ScriptGame game : packages.values()) game.network().disconnected(player);

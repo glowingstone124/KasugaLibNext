@@ -12,6 +12,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class LatticeTimer {
 
+    /** Creates an empty tick-based scheduler. */
+    public LatticeTimer() {
+    }
+
     /** Distinguishes callbacks that are removed after firing from callbacks that repeat. */
     public enum TimerType {
         /** Runs once after its delay. */
@@ -27,6 +31,7 @@ public class LatticeTimer {
         void tick();
     }
 
+    /** One scheduled callback and its next due tick. */
     public static class CallbackEntry implements Comparable<CallbackEntry> {
         final int id;
         final TimerType type;
@@ -34,6 +39,7 @@ public class LatticeTimer {
         long nextTicks;
         final long duration;
 
+        /** Creates a scheduled callback entry. */
         CallbackEntry(int timerId, TimerType type, Callback callback, long duration, long ticks) {
             this.id = timerId;
             this.type = type;
@@ -42,6 +48,12 @@ public class LatticeTimer {
             this.nextTicks = ticks;
         }
 
+        /**
+         * Orders entries by their next due tick.
+         *
+         * @param target the other scheduled entry
+         * @return a comparison of the two due ticks
+         */
         @Override
         public int compareTo(CallbackEntry target) {
             return Long.compare(this.nextTicks, target.nextTicks);
@@ -99,6 +111,11 @@ public class LatticeTimer {
         return entry;
     }
 
+    /**
+     * Adds an entry to the active index and due queue.
+     *
+     * @param entry the scheduled entry to activate
+     */
     protected void enqueue(CallbackEntry entry) {
         this.queryMap.put(entry.id, entry);
         this.queue.add(entry);

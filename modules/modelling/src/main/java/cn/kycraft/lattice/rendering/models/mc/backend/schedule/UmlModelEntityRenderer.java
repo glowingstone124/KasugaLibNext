@@ -24,6 +24,8 @@ import org.jetbrains.annotations.Nullable;
  * draws the model); subclasses may override {@link #render} and call
  * {@code super.render} to add vanilla parts on top, and must still supply
  * {@link #getTextureLocation} for vanilla UI overlays (e.g. spectator menu).</p>
+ *
+ * @param <T> entity type rendered by this bridge
  */
 public abstract class UmlModelEntityRenderer<T extends Entity> extends EntityRenderer<T> {
 

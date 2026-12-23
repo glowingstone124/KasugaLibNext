@@ -66,6 +66,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      * @param event built-in, external, or custom event name
      * @param callback listener receiving one event payload
      * @return package subscription ID for off(int)
+     * @throws ScriptException if the callback cannot be retained
      */
     @Api
     public int on(String event, ScriptFunction callback) throws ScriptException {
@@ -79,6 +80,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      * @param typeId content resource ID
      * @param callback listener receiving one matching payload
      * @return package subscription ID
+     * @throws ScriptException if the callback cannot be retained
      */
     @Api
     public int on(String event, String typeId, ScriptFunction callback) throws ScriptException {
@@ -92,6 +94,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      * @param filter selection of ID, dimension, player, actor, custom scalar fields and priority
      * @param callback listener receiving one matching payload
      * @return package subscription ID
+     * @throws ScriptException if the callback cannot be retained
      */
     @Api
     public int listen(String event, ScriptValue filter, ScriptFunction callback) throws ScriptException {
@@ -106,6 +109,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      * @param filter selection of ID, dimension, player, actor, custom scalar fields and priority
      * @param callback listener receiving one matching payload
      * @return package subscription ID
+     * @throws ScriptException if the callback cannot be retained
      */
     @Api
     public int interceptMatching(String event, ScriptValue filter, ScriptFunction callback) throws ScriptException {
@@ -119,6 +123,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      * @param typeId content resource ID
      * @param callback listener receiving one matching payload
      * @return package subscription ID
+     * @throws ScriptException if the callback cannot be retained
      */
     @Api
     public int intercept(String event, String typeId, ScriptFunction callback) throws ScriptException {
@@ -131,6 +136,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      * @param event player.chat; other events require a typed or filtered overload
      * @param callback listener receiving one chat payload
      * @return package subscription ID
+     * @throws ScriptException if the callback cannot be retained
      */
     @Api
     public int intercept(String event, ScriptFunction callback) throws ScriptException {
@@ -162,6 +168,7 @@ public final class ScriptEvents implements ReusableScriptHandle {
      *
      * @param name event name without the custom: prefix
      * @param data script data snapshotted before dispatch
+     * @throws ScriptException if the data cannot be encoded
      */
     @Api
     public void emit(String name, ScriptValue data) throws ScriptException {

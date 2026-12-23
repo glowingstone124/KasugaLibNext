@@ -67,6 +67,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      *
      * @param key package-local key
      * @param callback completion receiving the decoded value or null
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api
     public void get(String key, ScriptFunction callback) throws ScriptException {
@@ -84,6 +85,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      * @param key package-local key
      * @param data serializable value whose encoded wrapper may contain at most 16,384 characters
      * @param callback completion receiving true when stored
+     * @throws ScriptException if the data or completion cannot be processed
      */
     @Api
     public void set(String key, ScriptValue data, ScriptFunction callback) throws ScriptException {
@@ -106,6 +108,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      *
      * @param key package-local key
      * @param callback completion receiving whether the key existed
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api
     public void remove(String key, ScriptFunction callback) throws ScriptException {
@@ -126,6 +129,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      * Lists the package's saved keys in sorted order.
      *
      * @param callback completion receiving the sorted key list
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api
     public void keys(ScriptFunction callback) throws ScriptException {
@@ -143,6 +147,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      *
      * @param keys array of up to 1,024 keys
      * @param callback completion receiving one entry per requested key
+     * @throws ScriptException if the input or completion cannot be processed
      */
     @Api
     public void readMany(ScriptValue keys, ScriptFunction callback) throws ScriptException {
@@ -176,6 +181,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      * missing:true
      * @param callback completion receiving false on mismatch and true on successful application,
      * including a no-op
+     * @throws ScriptException if the request or completion cannot be processed
      */
     @Api
     public void transaction(ScriptValue request, ScriptFunction callback) throws ScriptException {
@@ -201,6 +207,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      * Reads this package's schema version in the selected store.
      *
      * @param callback completion receiving the version, or zero before migration
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api
     public void version(ScriptFunction callback) throws ScriptException {
@@ -213,6 +220,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      * @param target nonnegative destination version; downgrades are not allowed
      * @param steps up to 64 steps with distinct starting versions and increasing destinations
      * @param callback completion receiving from, version and changed
+     * @throws ScriptException if the migration or completion cannot be processed
      */
     @Api
     public void migrate(int target, ScriptValue steps, ScriptFunction callback) throws ScriptException {
@@ -247,6 +255,7 @@ public final class ScriptWorldData implements ReusableScriptHandle {
      * write.
      *
      * @param callback completion receiving true after the write succeeds, or an error on failure
+     * @throws ScriptException if the completion cannot be scheduled
      */
     @Api
     public void flush(ScriptFunction callback) throws ScriptException {

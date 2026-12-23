@@ -20,12 +20,24 @@ public final class ScriptEffects implements ReusableScriptHandle {
 
     ScriptEffects(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns a reusable status effect handle.
+     *
+     * @param id effect resource id
+     * @return effect handle
+     */
     @Api
     public ScriptEffect type(String id) {
         game.requireOwner();
         return handles.get(GameData.id(id), key -> new ScriptEffect(game, key));
     }
 
+    /**
+     * Lists registered status effects.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void list(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -37,6 +49,15 @@ public final class ScriptEffects implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Registers a status effect behavior hook.
+     *
+     * @param id effect id
+     * @param hook hook name
+     * @param callback callback listener
+     * @return behavior subscription id
+     * @throws ScriptException if registration fails
+     */
     @Api
     public int behavior(String id, String hook, ScriptFunction callback) throws ScriptException {
         return game.behavior(ScriptContentKind.EFFECT, id, hook, callback);

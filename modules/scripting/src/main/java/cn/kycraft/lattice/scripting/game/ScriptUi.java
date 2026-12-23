@@ -22,10 +22,24 @@ public final class ScriptUi implements ReusableScriptHandle {
 
     ScriptUi(ScriptGame game) { this.game = game; }
 
+    /**
+     * Opens a form without persisting its values.
+     *
+     * @param definition form definition
+     * @param callback callback receiving the form result
+     * @throws ScriptException if the definition or callback cannot be processed
+     */
     @Api public void form(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         form(ScriptFormDefinition.parse(GameData.object(definition).toString()), false, callback);
     }
 
+    /**
+     * Opens a form backed by the package configuration.
+     *
+     * @param definition form definition
+     * @param callback callback receiving the form result
+     * @throws ScriptException if the definition or callback cannot be processed
+     */
     @Api public void configuration(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         game.requireOwner();
         game.runtime.requireClient();
@@ -75,6 +89,12 @@ public final class ScriptUi implements ReusableScriptHandle {
         }
     }
 
+    /**
+     * Opens a world overlay.
+     *
+     * @param callback callback receiving the overlay handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void overlay(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             game.runtime.requireClient();
@@ -84,6 +104,14 @@ public final class ScriptUi implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Opens a named world panel.
+     *
+     * @param name the package-local panel name
+     * @param definition panel definition
+     * @param done callback receiving the panel handle
+     * @throws ScriptException if the definition or callback cannot be processed
+     */
     @Api public void panel(String name, ScriptValue definition, ScriptFunction done) throws ScriptException {
         ResourceLocation id = ScriptContentKind.BLOCK.id(game.packageName, name);
         ScriptPanel.Definition spec = ScriptPanel.Definition.parse(GameData.object(definition));

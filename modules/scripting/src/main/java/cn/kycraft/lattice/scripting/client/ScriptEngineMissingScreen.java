@@ -22,6 +22,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
+/** Displays script engines that are required by loaded packages but are unavailable. */
 public class ScriptEngineMissingScreen extends ErrorScreen {
 
     private final Set<String> missingEngines;
@@ -29,6 +30,12 @@ public class ScriptEngineMissingScreen extends ErrorScreen {
     private EngineMissingList entryList;
     private Component errorTitle;
 
+    /**
+     * Creates a screen listing missing engines.
+     *
+     * @param missingEngines the missing engine names
+     * @param nextScreen the screen used when the user chooses to continue
+     */
     public ScriptEngineMissingScreen(Set<String> missingEngines, Screen nextScreen) {
         super(Component.literal("Script Engine Missing"), (Component) null);
         this.nextScreen = nextScreen;
@@ -82,12 +89,18 @@ public class ScriptEngineMissingScreen extends ErrorScreen {
         }
     }
 
+    /** Represents one missing engine in the download list. */
     @Getter
     protected static class EngineMissingEntry extends ObjectSelectionList.Entry<EngineMissingEntry> {
         String engineName;
 
         Button queryButton;
 
+        /**
+         * Creates an entry for a missing engine.
+         *
+         * @param engineName the missing engine name
+         */
         public EngineMissingEntry(String engineName) {
             this.engineName = engineName;
             queryButton = Button.builder(Component.literal("Download"), (b)->{
@@ -132,8 +145,19 @@ public class ScriptEngineMissingScreen extends ErrorScreen {
         }
     }
 
+    /** Lists missing script engines and provides download actions. */
     public static class EngineMissingList extends ObjectSelectionList<EngineMissingEntry> {
 
+        /**
+         * Creates the missing-engine list.
+         *
+         * @param p_94442_ the active Minecraft client
+         * @param p_94443_ the list width
+         * @param p_94444_ the list height
+         * @param p_94445_ the list top coordinate
+         * @param p_94446_ the row height
+         * @param missingEngines the engine names to display
+         */
         public EngineMissingList(Minecraft p_94442_, int p_94443_, int p_94444_, int p_94445_, int p_94446_, Set<String> missingEngines) {
             super(p_94442_, p_94443_, p_94444_, p_94445_, p_94446_);
             for (String missingEngine : missingEngines) {

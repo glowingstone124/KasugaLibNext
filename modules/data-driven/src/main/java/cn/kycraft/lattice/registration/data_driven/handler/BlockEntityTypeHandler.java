@@ -32,6 +32,9 @@ public class BlockEntityTypeHandler implements TypeHandler<BlockEntityDef> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** Creates the built-in embedded block-entity handler. */
+    public BlockEntityTypeHandler() {}
+
     @Override
     public String getTypeName() { return "block_entities"; }
 

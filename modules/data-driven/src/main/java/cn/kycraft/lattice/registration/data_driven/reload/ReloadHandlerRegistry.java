@@ -41,12 +41,21 @@ public final class ReloadHandlerRegistry {
         HANDLERS.put(handler.typeName(), handler);
     }
 
-    /** The handler registered for {@code typeName}, or {@code null} when none is. */
+    /**
+     * Returns the handler registered for {@code typeName}, or {@code null} when none is.
+     *
+     * @param typeName registered reload type name
+     * @return matching handler, or {@code null}
+     */
     public static ReloadHandler<?> get(String typeName) {
         return HANDLERS.get(typeName);
     }
 
-    /** Every registered handler, in registration order. */
+    /**
+     * Returns every registered handler in registration order.
+     *
+     * @return an unmodifiable view of the registered handlers
+     */
     public static Collection<ReloadHandler<?>> all() {
         return Collections.unmodifiableCollection(HANDLERS.values());
     }

@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Objects;
 
+/** Renders one script-defined portal window in the client world. */
 @EventBusSubscriber(modid = Lattice.MODID, value = Dist.CLIENT)
 public final class ScriptSceneWindow implements AutoCloseable {
     private static ShaderInstance shader;
@@ -48,6 +49,13 @@ public final class ScriptSceneWindow implements AutoCloseable {
     private boolean sampled;
 
     ScriptSceneWindow(String id) { viewId = "lattice:script_window/" + id; }
+
+    /**
+     * Registers the shader used to draw script windows.
+     *
+     * @param event the shader registration event
+     * @throws IOException if the shader cannot be loaded
+     */
 
     @SubscribeEvent
     public static void registerShader(RegisterShadersEvent event) throws IOException {
@@ -189,6 +197,7 @@ public final class ScriptSceneWindow implements AutoCloseable {
         }
     }
 
+    /** Releases the camera, frame output and texture used by this window. */
     @Override public void close() { releaseView(); }
 
     record Definition(String id, String linked, double[] center, float yaw, float radiusX, float radiusY, int color) {

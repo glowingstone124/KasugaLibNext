@@ -19,23 +19,82 @@ public final class ScriptWorldMesh extends ScriptRenderPipeline {
     static final int MAX_DEFINITION_LENGTH = 262_144;
     private static final int MAX_VERTICES = 2048;
 
+    /** World render stages at which a mesh can be drawn. */
     public enum Phase {
-        AFTER_SKY, AFTER_SOLID_BLOCKS, AFTER_CUTOUT_MIPPED_BLOCKS, AFTER_CUTOUT_BLOCKS,
-        AFTER_ENTITIES, AFTER_BLOCK_ENTITIES, AFTER_TRANSLUCENT_BLOCKS, AFTER_TRIPWIRE_BLOCKS,
-        AFTER_PARTICLES, AFTER_WEATHER, AFTER_LEVEL
+        /** After the sky. */
+        AFTER_SKY,
+        /** After solid blocks. */
+        AFTER_SOLID_BLOCKS,
+        /** After cutout-mipped blocks. */
+        AFTER_CUTOUT_MIPPED_BLOCKS,
+        /** After cutout blocks. */
+        AFTER_CUTOUT_BLOCKS,
+        /** After entities. */
+        AFTER_ENTITIES,
+        /** After block entities. */
+        AFTER_BLOCK_ENTITIES,
+        /** After translucent blocks. */
+        AFTER_TRANSLUCENT_BLOCKS,
+        /** After tripwire blocks. */
+        AFTER_TRIPWIRE_BLOCKS,
+        /** After particles. */
+        AFTER_PARTICLES,
+        /** After weather. */
+        AFTER_WEATHER,
+        /** At the end of the level render. */
+        AFTER_LEVEL
     }
 
+    /** Primitive topology used by mesh vertices. */
     public enum Primitive {
-        TRIANGLES(3), QUADS(4), DEBUG_LINES(2);
+        /** Three vertices per primitive. */
+        TRIANGLES(3),
+        /** Four vertices per primitive. */
+        QUADS(4),
+        /** Two vertices per debug line. */
+        DEBUG_LINES(2);
 
         private final int size;
         Primitive(int size) { this.size = size; }
     }
 
-    public enum Blend { NONE, TRANSLUCENT, ADDITIVE }
+    /** Blend mode used by a mesh pipeline. */
+    public enum Blend {
+        /** Disables blending. */
+        NONE,
+        /** Uses translucent blending. */
+        TRANSLUCENT,
+        /** Uses additive blending. */
+        ADDITIVE
+    }
 
+    /**
+     * One mesh vertex.
+     *
+     * @param x the world x coordinate
+     * @param y the world y coordinate
+     * @param z the world z coordinate
+     * @param color the packed ARGB color
+     * @param u the texture u coordinate
+     * @param v the texture v coordinate
+     */
     public record Vertex(double x, double y, double z, int color, float u, float v) {}
 
+    /**
+     * Validated world mesh definition.
+     *
+     * @param phase the world render phase
+     * @param primitive the primitive topology
+     * @param blend the blend mode
+     * @param depthTest whether depth testing is enabled
+     * @param depthWrite whether depth writes are enabled
+     * @param cull whether back-face culling is enabled
+     * @param priority the pipeline priority
+     * @param view the optional camera view identifier
+     * @param texture the optional texture resource
+     * @param shader the optional shader resource
+     * @param vertices the initial mesh vertices
+     */
     public record Definition(Phase phase, Primitive primitive, Blend blend, boolean depthTest,
                              boolean depthWrite, boolean cull, int priority, @Nullable String view,
                              @Nullable ResourceLocation texture, @Nullable ResourceLocation shader,
@@ -60,7 +119,13 @@ public final class ScriptWorldMesh extends ScriptRenderPipeline {
         }
     }
 
+    /** Operations provided by a client-side world mesh implementation. */
     public interface Mesh extends Pipeline {
+        /**
+         * Replaces mesh geometry.
+         *
+         * @param vertices the replacement vertices
+         */
         void vertices(List<Vertex> vertices);
     }
 
@@ -77,6 +142,13 @@ public final class ScriptWorldMesh extends ScriptRenderPipeline {
         textured = definition.texture() != null;
     }
 
+    /**
+     * Replaces mesh geometry from a script array.
+     *
+     * @param definition vertex array definition
+     * @param done callback receiving whether the update was applied
+     * @throws ScriptException if the definition or callback cannot be processed
+     */
     @Api public void vertices(ScriptValue definition, ScriptFunction done) throws ScriptException {
         List<Vertex> replacement = geometry(GameData.json(definition, MAX_DEFINITION_LENGTH), primitive, textured);
         game.call(done, () -> {

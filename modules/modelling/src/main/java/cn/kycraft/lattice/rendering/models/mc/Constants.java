@@ -62,11 +62,21 @@ import java.util.Map;
 
 import static cn.kycraft.lattice.rendering.models.mc.backend.RenderState.UML_VERTEX_FORMAT;
 
+/** Client-side rendering registration entry points and shared compatibility handles. */
 @EventBusSubscriber(value = Dist.CLIENT)
 public class Constants {
 
+    /** Creates the client registration holder. */
+    public Constants() {
+    }
+
+    /** Combined texture manager used by the built-in model pipeline. */
     public static CombinedTextureManager TEXTURE_BASIC;
-    public static SourceType TEXTURE_TYPE, MODEL_TYPE;
+    /** Source type used to identify texture inputs. */
+    public static SourceType TEXTURE_TYPE;
+    /** Source type used to identify model inputs. */
+    public static SourceType MODEL_TYPE;
+    /** Client UI backend used by the world UI render pipeline. */
     public static UIBackend UI_BACKEND;
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -87,6 +97,11 @@ public class Constants {
     };
     private static boolean renderPipelineRegistrationPosted;
 
+    /**
+     * Initializes client-only shader, UI, and render-pipeline services.
+     *
+     * @param event client setup event
+     */
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
         ShaderPreparationScheduler.configureFromSystemProperty();
@@ -101,6 +116,11 @@ public class Constants {
         }
     }
 
+    /**
+     * Registers the built-in world render pipelines.
+     *
+     * @param event render-pipeline registration event
+     */
     @SubscribeEvent
     public static void onRegisterRenderPipelines(RegisterRenderPipelinesEvent event) {
         RenderPipelineRegistrar pipelines = event.registrar(
@@ -139,6 +159,11 @@ public class Constants {
                 });
     }
 
+    /**
+     * Registers client resource reload listeners and the built-in model sources.
+     *
+     * @param event client reload-listener registration event
+     */
     @SubscribeEvent
     @SuppressWarnings("unchecked")
     public static void onReloadListenerRegister(RegisterClientReloadListenersEvent event) {
@@ -185,6 +210,11 @@ public class Constants {
         event.registerReloadListener(modelManager);
     }
 
+    /**
+     * Registers Lattice shader instances.
+     *
+     * @param event shader registration event
+     */
     @SubscribeEvent
     public static void onShaderRegister(RegisterShadersEvent event) {
         ResourceProvider provider = event.getResourceProvider();
@@ -224,6 +254,11 @@ public class Constants {
         RenderShaderRegistry.registerShaders(event);
     }
 
+    /**
+     * Registers render buffers used by Lattice model and OIT passes.
+     *
+     * @param event render-buffer registration event
+     */
     @SubscribeEvent
     public static void onRegisterRenderBuffers(RegisterRenderBuffersEvent event) {
         RenderState.OPAQUE_RENDER_TYPE = createModelRenderType(
@@ -396,6 +431,11 @@ public class Constants {
                         .createCompositeState(false));
     }
 
+    /**
+     * Registers Lattice client commands for effects, shaders, physics, and PBR.
+     *
+     * @param event client command registration event
+     */
     @SubscribeEvent
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("lattice_effects")
@@ -477,6 +517,11 @@ public class Constants {
         return String.format(Locale.ROOT, "%.1fms", nanos / 1_000_000.0);
     }
 
+    /**
+     * Registers named render-type groups used by model resources.
+     *
+     * @param event named render-type registration event
+     */
     @SubscribeEvent
     public static void onRenderTypeRegister(RegisterNamedRenderTypesEvent event) {
         AccessorOnRegisterRenderTypesEvent accessor = (AccessorOnRegisterRenderTypesEvent) event;
@@ -498,6 +543,11 @@ public class Constants {
 //        event.register(RenderState.KSG_RENDER_TYPE, RenderState.RENDER_TYPE, RenderState.RENDER_TYPE);
     }
 
+    /**
+     * Dispatches the world render pipeline at each render-level stage.
+     *
+     * @param event render-level stage event
+     */
     @SubscribeEvent
     public static void renderLevel(RenderLevelStageEvent event) {
         WorldRenderPipelineDispatcher.dispatch(event);

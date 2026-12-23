@@ -20,7 +20,12 @@ import java.util.HashMap;
 import static cn.kycraft.lattice.rendering.models.mc.util.Direction.DOWN;
 import static cn.kycraft.lattice.rendering.models.mc.util.Direction.UP;
 
+/** Converts a Bedrock cube UV offset into the six textured box faces. */
 public class BEBoxLayerProcessor extends Processor<JsonArray> {
+
+    /** Creates a Bedrock box-layer processor. */
+    public BEBoxLayerProcessor() {
+    }
 
     @Override
     public void process(JsonArray input, Context context) {
@@ -55,10 +60,29 @@ public class BEBoxLayerProcessor extends Processor<JsonArray> {
         }
     }
 
+    /**
+     * Computes the UV origin and size for one cube face.
+     *
+     * @param faceAndSize flattened face dimensions keyed by direction
+     * @param positions UV origins keyed by direction
+     * @param mirror whether the cube is mirrored
+     * @param flipV whether the vertical UV axis is flipped
+     * @param direction face direction to compute
+     * @return mutable UV origin and size pair
+     */
     public Pair<Vector2f, Vector2f> getFaceData(HashMap<Direction, Vector2f> faceAndSize, HashMap<Direction, Vector2f> positions, boolean mirror, boolean flipV, Direction direction) {
         return dealWithMirror(direction, mirror, flipV, new Vector2f(positions.get(direction)), new Vector2f(faceAndSize.get(direction)));
     }
 
+    /**
+     * Computes UV data for every cube face.
+     *
+     * @param faceAndSize flattened face dimensions keyed by direction
+     * @param positions UV origins keyed by direction
+     * @param mirror whether the cube is mirrored
+     * @param flipV whether the vertical UV axis is flipped
+     * @return UV origin and size pairs keyed by face direction
+     */
     public HashMap<Direction, Pair<Vector2f, Vector2f>> getAllFaceData(HashMap<Direction, Vector2f> faceAndSize, HashMap<Direction, Vector2f> positions, boolean mirror, boolean flipV) {
         HashMap<Direction, Pair<Vector2f, Vector2f>> map = new HashMap<>();
         for (Direction direction : Direction.values()) {
@@ -81,6 +105,14 @@ public class BEBoxLayerProcessor extends Processor<JsonArray> {
         positions.put(mirror ? Direction.EAST : Direction.WEST, new Vector2f(textureOffset).add(we_width + ns_width, ud_height));
     }
 
+    /**
+     * Returns the two corners that bound a face in the requested direction.
+     *
+     * @param org cube minimum corner
+     * @param max cube maximum corner
+     * @param direction face direction
+     * @return face corner pair
+     */
     public static Pair<Vector3f, Vector3f> getPositionPair(Vector3f org, Vector3f max, Direction direction) {
         return switch (direction) {
             case UP -> Pair.of(new Vector3f(org.x, max.y, org.z), new Vector3f(max));
@@ -92,6 +124,13 @@ public class BEBoxLayerProcessor extends Processor<JsonArray> {
         };
     }
 
+    /**
+     * Flattens two axis-aligned three-dimensional corners to a two-dimensional face size.
+     *
+     * @param pos1 first face corner
+     * @param pos2 second face corner
+     * @return two-dimensional face size
+     */
     public static Vector2f flatten(Vector3f pos1, Vector3f pos2) {
         if (pos1.y() - pos2.y() == 0) {
             return new Vector2f(pos2.x() - pos1.x(), pos2.z() - pos1.z());
@@ -103,10 +142,26 @@ public class BEBoxLayerProcessor extends Processor<JsonArray> {
         return new Vector2f();
     }
 
+    /**
+     * Flattens a face corner pair to a two-dimensional size.
+     *
+     * @param pair face corner pair
+     * @return two-dimensional face size
+     */
     public static Vector2f flatten(Pair<Vector3f, Vector3f> pair) {
         return flatten(pair.getFirst(), pair.getSecond());
     }
 
+    /**
+     * Applies the requested U and V mirroring to a face UV rectangle.
+     *
+     * @param direction face direction used for direction-specific U handling
+     * @param flipU whether the U axis should be flipped
+     * @param flipV whether the V axis should be flipped
+     * @param org mutable UV rectangle origin
+     * @param size mutable UV rectangle size
+     * @return the supplied origin and size pair after mirroring
+     */
     public static Pair<Vector2f, Vector2f> dealWithMirror(Direction direction, boolean flipU, boolean flipV, Vector2f org, Vector2f size) {
         flipU = flipU && !(direction == Direction.EAST || direction == Direction.WEST);
         if (flipU) {

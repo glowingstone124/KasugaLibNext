@@ -25,21 +25,58 @@ public final class ScriptExternalEvents {
 
     private ScriptExternalEvents() {}
 
+    /** Handle used to unregister an external event binding. */
     public interface Subscription extends AutoCloseable {
+        /** Removes the event listener. */
         @Override void close();
     }
 
+    /**
+     * Binds a server event and publishes its snapshot to scripts.
+     *
+     * @param bus event bus
+     * @param type event class
+     * @param id external event id
+     * @param priority listener priority
+     * @param server extracts the owning server
+     * @param snapshot creates event data
+     * @param <E> event type
+     * @return subscription handle
+     */
     public static <E extends Event> Subscription bindServer(IEventBus bus, Class<E> type, ResourceLocation id,
             EventPriority priority, Function<E, @Nullable MinecraftServer> server, Function<E, Map<String, Object>> snapshot) {
         return bind(bus, type, id, priority, Objects.requireNonNull(server), snapshot, null);
     }
 
+    /**
+     * Binds a cancellable server event and cancels it when scripts intercept it.
+     *
+     * @param bus event bus
+     * @param type event class
+     * @param id external event id
+     * @param priority listener priority
+     * @param server extracts the owning server
+     * @param snapshot creates event data
+     * @param <E> cancellable event type
+     * @return subscription handle
+     */
     public static <E extends Event & ICancellableEvent> Subscription bindCancellableServer(IEventBus bus, Class<E> type,
             ResourceLocation id, EventPriority priority, Function<E, @Nullable MinecraftServer> server,
             Function<E, Map<String, Object>> snapshot) {
         return bind(bus, type, id, priority, Objects.requireNonNull(server), snapshot, event -> event.setCanceled(true));
     }
 
+    /**
+     * Binds a client-side event and publishes its snapshot to scripts.
+     *
+     * @param bus event bus
+     * @param type event class
+     * @param id external event id
+     * @param priority listener priority
+     * @param snapshot creates event data
+     * @param <E> event type
+     * @return subscription handle
+     */
     public static <E extends Event> Subscription bindClient(IEventBus bus, Class<E> type, ResourceLocation id,
             EventPriority priority, Function<E, Map<String, Object>> snapshot) {
         return bind(bus, type, id, priority, null, snapshot, null);

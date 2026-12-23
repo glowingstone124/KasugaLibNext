@@ -26,6 +26,12 @@ public final class ScriptPhysicsCharacter implements ReusableScriptHandle {
         this.floorNormalY = floorNormalY;
     }
 
+    /**
+     * Reports the character position and grounded state.
+     *
+     * @param callback the callback receiving the character snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction callback) throws ScriptException {
         owner.game.call(callback, () -> {
             requireOpen();
@@ -33,6 +39,15 @@ public final class ScriptPhysicsCharacter implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Moves the character through the physics world.
+     *
+     * @param x requested displacement along X
+     * @param y requested displacement along Y
+     * @param z requested displacement along Z
+     * @param callback the callback receiving the resulting motion
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void move(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vector3f displacement = ScriptPhysicsWorld.vector(x, y, z);
         if (displacement.lengthSquared() > 64) throw new IllegalArgumentException("Character displacement exceeds eight blocks");
@@ -50,6 +65,15 @@ public final class ScriptPhysicsCharacter implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Teleports the character to a position.
+     *
+     * @param x destination X coordinate
+     * @param y destination Y coordinate
+     * @param z destination Z coordinate
+     * @param callback the callback receiving whether the teleport was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void teleport(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vector3f next = ScriptPhysicsWorld.vector(x, y, z);
         owner.game.call(callback, () -> {
@@ -60,6 +84,12 @@ public final class ScriptPhysicsCharacter implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Removes the character from its physics world.
+     *
+     * @param callback the callback receiving whether the character was removed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction callback) throws ScriptException {
         owner.game.call(callback, () -> owner.remove(this));
     }

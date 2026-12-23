@@ -52,6 +52,13 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
 
     ScriptGameplayData(ScriptGame game) { this.game = game; }
 
+    /**
+     * Registers a server-side rule that can adjust drops for matching blocks or entities.
+     *
+     * @param options the rule definition supplied by the script
+     * @return an identifier that can be passed to {@link #removeDropRule(int)}
+     * @throws ScriptException if the rule definition is not a valid script object
+     */
     @Api public int dropRule(ScriptValue options) throws ScriptException {
         game.requireOwner();
         game.runtime.server();
@@ -62,6 +69,12 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
         return id;
     }
 
+    /**
+     * Removes a previously registered drop rule.
+     *
+     * @param id the identifier returned by {@link #dropRule(ScriptValue)}
+     * @return {@code true} when a rule was removed
+     */
     @Api public boolean removeDropRule(int id) {
         game.requireOwner();
         return dropRules.remove(id) != null;
@@ -73,6 +86,14 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
 
     boolean hasDropRules() { return !dropRules.isEmpty(); }
 
+    /**
+     * Queries recipe IDs and invokes a callback with the bounded, sorted result.
+     *
+     * @param namespace an optional namespace filter, or an empty string for all namespaces
+     * @param limit the maximum number of recipe IDs to return
+     * @param callback the function that receives the result list
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void recipes(String namespace, int limit, ScriptFunction callback) throws ScriptException {
         checkLimit(limit);
         game.call(callback, () -> game.runtime.server().getRecipeManager().getRecipeIds()
@@ -80,6 +101,13 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
                 .sorted().limit(limit).map(ResourceLocation::toString).toList());
     }
 
+    /**
+     * Looks up a recipe and invokes a callback with its serialized definition.
+     *
+     * @param id the recipe resource location
+     * @param callback the function that receives the recipe or {@code null} when it is absent
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void recipe(String id, ScriptFunction callback) throws ScriptException {
         ResourceLocation key = GameData.id(id);
         game.call(callback, () -> {
@@ -91,6 +119,16 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Matches a crafting grid in a loaded server dimension and reports the result asynchronously.
+     *
+     * @param dimension the dimension resource location
+     * @param width the grid width from one to three
+     * @param height the grid height from one to three
+     * @param slots the row-major array of item stack definitions
+     * @param done the function that receives the matching recipe, result, and remaining items
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void matchCrafting(String dimension, int width, int height, ScriptValue slots, ScriptFunction done)
             throws ScriptException {
         ResourceLocation world = GameData.id(dimension);
@@ -128,6 +166,17 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Places a script block feature at a loaded position and reports whether placement succeeded.
+     *
+     * @param dimension the dimension resource location
+     * @param id the configured feature resource location
+     * @param x the origin X coordinate
+     * @param y the origin Y coordinate
+     * @param z the origin Z coordinate
+     * @param done the function that receives the placement result
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void placeBlockFeature(String dimension, String id, int x, int y, int z, ScriptFunction done)
             throws ScriptException {
         ResourceLocation world = GameData.id(dimension);
@@ -148,6 +197,15 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Queries the entries in a registry tag and invokes a callback with their IDs.
+     *
+     * @param registry the registry resource location
+     * @param id the tag resource location
+     * @param limit the maximum number of entries to return
+     * @param callback the function that receives the sorted result list
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void tag(String registry, String id, int limit, ScriptFunction callback) throws ScriptException {
         ResourceLocation type = GameData.id(registry);
         ResourceLocation key = GameData.id(id);
@@ -155,6 +213,14 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
         game.call(callback, () -> tag(registry(type), key, limit));
     }
 
+    /**
+     * Queries loot-table IDs and invokes a callback with the bounded, sorted result.
+     *
+     * @param namespace an optional namespace filter, or an empty string for all namespaces
+     * @param limit the maximum number of loot-table IDs to return
+     * @param callback the function that receives the result list
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void lootTables(String namespace, int limit, ScriptFunction callback) throws ScriptException {
         checkLimit(limit);
         game.call(callback, () -> game.runtime.server().reloadableRegistries().getKeys(Registries.LOOT_TABLE).stream()
@@ -162,6 +228,18 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
                 .sorted().limit(limit).map(ResourceLocation::toString).toList());
     }
 
+    /**
+     * Rolls a loot table at a position using the supplied optional loot context.
+     *
+     * @param dimension the dimension resource location
+     * @param id the loot-table resource location
+     * @param x the origin X coordinate
+     * @param y the origin Y coordinate
+     * @param z the origin Z coordinate
+     * @param context a tool ID or JSON loot-context object
+     * @param callback the function that receives the generated item snapshots
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void rollLoot(String dimension, String id, Number x, Number y, Number z,
                               ScriptValue context, ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);
@@ -179,6 +257,15 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Queries registry entry IDs and invokes a callback with the bounded, sorted result.
+     *
+     * @param registry the registry resource location
+     * @param namespace an optional namespace filter, or an empty string for all namespaces
+     * @param limit the maximum number of entry IDs to return
+     * @param callback the function that receives the result list
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void entries(String registry, String namespace, int limit, ScriptFunction callback) throws ScriptException {
         ResourceLocation type = GameData.id(registry);
         checkLimit(limit);
@@ -187,6 +274,12 @@ public final class ScriptGameplayData implements ReusableScriptHandle {
                 .sorted().limit(limit).map(ResourceLocation::toString).toList());
     }
 
+    /**
+     * Returns a handle for reading and updating entries in a native registry.
+     *
+     * @param id the registry resource location
+     * @return the cached registry handle for this game session
+     */
     @Api public ScriptRegistry registry(String id) {
         game.requireOwner();
         game.runtime.server();

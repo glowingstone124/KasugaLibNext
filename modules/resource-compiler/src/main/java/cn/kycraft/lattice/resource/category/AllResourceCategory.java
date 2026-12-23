@@ -8,7 +8,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/** Built-in resource categories and their target-path mappings. */
 public class AllResourceCategory {
+    /** Creates the built-in category registry holder. */
+    public AllResourceCategory() {}
 
     private static final Map<String, ResourceCategory> CATEGORIES;
 
@@ -51,10 +54,21 @@ public class AllResourceCategory {
         map.put(category.getFolderName(), category);
     }
 
+    /**
+     * Finds a category by its module folder name.
+     *
+     * @param folderName first-level folder under a module root
+     * @return the category, or {@code null} when no built-in category matches
+     */
     public static ResourceCategory get(String folderName) {
         return CATEGORIES.get(folderName);
     }
 
+    /**
+     * Returns every built-in category keyed by folder name.
+     *
+     * @return an immutable category map
+     */
     public static Map<String, ResourceCategory> getAll() {
         return CATEGORIES;
     }

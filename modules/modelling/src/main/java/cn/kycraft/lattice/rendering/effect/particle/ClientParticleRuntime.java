@@ -38,6 +38,11 @@ public final class ClientParticleRuntime {
         PIPELINES.remove(pipeline);
     }
 
+    /**
+     * Updates active particle pipelines after a client tick.
+     *
+     * @param event client tick event
+     */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();

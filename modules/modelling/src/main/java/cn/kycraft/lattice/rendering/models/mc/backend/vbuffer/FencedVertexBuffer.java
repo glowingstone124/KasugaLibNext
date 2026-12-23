@@ -26,10 +26,22 @@ public final class FencedVertexBuffer implements AutoCloseable {
     private int vertices = -1;
     private boolean closed;
 
+    /**
+     * Creates a fenced vertex buffer.
+     *
+     * @param format vertex format used by uploaded meshes
+     * @param mode primitive mode used by uploaded meshes
+     * @param mergeGap maximum dirty-range gap to merge during uploads
+     */
     public FencedVertexBuffer(VertexFormat format, VertexFormat.Mode mode, int mergeGap) {
         this.format = format; this.mode = mode; this.mergeGap = mergeGap;
     }
 
+    /**
+     * Returns the current Minecraft vertex buffer.
+     *
+     * @return current vertex buffer, or {@code null} before the first upload
+     */
     public VertexBuffer current() {
         VertexBuffer buffer = ring == null ? null : buffers.get(ring.bufferId());
         // Preserve safety for callers that obtain the Minecraft buffer and draw
@@ -38,6 +50,13 @@ public final class FencedVertexBuffer implements AutoCloseable {
         return buffer;
     }
 
+    /**
+     * Uploads packed vertex data to the ring buffers.
+     *
+     * @param data packed vertex data
+     * @param dirty dirty vertex indices, or {@code null} when the full buffer is dirty
+     * @param force whether to force a full upload
+     */
     public void upload(ByteBuffer data, BitSet dirty, boolean force) {
         if (closed) throw new IllegalStateException("Vertex upload ring is closed");
         int count = data.remaining() / format.getVertexSize();
@@ -80,8 +99,10 @@ public final class FencedVertexBuffer implements AutoCloseable {
         finally { snapshot = null; }
     }
 
+    /** Marks the current upload ring as submitted for GPU use. */
     public void markSubmitted() { if (ring != null) ring.markSubmitted(); }
 
+    /** Releases the upload ring and all allocated vertex buffers. */
     @Override public void close() {
         if (closed) return;
         closed = true;

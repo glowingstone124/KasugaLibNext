@@ -34,6 +34,8 @@ import org.jetbrains.annotations.Nullable;
  * @deprecated compatibility description for the legacy {@link ProxyInstance} path. New content
  * declares a {@link cn.kycraft.lattice.rendering.models.uml.dynamic.proxy.ProxyDefinition} and a typed
  * composition instead of exposing {@link StateMachine} to the element-facing API.
+ *
+ * @param <T> element type configured by this proxy
  */
 @Deprecated(forRemoval = false)
 public interface ElementProxy<T> {
@@ -60,6 +62,9 @@ public interface ElementProxy<T> {
      * <p>Typical use is {@code machine.setInternal(spec, value)} with the {@code ParameterSpec}
      * declared by the machine definition, so the parameter's type is checked at compile time.
      * Values written here are visible to this tick's transition guards.
+     *
+     * @param element concrete element being read
+     * @param machine state machine receiving the values
      */
     default void pull(T element, StateMachine<?> machine) {
     }
@@ -70,6 +75,9 @@ public interface ElementProxy<T> {
      *
      * <p>Values observed here are post-transition. Writing level state is authoritative only on
      * the server; gate client-side writes on the side when they could conflict.
+     *
+     * @param element concrete element being updated
+     * @param machine state machine providing the values
      */
     default void push(T element, StateMachine<?> machine) {
     }
@@ -87,6 +95,9 @@ public interface ElementProxy<T> {
      * <p><b>Return a new instance per element.</b> Providers keep per-instance state across ticks
      * (integrated speed, angle, progress); returning a shared instance makes every host drive the
      * same numbers. Return {@code null} when the content has no formula-driven parts.
+     *
+     * @param element concrete element being rendered
+     * @return provider for the element, or {@code null} when no formula variables are needed
      */
     default @Nullable VarProvider varProvider(T element) {
         return null;
@@ -96,6 +107,8 @@ public interface ElementProxy<T> {
      * Releases anything this template acquired for the element. Called once, after the model has
      * been unbound and the machine torn down, and also for elements that never completed
      * {@link #configure(Object)}.
+     *
+     * @param element concrete element being released
      */
     default void onDetach(T element) {
     }
