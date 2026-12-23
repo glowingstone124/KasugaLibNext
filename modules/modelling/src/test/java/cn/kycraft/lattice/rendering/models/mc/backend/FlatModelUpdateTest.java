@@ -578,6 +578,76 @@ class FlatModelUpdateTest {
         }
     }
 
+    @Test void directSkinningSourceWritesAndRebuildsInvalidateTheGpuSourceVersion() throws Exception {
+        try (ModelInstance model = fixture().model; FlatModelData data = data(model, false)) {
+            data.getDirtyVertices().clear();
+            long version = data.getSkinningSourceVersion();
+            data.setVertexPosition(0, new Vector3f(4, 5, 6));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.setVertexBasicOffset(0, new Vector3f(.1f, .2f, .3f));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.setVertexNormal(0, new Vector3f(0, 1, 0));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.setVertexTangent(0, new Vector4f(1, 0, 0, 1));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.setVertexUv(0, new Vector2f(.25f, .75f));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.setVertexColor(0, new Vector4f(.5f, .5f, .5f, .5f));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.setMeshColors(0, new Vector4f(1, .5f, 1, 1));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.resetVertexWeight(0, false);
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.resetAbsTransform(0);
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.resetVertexPosition(0, new Vector3f(7, 8, 9));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.resetVertexUV(0, new Vector2f(.1f, .2f));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.resetMeshColor(0, new Vector4f(.5f, 1, 1, 1));
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.calculateTangents();
+            assertTrue(data.getSkinningSourceVersion() > version);
+            version = data.getSkinningSourceVersion();
+            data.buildupBuffer(false);
+            assertTrue(data.getSkinningSourceVersion() > version);
+
+            // Material, light, overlay, alpha and brightness write non-skinning
+            // attributes and must not force source re-upload/skinning.
+            long stable = data.getSkinningSourceVersion();
+            data.setMaterialColor(0, new Vector4f(1, 1, 1, .5f));
+            data.setMaterialUvBounds(0, model.getModel().getMaterialSet().getMaterials()[0]);
+            data.setLight(0x00f00040);
+            data.setOverlay(0x0003000a);
+            data.setBrightness(.5f);
+            data.setReadAlpha(false);
+            data.updateBOL();
+            assertEquals(stable, data.getSkinningSourceVersion());
+
+            // Morphs invalidate on every real change, including A -> B -> A.
+            long before = data.getSkinningSourceVersion();
+            model.getMorph().activateMorph("pos", 1f);
+            data.updateModel();
+            assertTrue(data.getSkinningSourceVersion() > before);
+            long middle = data.getSkinningSourceVersion();
+            model.getMorph().activateMorph("pos", 0f);
+            data.updateModel();
+            assertTrue(data.getSkinningSourceVersion() > middle);
+        }
+    }
+
     private static FlatModelData data(ModelInstance instance, boolean cpu) {
         return data(instance,cpu,null);
     }

@@ -83,6 +83,14 @@ class BbModelFaceMaterialsTest {
         assertEquals(1, blends);
     }
 
+    @Test void emissiveTexturesMarkTheirSprites() {
+        BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, 0x80445566);
+        faces.add(0, sheet, image, builder, true);
+        MaterialSet set = faces.finish(builder);
+        assertTrue(set.getMaterials()[0].getSprites().getFirst().getSprite(0).emissive);
+    }
+
     private Material region(float x0, float y0, float x1, float y1) {
         return faces.resolve(0, new Vector2f[]{new Vector2f(x0, y0), new Vector2f(x1, y1)});
     }

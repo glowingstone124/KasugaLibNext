@@ -15,4 +15,14 @@ public interface MaterialData {
     default float alphaCutoff() {
         return 0.5f;
     }
+
+    /**
+     * Whether baked atlas coordinates clamp to the sprite's closed UV bounds.
+     * The default repeats coordinates outside the unit interval.
+     *
+     * @return true for materials that use the sprite as a fixed UV canvas
+     */
+    default boolean clampAtlasUv() {
+        return false;
+    }
 }

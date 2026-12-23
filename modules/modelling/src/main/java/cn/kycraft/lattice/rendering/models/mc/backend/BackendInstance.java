@@ -178,6 +178,52 @@ public class BackendInstance implements AutoCloseable {
         return parts.containsKey(pass);
     }
 
+    private static boolean emissiveLogged;
+
+    /** Whether this pass contains a material whose texture requests emission (bbmodel emissive). */
+    public boolean hasEmissive(ModelRenderPass pass) {
+        refreshRenderParts();
+        RenderPart part = parts.get(pass);
+        return part != null && part.data.isHasEmissive();
+    }
+
+    /**
+     * Draws the Iris additive emission overlay with the same prepared geometry and skinning as the
+     * base pass. The Iris shader-pack program for {@code entity_translucent_emissive} supplies the
+     * glow; the emissive atlas shares the albedo atlas layout so baked UVs map one-to-one.
+     */
+    void drawIrisEmissiveOverlay(ModelRenderPass pass, PoseStack.Pose pose,
+                                 Matrix4f modelViewMatrix, Matrix4f projectionMatrix) {
+        RenderPart part = parts.get(pass);
+        RenderType emissiveType = RenderState.getIrisEmissiveRenderType();
+        if (part == null || emissiveType == null || !part.data.isHasEmissive()
+                || part.irisBuffer == null || !isIrisEnabled()) {
+            return;
+        }
+        if (!emissiveLogged) {
+            emissiveLogged = true;
+            com.mojang.logging.LogUtils.getLogger().info(
+                    "Lattice Iris emissive overlay active for pass {}", pass);
+        }
+        IVertexBuffer buffer = part.irisBuffer;
+        GLContext context = part.contextFor(buffer);
+        context.dispatchSkinning(part.data.getVertexCount());
+        ShaderInstance shader = null;
+        try {
+            Matrix4f matrix = matrixCache.set(modelViewMatrix).mul(pose.pose());
+            shader = context.enter(emissiveType, part.data.getMcMeshMode(),
+                    matrix, projectionMatrix, null).get();
+            try (var ignored = PolygonOffsetScope.apply(model.getDepthBias())) {
+                buffer.getVertexBuffer().draw();
+            } finally {
+                buffer.markSubmitted();
+                if (tbo != null) tbo.markSubmitted();
+            }
+        } finally {
+            context.exit(shader, emissiveType);
+        }
+    }
+
     @Nullable
     public FlatModelData getData(ModelRenderPass pass) {
         RenderPart part = parts.get(pass);
@@ -426,7 +472,7 @@ public class BackendInstance implements AutoCloseable {
             }
             irisBuffer = IrisCompat.createVertexBuffer(data, getFormat(true), 10000, 64, executor);
             program = cpuSkinning ? null : new TransformFeedbackProgram(SKINNING_PROGRAM_LOCATION,
-                    data::getBuffer, bufOffsets, data.getVertexSize());
+                    data::getBuffer, bufOffsets, data.getVertexSize(), data::getSkinningSourceVersion);
             irisContext = cpuSkinning ? new CpuSkinningContext(irisBuffer::getVertexBuffer, null)
                     : new IrisGpuSkinningContext(getFormat(true), irisBuffer::getVertexBuffer, null, tbo, program);
         }

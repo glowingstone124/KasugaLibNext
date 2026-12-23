@@ -14,10 +14,15 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import org.lwjgl.opengl.*;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.FloatBuffer;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -29,6 +34,9 @@ public class TransformFeedbackProgram implements AutoCloseable {
     public static final int NORMAL_OFFSET = POSITION_OFFSET + 3 * Float.BYTES;
     public static final int TANGENT_OFFSET = NORMAL_OFFSET + 3 * Float.BYTES;
     public static final int STRIDE = TANGENT_OFFSET + 4 * Float.BYTES;
+
+    private static final AtomicLong NEXT_PROGRAM_GENERATION = new AtomicLong();
+    private static final String BUNDLED_SKINNING_SOURCE = loadBundledSkinningSource();
 
     protected int programId = 0;
     protected boolean closed = false;
@@ -47,23 +55,44 @@ public class TransformFeedbackProgram implements AutoCloseable {
 
     private final SkinningWork work = new SkinningWork();
     private final LongSupplier sourceVersion;
+    private long programGeneration = NEXT_PROGRAM_GENERATION.incrementAndGet();
+    private long outputGeneration;
+    private boolean trustedShaderSource;
+    private final boolean reuseEligible;
     private int outputVertices = -1;
     private final GpuUploadRing sources = new GpuUploadRing();
 
     public TransformFeedbackProgram(ResourceLocation programLocation, Supplier<ByteBuffer> bufSupplier,
                                     Map<VertexFormatElement, Integer> bufOffsets, int vertexSize) {
-        this(programLocation, bufSupplier, bufOffsets, vertexSize, () -> 0L);
+        this(programLocation, bufSupplier, bufOffsets, vertexSize, () -> 0L, false);
     }
 
     public TransformFeedbackProgram(ResourceLocation programLocation, Supplier<ByteBuffer> bufSupplier,
                                     Map<VertexFormatElement, Integer> bufOffsets, int vertexSize,
                                     LongSupplier sourceVersion) {
+        this(programLocation, bufSupplier, bufOffsets, vertexSize, sourceVersion, true);
+    }
+
+    private TransformFeedbackProgram(ResourceLocation programLocation, Supplier<ByteBuffer> bufSupplier,
+                                     Map<VertexFormatElement, Integer> bufOffsets, int vertexSize,
+                                     LongSupplier sourceVersion, boolean trackedSourceVersion) {
         this.sourceVersion = sourceVersion;
         this.programLocation = programLocation;
         this.programId = createProgram();
+        this.reuseEligible = trackedSourceVersion && programId != 0 && trustedShaderSource;
         this.byteBufferSupplier = bufSupplier;
         this.bufOffsets = bufOffsets;
         this.vertexSize = vertexSize;
+    }
+
+    private static String loadBundledSkinningSource() {
+        try (InputStream in = TransformFeedbackProgram.class.getResourceAsStream(
+                "/assets/lattice/shaders/ksg_skinning.transform.glsl")) {
+            if (in == null) return null;
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     public void bind(int textureUnit, int textureId) {
@@ -91,30 +120,37 @@ public class TransformFeedbackProgram implements AutoCloseable {
     @Override
     public void close() throws Exception {
         if (closed) {return;}
-        if (programId != 0) {
-            GL20.glDeleteProgram(programId);
-            programId = 0;
-        }
-        sources.close();
-        sourceBufferId = 0;
-        if (sourceVaoId != 0) {
-            GL30.glDeleteVertexArrays(sourceVaoId);
-            sourceVaoId = 0;
-        }
-        if (outputBufferId != 0) {
-            GL15.glDeleteBuffers(outputBufferId);
-            outputBufferId = 0;
-        }
-        work.invalidate();
         closed = true;
+        try {
+            if (programId != 0) {
+                GL20.glDeleteProgram(programId);
+                programId = 0;
+            }
+            sources.close();
+            sourceBufferId = 0;
+            if (sourceVaoId != 0) {
+                GL30.glDeleteVertexArrays(sourceVaoId);
+                sourceVaoId = 0;
+            }
+            if (outputBufferId != 0) {
+                GL15.glDeleteBuffers(outputBufferId);
+                outputBufferId = 0;
+            }
+        } finally {
+            outputGeneration++;
+            work.invalidate();
+        }
     }
 
     protected int createProgram() {
+        programGeneration = NEXT_PROGRAM_GENERATION.incrementAndGet();
+        work.invalidateResult();
         String shaderSource = loadShaderSource();
         if (shaderSource.isBlank()) {
             throw new IllegalStateException("Failed to load Transform Feedback " +
                     "shader source from " + programLocation);
         }
+        trustedShaderSource = BUNDLED_SKINNING_SOURCE == null || shaderSource.equals(BUNDLED_SKINNING_SOURCE);
         return linkSkinning(shaderSource);
     }
 
@@ -142,23 +178,64 @@ public class TransformFeedbackProgram implements AutoCloseable {
     }
 
     public boolean needsDispatch(long skeletonVersion, int vertices) {
-        return work.needsDispatch(sourceVersion.getAsLong(), skeletonVersion, vertices);
+        return needsDispatch(sourceVersion.getAsLong(), skeletonVersion, vertices);
+    }
+
+    public boolean needsDispatch(long sourceVersion, long skeletonVersion, int vertices) {
+        return work.needsDispatch(sourceVersion, skeletonVersion, vertices);
     }
 
     public void dispatched(long skeletonVersion, int vertices) {
-        work.dispatched(sourceVersion.getAsLong(), skeletonVersion, vertices);
+        dispatched(sourceVersion.getAsLong(), skeletonVersion, vertices);
+    }
+
+    public void dispatched(long sourceVersion, long skeletonVersion, int vertices) {
+        work.dispatched(sourceVersion, skeletonVersion, vertices);
+    }
+
+    /** Reads the current source-generation key. */
+    public long readSourceVersion() {
+        return sourceVersion.getAsLong();
     }
 
     public void markSourceSubmitted() { sources.markSubmitted(); }
+
+    /**
+     * Reuses the last successful transform-feedback output when this output
+     * buffer still owns the result for the same program/source/vertex count and
+     * the current CPU bone palette is bit-identical to the dispatched palette.
+     * Updates the logical skeleton/source versions as if a dispatch succeeded.
+     */
+    public boolean tryReuseSkinning(long sourceVersion, long skeletonVersion, int vertices, FloatBuffer palette) {
+        if (!reuseEligible || !isValid()) return false;
+        if (!work.canReuseSnapshot(sourceVersion, programGeneration, outputGeneration, vertices, palette)) return false;
+        work.dispatched(sourceVersion, skeletonVersion, vertices);
+        return true;
+    }
+
+    /** Drops a cached result before attempting a real transform-feedback dispatch. */
+    public void invalidateResult() {
+        work.invalidateResult();
+    }
+
+    /** Publishes a successfully completed dispatch and the exact palette it consumed. */
+    public void publishSuccessfulDispatch(long sourceVersion, long skeletonVersion, int vertices,
+                                          FloatBuffer palette) {
+        work.dispatched(sourceVersion, skeletonVersion, vertices);
+        work.publishSnapshot(sourceVersion, programGeneration, outputGeneration, vertices, palette);
+    }
 
     public void ensureSkinningObjects(int numVertices) {
         if (closed) throw new IllegalStateException("TransformFeedbackProgram is closed");
         if (numVertices < 0) throw new IllegalArgumentException("Negative vertex count");
         if (sourceVaoId == 0) {
             sourceVaoId = GL30.glGenVertexArrays();
+            work.invalidateResult();
         }
         if (outputBufferId == 0) {
             outputBufferId = GL15.glGenBuffers();
+            outputGeneration++;
+            work.invalidateResult();
         }
         if (outputVertices != numVertices) {
             int previous = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
@@ -169,11 +246,17 @@ public class TransformFeedbackProgram implements AutoCloseable {
             } finally {
                 GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previous);
             }
+            outputGeneration++;
+            work.invalidateResult();
         }
     }
 
     public void uploadSkinningSourceIfNeeded() {
-        long version = sourceVersion.getAsLong();
+        uploadSkinningSourceIfNeeded(sourceVersion.getAsLong());
+    }
+
+    /** Uploads the current source payload when the tracked source generation changed. */
+    public void uploadSkinningSourceIfNeeded(long version) {
         if (!work.needsSource(version)) {
             return;
         }

@@ -22,6 +22,7 @@
   - 若浮点目标不可用或 Iris world framebuffer 不可绑定，系统回退至按距离由远到近排序的传统透明渲染。
 - **多机位与光影顺序约束**：多机位在同一个主 OpenGL context 上**顺序**渲染，不支持多线程并发绘制机位；额外机位仅输出世界渲染阶段与 Iris 最终合成，不含 HUD、GUI、第一人称手部与发光轮廓。
 - **天气滤镜与光影交互**：`WeatherFilters` 在启用 Iris 光影包时会自动从 GPU 顶视深度剔除回退到 CPU 列高度裁剪；[天空体积云](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.cloud.SkyCloudSettings)与[世界空间光源](../guides/world-lights.md)目前均未在任意第三方光影包的自定义 gbuffer 通道下完成全面验证。
+- **Iris 自发光叠加限制**：bbmodel `render_mode: emissive` 在 Iris 光影下通过 `rendertype_entity_translucent_emissive` 的加法叠加 pass 生效，依赖光影包对该 shader 状态（如 `gbuffers_spidereyes` / `entities_glowing`）的处理；不应用 Lattice 的逐实例 `emissiveStrength`，也不覆盖 PMX/glTF 等其他格式的发光路径。Iris 模型格式 ABI 探测失败时整个模型渲染仍按原有策略停用。
 
 ## 世界空间光源、体积云与粒子流体
 

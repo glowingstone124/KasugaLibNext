@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.rendering.models.mc;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -50,6 +51,7 @@ import net.neoforged.fml.ModLoader;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.RenderTypeGroup;
 import net.neoforged.neoforge.client.event.*;
+import org.lwjgl.opengl.GL;
 import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
@@ -71,6 +73,18 @@ public class Constants {
     private static final RenderPipelineScope CLIENT_RENDER_PIPELINES = RenderPipelineScope.create(
             ResourceLocation.fromNamespaceAndPath(Lattice.MODID, "client_render_lifetime")
     );
+    private static final RenderStateShard.LightmapStateShard MODEL_LIGHTMAP = new RenderStateShard.LightmapStateShard(true) {
+        @Override
+        public void setupRenderState() {
+            if (IrisCompat.isUsingShaderPack() && !GL.getCapabilities().OpenGL45
+                    && !GL.getCapabilities().GL_ARB_direct_state_access) {
+                // Iris can bind a different 2D texture without updating Blaze3D's cache.
+                // Force the lightmap bind before vanilla writes its linear filters.
+                RenderSystem.bindTexture(0);
+            }
+            super.setupRenderState();
+        }
+    };
     private static boolean renderPipelineRegistrationPosted;
 
     @SubscribeEvent
@@ -232,6 +246,8 @@ public class Constants {
                 "lattice:iris_cutout_render_type", RenderStateShard.RENDERTYPE_ENTITY_CUTOUT_SHADER, false);
         RenderState.IRIS_TRANSLUCENT_RENDER_TYPE = createIrisRenderType(
                 "lattice:iris_translucent_render_type", RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_SHADER, true);
+        RenderState.IRIS_EMISSIVE_RENDER_TYPE = createIrisEmissiveRenderType(
+                "lattice:iris_emissive_render_type");
 
         RenderState.OIT_ACCUMULATION_RENDER_TYPE = createOitRenderType(
                 "lattice:uml_oit_accumulation_render_type", RenderState.OIT_ACCUMULATION_TRANSPARENCY);
@@ -257,6 +273,7 @@ public class Constants {
         event.registerRenderBuffer(RenderState.IRIS_OPAQUE_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.IRIS_CUTOUT_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.IRIS_TRANSLUCENT_RENDER_TYPE);
+        event.registerRenderBuffer(RenderState.IRIS_EMISSIVE_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.OIT_ACCUMULATION_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.OIT_REVEALAGE_RENDER_TYPE);
         event.registerRenderBuffer(RenderState.IRIS_OIT_ACCUMULATION_RENDER_TYPE);
@@ -276,7 +293,7 @@ public class Constants {
                                 : RenderStateShard.NO_TRANSPARENCY)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderStateShard.MAIN_TARGET)
@@ -302,7 +319,7 @@ public class Constants {
                                 : RenderStateShard.NO_TRANSPARENCY)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderStateShard.MAIN_TARGET)
@@ -310,6 +327,26 @@ public class Constants {
                         .setWriteMaskState(translucent
                                 ? RenderStateShard.COLOR_WRITE
                                 : RenderStateShard.COLOR_DEPTH_WRITE)
+                        .setLineState(RenderStateShard.DEFAULT_LINE)
+                        .setColorLogicState(RenderStateShard.NO_COLOR_LOGIC)
+                        .createCompositeState(false));
+    }
+
+    private static RenderType createIrisEmissiveRenderType(String name) {
+        return RenderType.create(name, DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
+                64 * 1024 * 1024, true, true,
+                RenderType.CompositeState.builder()
+                        .setTextureState(RenderState.UML_EMISSIVE_TEXTURE_STATE)
+                        .setShaderState(RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_EMISSIVE_SHADER)
+                        .setTransparencyState(RenderState.EMISSIVE_TRANSPARENCY)
+                        .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
+                        .setCullState(RenderStateShard.CULL)
+                        .setLightmapState(MODEL_LIGHTMAP)
+                        .setOverlayState(RenderStateShard.OVERLAY)
+                        .setLayeringState(RenderStateShard.NO_LAYERING)
+                        .setOutputState(RenderStateShard.MAIN_TARGET)
+                        .setTexturingState(RenderStateShard.DEFAULT_TEXTURING)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
                         .setLineState(RenderStateShard.DEFAULT_LINE)
                         .setColorLogicState(RenderStateShard.NO_COLOR_LOGIC)
                         .createCompositeState(false));
@@ -325,7 +362,7 @@ public class Constants {
                         .setTransparencyState(transparency)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderState.OIT_TARGET)
@@ -348,7 +385,7 @@ public class Constants {
                         .setTransparencyState(transparency)
                         .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
                         .setCullState(RenderStateShard.CULL)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setLightmapState(MODEL_LIGHTMAP)
                         .setOverlayState(RenderStateShard.OVERLAY)
                         .setLayeringState(RenderStateShard.NO_LAYERING)
                         .setOutputState(RenderState.OIT_TARGET)

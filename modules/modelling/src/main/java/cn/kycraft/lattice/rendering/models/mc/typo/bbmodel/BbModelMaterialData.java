@@ -20,14 +20,24 @@ record BbModelMaterialData(MaterialAlphaMode alphaMode, float alphaCutoff) imple
 
     static final float DEFAULT_ALPHA_CUTOFF = 0.5f;
 
-    record EmissiveMaps(BufferedImage albedo, BufferedImage specular) {}
+    @Override
+    public boolean clampAtlasUv() {
+        return true;
+    }
 
-    /** Blockbench reserves alpha zero for holes. Remaining texels are solid, with 255 fully lit by the scene. */
+    record EmissiveMaps(BufferedImage albedo, BufferedImage specular, BufferedImage emissive) {}
+
+    /**
+     * Blockbench reserves alpha zero for holes. Remaining texels are solid, with 255 fully lit by the scene.
+     * The emissive image carries the same RGB as the albedo with the emission strength in alpha, so a
+     * shader pack can add only the glowing texels without sampling the Lattice specular atlas.
+     */
     static EmissiveMaps splitEmission(BufferedImage source) {
         int width = source.getWidth();
         int height = source.getHeight();
         BufferedImage albedo = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         BufferedImage specular = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage emissive = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 int argb = source.getRGB(x, y);
@@ -36,9 +46,10 @@ record BbModelMaterialData(MaterialAlphaMode alphaMode, float alphaCutoff) imple
                 albedo.setRGB(x, y, alpha == 0 ? argb : argb | 0xff000000);
                 // Match RenderState.getSpecularMapDefaultImage for the three non-emission channels.
                 specular.setRGB(x, y, (emission << 24) | 0x000a0a00);
+                emissive.setRGB(x, y, alpha == 0 ? 0 : (emission << 24) | (argb & 0x00ffffff));
             }
         }
-        return new EmissiveMaps(albedo, specular);
+        return new EmissiveMaps(albedo, specular, emissive);
     }
 
     static BbModelMaterialData from(@Nullable BufferedImage image) {

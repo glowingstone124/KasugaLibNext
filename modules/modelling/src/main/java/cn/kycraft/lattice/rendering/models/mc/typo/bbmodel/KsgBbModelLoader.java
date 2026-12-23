@@ -236,13 +236,15 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             int textureReference = textureReference(texture);
             BufferedImage image = textureImage(identifier, texture);
             BufferedImage specular = null;
+            BufferedImage emissive = null;
             if (texture.emissive() && image != null) {
                 BbModelMaterialData.EmissiveMaps maps = BbModelMaterialData.splitEmission(image);
                 image = maps.albedo();
                 specular = maps.specular();
+                emissive = maps.emissive();
             }
-            MCTexture modelTexture = createTexture(identifier, texture, definition, image, specular);
-            result.add(textureReference, modelTexture, image, materialSetBuilder);
+            MCTexture modelTexture = createTexture(identifier, texture, definition, image, specular, emissive);
+            result.add(textureReference, modelTexture, image, materialSetBuilder, texture.emissive());
         }
         if (definition.textures().isEmpty()) {
             LogUtils.getLogger().warn("Blockbench model {} declares no textures; faces fall back to default white material",
@@ -273,12 +275,12 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
 
     private MCTexture createTexture(ResourceLocation modelIdentifier, BbModelDefinition.Texture texture,
                                     BbModelDefinition definition, @Nullable BufferedImage image,
-                                    @Nullable BufferedImage specular) {
+                                    @Nullable BufferedImage specular, @Nullable BufferedImage emissive) {
         CombinedTextureManager textureManager = Constants.TEXTURE_BASIC;
         Object sourceIdentifier;
         ResourceLocation textureIdentifier;
         int[] canvas = uvCanvas(texture, definition);
-        if (specular != null || texture.source().startsWith("data:image/")) {
+        if (specular != null || emissive != null || texture.source().startsWith("data:image/")) {
             textureIdentifier = embeddedTextureLocation(modelIdentifier, texture.index());
             sourceIdentifier = Pair.of(textureIdentifier, image);
         } else {
@@ -286,7 +288,9 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             sourceIdentifier = textureIdentifier;
         }
         // Keep all atlas layers on the same sprite key, including model-local variants of shared images.
-        textureManager.load(sourceIdentifier, null, specular == null ? null : Pair.of(textureIdentifier, specular));
+        textureManager.load(sourceIdentifier, null,
+                specular == null ? null : Pair.of(textureIdentifier, specular),
+                emissive == null ? null : Pair.of(textureIdentifier, emissive));
         net.minecraft.client.resources.model.Material material =
                 new net.minecraft.client.resources.model.Material(RenderState.KSG_LAYER_0, textureIdentifier);
         // The MCTexture size is the divisor normalizePixelUv() uses, so it must be the UV canvas — never the

@@ -38,6 +38,8 @@ public class RenderState {
     public static RenderType IRIS_OPAQUE_RENDER_TYPE;
     public static RenderType IRIS_CUTOUT_RENDER_TYPE;
     public static RenderType IRIS_TRANSLUCENT_RENDER_TYPE;
+    /** Iris-only additive emission overlay for bbmodel emissive textures. */
+    public static RenderType IRIS_EMISSIVE_RENDER_TYPE;
     public static RenderType GLOBAL_OPAQUE_RENDER_TYPE;
     public static RenderType GLOBAL_CUTOUT_RENDER_TYPE;
     public static RenderType GLOBAL_TRANSLUCENT_RENDER_TYPE;
@@ -49,6 +51,21 @@ public class RenderState {
     public static RenderType IRIS_OIT_ACCUMULATION_RENDER_TYPE;
     public static RenderType IRIS_OIT_REVEALAGE_RENDER_TYPE;
     public static final RenderStateShard.EmptyTextureStateShard UML_TEXTURE_STATE;
+    public static final RenderStateShard.EmptyTextureStateShard UML_EMISSIVE_TEXTURE_STATE;
+    /** Additive emission overlay uses source-alpha/one; Iris spider-eyes programs force the same blend. */
+    public static final RenderStateShard.TransparencyStateShard EMISSIVE_TRANSPARENCY =
+            new RenderStateShard.TransparencyStateShard(
+                    "lattice_emissive",
+                    () -> {
+                        RenderSystem.enableBlend();
+                        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA,
+                                GlStateManager.DestFactor.ONE);
+                    },
+                    () -> {
+                        RenderSystem.disableBlend();
+                        RenderSystem.defaultBlendFunc();
+                    }
+            );
     /** The OIT target is bound by OitTarget; this state must not rebind MAIN_TARGET. */
     public static final RenderStateShard.OutputStateShard OIT_TARGET =
             new RenderStateShard.OutputStateShard("lattice_oit_target", () -> {}, () -> {});
@@ -212,6 +229,7 @@ public class RenderState {
                 .build();
 
         UML_TEXTURE_STATE = new LatticeTextureStateShard(() -> Constants.TEXTURE_BASIC);
+        UML_EMISSIVE_TEXTURE_STATE = new LatticeTextureStateShard(() -> Constants.TEXTURE_BASIC, true);
 
         UML_SHADER =  new RenderStateShard.ShaderStateShard(() -> UML_SHADER_INSTANCE);
         GLOBAL_BATCH_SHADER = new RenderStateShard.ShaderStateShard(() -> GLOBAL_BATCH_SHADER_INSTANCE);
@@ -289,6 +307,11 @@ public class RenderState {
                 || !shader.isUniformLighting()) return false;
         return type == OPAQUE_RENDER_TYPE || type == CUTOUT_RENDER_TYPE || type == TRANSLUCENT_RENDER_TYPE
                 || type == OIT_ACCUMULATION_RENDER_TYPE || type == OIT_REVEALAGE_RENDER_TYPE;
+    }
+
+    /** Iris-only additive emissive overlay render type; null before render buffers are registered. */
+    public static RenderType getIrisEmissiveRenderType() {
+        return IRIS_EMISSIVE_RENDER_TYPE;
     }
 
     public static RenderType getGlobalBatchRenderType(ModelRenderPass pass) {

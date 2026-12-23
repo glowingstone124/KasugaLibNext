@@ -35,6 +35,17 @@ IK 开关也是 Pose 中的公共通道，因此动画和状态机都能使用�
 渲染核心的构建检查禁止公共结构、动态运行时、数学和 framework 依赖具体格式包，
 将格式访问限制在 Reader/Converter/Sampler 边界。
 
+## 自发光贴图与 Iris 光影
+
+Blockbench 的 `render_mode: emissive` 贴图在加载时拆成 albedo、specular 和 emissive 三层：
+albedo 保留覆盖 alpha，specular 的 alpha 存发光强度（供原生 `lattice_main.fsh` 使用），emissive
+图集则使用与 albedo 图集相同的布局，把发光强度放进 alpha。原生渲染只走 `lattice_main.fsh`；
+启用 Iris 光影包后，模型由光影包的实体程序绘制，Lattice 在模型材质 pass 之后追加一次叠加发光
+pass：使用 vanilla `rendertype_entity_translucent_emissive` 着色器状态、绑定 emissive 图集，并复用
+同一份 Iris 顶点缓冲做加法混合，因此 `gbuffers_spidereyes` / `entities_glowing` 类程序会把这层
+自发光叠加到画面。该路径仅覆盖 bbmodel emissive 材质；非 bbmodel 格式的发光仍由原生着色器处理，
+且 Iris 路径不应用 Lattice 的逐实例 `emissiveStrength`。
+
 ## 服装组装与缓存的边界
 
 公共 Model 的组装能力将衣服骨骼映射到身体骨架，重映射顶点绑定、morph、材质、动画与动力学，
