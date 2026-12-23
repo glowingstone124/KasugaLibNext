@@ -33,6 +33,9 @@ public final class TrainDrivingControl {
 
     public synchronized TrainDrivingControl at(
             cn.kycraft.lattice.create.content.train.device.TrainDeviceLocation location) {
+        var owner = circuit.getManager();
+        if (owner != null && owner.getTrain() != null)
+            return owner.carriage(location).drivingControl().at(location);
         var existing = scoped.get(location.carriageId());
         if (existing == null || !existing.location.sameRouting(location)) {
             existing = new TrainDrivingControl(circuit, location);

@@ -1,10 +1,11 @@
 package cn.kycraft.lattice.create.content.train.security;
 
-import com.mojang.logging.LogUtils;
-
 import cn.kycraft.lattice.create.content.train.device.ITrainDeviceRegistration;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceLocation;
 
+import com.mojang.logging.LogUtils;
+
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 
 import org.slf4j.Logger;
@@ -103,6 +104,51 @@ public final class CarriageEventBus {
     private final ArrayDeque<Replay> replays = new ArrayDeque<>();
     private boolean dispatching;
 
+    /** A short, public diagnostic value. Screens never need to serialize the underlying payload. */
+    public interface Readout {
+        String readout();
+    }
+
+    public record Traffic(
+            ResourceLocation type,
+            UUID source,
+            long occurred,
+            long delivered,
+            long sequence,
+            Object payload) {}
+
+    public record Endpoint(UUID id, BlockPos position, String name) {}
+
+    private final Set<Consumer<Traffic>> taps = new LinkedHashSet<>();
+
+    /**
+     * A diagnostic tap sees each dispatch once, even when there are zero or many subscribers.
+     * Retained replays are deliveries, not new traffic. No history is held by the bus.
+     */
+    public Runnable observe(Consumer<Traffic> tap) {
+        taps.add(Objects.requireNonNull(tap));
+        return () -> taps.remove(tap);
+    }
+
+    public List<Endpoint> endpoints() {
+        return ports.values().stream()
+                .map(p -> new Endpoint(p.id, p.location.position(), p.name))
+                .toList();
+    }
+
+    private void trace(Pending p, long tick) {
+        if (taps.isEmpty()) return;
+        var event = new Traffic(p.type.id(), p.source.id, p.tick, tick, p.sequence, p.value);
+        for (var tap : List.copyOf(taps)) {
+            try {
+                tap.accept(event);
+            } catch (RuntimeException e) {
+                taps.remove(tap);
+                LOGGER.warn("Detached failing diagnostic listener on {}", carriageId, e);
+            }
+        }
+    }
+
     /**
      * Creates an empty bus for a carriage.
      *
@@ -121,11 +167,15 @@ public final class CarriageEventBus {
      * @throws IllegalArgumentException if the location belongs to another carriage
      */
     public Port attach(TrainDeviceLocation location, UUID id) {
+        return attach(location, id, "");
+    }
+
+    public Port attach(TrainDeviceLocation location, UUID id, String name) {
         if (!carriageId.equals(location.carriageId()))
             throw new IllegalArgumentException("Wrong carriage");
         Port previous = ports.get(id);
         if (previous != null) previous.close();
-        Port port = new Port(location, id);
+        Port port = new Port(location, id, name);
         ports.put(id, port);
         return port;
     }
@@ -138,7 +188,10 @@ public final class CarriageEventBus {
         private long generation;
         private boolean active = true;
 
-        private Port(TrainDeviceLocation location, UUID id) {
+        private final String name;
+
+        private Port(TrainDeviceLocation location, UUID id, String name) {
+            this.name = Objects.requireNonNullElse(name, "");
             this.location = location;
             this.id = Objects.requireNonNull(id);
         }
@@ -272,6 +325,7 @@ public final class CarriageEventBus {
                     safeDeliver(r.listener, r.state, tick, true);
             for (Pending p : batch) {
                 if (!p.source.active || p.generation != p.source.generation) continue;
+                trace(p, tick);
                 if (p.type.retained) latest.put(new Key(p.type, p.source.id), p);
                 for (var listener : List.copyOf(listeners)) {
                     if (!p.source.active || p.generation != p.source.generation) break;
@@ -288,7 +342,8 @@ public final class CarriageEventBus {
             listener.deliver(pending, tick);
         } catch (Exception e) {
             LOGGER.warn(
-                    "Carriage {} event bus {} delivery failed on subscriber {} for event {} from {}",
+                    "Carriage {} event bus {} delivery failed on subscriber {} for event {} from"
+                        + " {}",
                     carriageId,
                     replay ? "replay" : "live",
                     listener.owner.id,

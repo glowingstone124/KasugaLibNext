@@ -56,7 +56,7 @@ public class CustomTrackSegmentPropagator{
                     return true;
                 },
                 (val)->{
-                    if(val.hasBoundaryFeature(featureName) && val.getBoundaryFeature(featureName) != EdgeExtraData.passiveBoundaryGroup){
+                    if(val.hasBoundaryFeature(featureName) && !EdgeExtraData.passiveBoundaryGroup.equals(val.getBoundaryFeature(featureName))){
                         data.removeSegment(featureName, val.getBoundaryFeature(featureName));
                     }
                     // TrackEdgeLocation location = extraData.findLocationOf(val);
@@ -99,8 +99,10 @@ public class CustomTrackSegmentPropagator{
 
     public void onRemoved(TrackGraph graph, CustomBoundary customBoundary) {
         ResourceLocation featureName = BoundarySegmentRegistry.getFeatureName(customBoundary);
+        if (featureName == null) return;
 
         RailwayData data = railwayManager.getData();
+        if (data == null) return;
 
         GraphExtraData extraData = data.withGraph(graph);
 
@@ -134,6 +136,12 @@ public class CustomTrackSegmentPropagator{
                     false
             );
         }
+        // If Create migrates this boundary onto a rebuilt edge after node removal/merge,
+        // both sides must re-propagate rather than keeping deleted segment UUIDs.
+        for (boolean front : Iterate.trueAndFalse) {
+            customBoundary.setSegment(front, null);
+            customBoundary.markDirty(front);
+        }
     }
 
     public void walk(
@@ -150,8 +158,9 @@ public class CustomTrackSegmentPropagator{
 
         Couple<TrackNodeLocation> edgeLocation = boundary.edgeLocation;
         Couple<TrackNode> startNodes = edgeLocation.map(graph::locateNode);
-        Couple<TrackEdge> startEdges = startNodes.mapWithParams((l1, l2) -> graph.getConnectionsFrom(l1)
-                .get(l2), startNodes.swap());
+        Couple<TrackEdge> startEdges = startNodes.mapWithParams(
+                (l1, l2) -> l1 == null || l2 == null ? null : graph.getConnectionsFrom(l1).get(l2),
+                startNodes.swap());
 
         TrackNode node1 = startNodes.get(front);
         TrackNode node2 = startNodes.get(!front);

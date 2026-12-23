@@ -10,6 +10,7 @@ import cn.kycraft.lattice.Lattice;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceManager;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceProvider;
 import cn.kycraft.lattice.create.content.train.device.sync.TrainDeviceSyncManager;
+import cn.kycraft.lattice.create.content.train.graph.RailwayData;
 import cn.kycraft.lattice.create.content.train.graph.RailwayManager;
 import cn.kycraft.lattice.create.content.train.sync.CarriageExtraBogeySync;
 import net.minecraft.server.MinecraftServer;
@@ -60,7 +61,8 @@ public class GlobalRailwayManagerMixin {
     @Inject(method = "loadTrackData", at = @At("TAIL"))
     public void onLoadTrackData(MinecraftServer server, CallbackInfo ci){
         railwayManager.get().load(server);
-        railwayManager.get().getData().syncExtraData(Create.RAILWAYS.trackNetworks.keySet());
+        RailwayData data = railwayManager.get().getData();
+        data.syncExtraData(Create.RAILWAYS.trackNetworks.keySet());
         trackNetworks.forEach(((uuid, graph) -> {
             HashSet<TrackEdge> edges = new HashSet<>();
             for (Map<TrackNode, TrackEdge> value : ((TrackGraphAccessor) graph).getConnectionsByNode().values()) {
@@ -68,18 +70,25 @@ public class GlobalRailwayManagerMixin {
                     edges.add(edge);
                 }
             }
-            railwayManager.get().getData().withGraph(graph).syncWithExternal(edges);
+            data.withGraph(graph).syncWithExternal(edges);
         }));
+        data.pruneUnreferencedSegments(trackNetworks.values());
     }
 
     @Inject(method = "putGraph", at = @At("TAIL"))
     public void onPutGraph(TrackGraph graph, CallbackInfo ci){
-        railwayManager.get().getData().createExtraData(graph.id);
+        if ((Object) this != Create.RAILWAYS) return;
+        RailwayData data = railwayManager.get().getData();
+        if (data != null) data.createExtraData(graph.id);
     }
 
     @Inject(method = "removeGraph", at = @At("TAIL"))
     public void onRemoveGraph(TrackGraph graph, CallbackInfo ci){
-        railwayManager.get().getData().removeExtraData(graph.id);
+        if ((Object) this != Create.RAILWAYS) return;
+        RailwayData data = railwayManager.get().getData();
+        if (data == null) return;
+        data.removeExtraData(graph.id);
+        data.pruneUnreferencedSegments(trackNetworks.values());
     }
 
     @Inject(method = "tick", at=@At("HEAD"))

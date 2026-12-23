@@ -80,6 +80,12 @@ public class GraphExtraData {
         return edgeExtraData.computeIfAbsent(TrackEdgeLocation.fromEdge(edge), (s)->new EdgeExtraData());
     }
 
+    void collectReferencedSegments(Map<ResourceLocation, Set<UUID>> referenced) {
+        for (EdgeExtraData data : edgeExtraData.values()) {
+            data.collectReferencedSegments(referenced);
+        }
+    }
+
     public CompoundTag write(DimensionPalette dimensions, ResourcePalette resourcePalette) {
         CompoundTag tag = new CompoundTag();
         ListTag listTag = new ListTag();

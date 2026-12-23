@@ -2,6 +2,7 @@ package cn.kycraft.lattice.create.content.train.security;
 
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.Map;
 import java.util.UUID;
 
 /** Only approved runtime inputs. Signed speed is metres/second in fixed vehicle orientation. */
@@ -77,6 +78,24 @@ public final class TrainInputEvents {
             if (direction != 1 && direction != -1) throw new IllegalArgumentException("direction");
         }
     }
+
+    /** Independent carriers at the two physical reference axles. Never replay a previous tick. */
+    public record TrackCodes(MotionFrame frame, Map<String, String> forward, Map<String, String> reverse) {
+        public TrackCodes {
+            java.util.Objects.requireNonNull(frame);
+            forward = Map.copyOf(forward);
+            reverse = Map.copyOf(reverse);
+        }
+
+        public Map<String, String> at(CabReference reference, UUID carriage) {
+            if (reference == null || !frame.equals(reference.frame())
+                    || !reference.leadingCarriageId().equals(carriage)) return Map.of();
+            return reference.direction() == 1 ? forward : reverse;
+        }
+    }
+
+    public static final CarriageEventBus.Type<TrackCodes> TRACK_CODES =
+            type("track_codes", TrackCodes.class, false);
 
     public record Signal(UUID signalId, boolean red, boolean valid) {}
 

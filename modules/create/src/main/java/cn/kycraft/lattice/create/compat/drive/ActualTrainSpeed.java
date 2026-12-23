@@ -67,7 +67,7 @@ public final class ActualTrainSpeed {
         return Optional.of(new TrainInputEvents.Speed(measured.getAsDouble(), frame, reference, errors));
     }
 
-    private static Optional<Vec3> longitudinal(Train train, TrainDeviceLocation location, String backend) {
+    static Optional<Vec3> longitudinal(Train train, TrainDeviceLocation location, String backend) {
         if (location.carriageIndex() >= train.carriages.size()) return Optional.empty();
         if (backend.equals("SIMURAIL")) return ExternalTrainCarriers.localLongitudinal(location);
         if (backend.equals("LOCONAUTICS")) return LoconauticsSpeed.longitudinal(train, location);

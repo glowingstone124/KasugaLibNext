@@ -115,7 +115,13 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
     }
 
     public void report(UUID carriageId, CarEquipment equipment) {
-        cars.put(Objects.requireNonNull(carriageId), Objects.requireNonNull(equipment));
+        Objects.requireNonNull(equipment);
+        Objects.requireNonNull(carriageId);
+        if (manager != null && manager.getTrain() != null) {
+            var cds = manager.findCarriage(carriageId);
+            if (cds == null) throw new IllegalArgumentException("Unknown carriage " + carriageId);
+            cds.reportDynamics(equipment);
+        } else cars.put(carriageId, equipment);
     }
 
     @Override
@@ -126,12 +132,14 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
 
     /** One block = one metre. At 20 ticks/s, acceleration in m/s² changes blocks/tick by a/400. */
     public OptionalDouble step(long tick, List<UUID> consist, CabCommand command, double speed) {
-        return step(tick, consist, command, id -> command.brake(), speed, false);
+        return step(
+                tick, consist, id -> command.signedTraction(), id -> command.brake(), speed, false);
     }
 
     public OptionalDouble stepWithBasicVehicle(
             long tick, List<UUID> consist, CabCommand command, double speed) {
-        return step(tick, consist, command, id -> command.brake(), speed, true);
+        return step(
+                tick, consist, id -> command.signedTraction(), id -> command.brake(), speed, true);
     }
 
     public OptionalDouble stepWithBasicVehicle(
@@ -140,13 +148,42 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
             CabCommand command,
             ToDoubleFunction<UUID> carriageBrake,
             double speed) {
-        return step(tick, consist, command, Objects.requireNonNull(carriageBrake), speed, true);
+        return step(
+                tick,
+                consist,
+                id -> command.signedTraction(),
+                Objects.requireNonNull(carriageBrake),
+                speed,
+                true);
+    }
+
+    /** Consume the outputs of the individual CDSs exactly once per integration step. */
+    public OptionalDouble stepCarriages(
+            long tick,
+            List<UUID> consist,
+            cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem circuit,
+            double speed) {
+        return step(
+                tick,
+                consist,
+                id -> {
+                    var output = circuit.output(id);
+                    return output.controlled()
+                                    && output.mode()
+                                            == cn.kycraft.lattice.create.content.train.circuit
+                                                    .TrainCircuitSystem.TractionMode.LATTICE
+                            ? output.command().signedTraction()
+                            : 0d;
+                },
+                circuit::carriageBrake,
+                speed,
+                true);
     }
 
     private OptionalDouble step(
             long tick,
             List<UUID> consist,
-            CabCommand command,
+            ToDoubleFunction<UUID> carriageTraction,
             ToDoubleFunction<UUID> carriageBrake,
             double speed,
             boolean allowBasic) {
@@ -159,12 +196,14 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
             return result;
         double mass = 0, drive = 0, resistance = 0;
         for (UUID id : consist) {
-            CarEquipment car = cars.get(id);
+            var cds = manager == null ? null : manager.findCarriage(id);
+            CarEquipment car = cds == null ? cars.get(id) : cds.equipment();
             if (car == null && allowBasic) {
                 car = basicVehicle;
                 usedBasic = true;
             } else if (car != null) usedReported = true;
             if (car == null) return result;
+            double traction = carriageTraction.applyAsDouble(id);
             double carBrake = Math.clamp(carriageBrake.applyAsDouble(id), 0d, 1d);
             mass += car.massKg();
             // Sum each car's gravity force before dividing by total mass. Different grades
@@ -172,7 +211,7 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
             drive += car.gradeForceN() + car.externalForceN();
             resistance += car.rollingResistanceN();
             for (Axle axle : car.axles()) {
-                drive += command.signedTraction() * axle.tractionNewtons();
+                drive += traction * axle.tractionNewtons();
                 resistance += carBrake * axle.brakeNewtons();
             }
         }

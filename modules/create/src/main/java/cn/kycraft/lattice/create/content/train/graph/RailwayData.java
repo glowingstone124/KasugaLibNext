@@ -1,10 +1,13 @@
 package cn.kycraft.lattice.create.content.train.graph;
 
 import com.simibubi.create.content.trains.graph.DimensionPalette;
+import com.simibubi.create.content.trains.graph.EdgePointType;
 import com.simibubi.create.content.trains.graph.TrackGraph;
 import cn.kycraft.lattice.create.content.train.signal.BoundarySegmentRegistry;
+import cn.kycraft.lattice.create.content.train.signal.CustomBoundary;
 import cn.kycraft.lattice.create.content.train.signal.CustomTrackSegment;
 import cn.kycraft.lattice.create.content.train.signal.ResourcePalette;
+import net.createmod.catnip.data.Iterate;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -29,7 +32,9 @@ public class RailwayData extends SavedData {
     }
 
     public void removeExtraData(UUID graphId){
-        this.extraData.remove(graphId);
+        if (this.extraData.remove(graphId) != null) {
+            setDirty();
+        }
     }
 
 
@@ -87,6 +92,7 @@ public class RailwayData extends SavedData {
     public void read(CompoundTag compoundTag, DimensionPalette dimensions, ResourcePalette resourcePalette) {
         setDirty();
         extraData.clear();
+        segmentInstances.clear();
         ListTag extraDataTags = compoundTag.getList("ExtraData", Tag.TAG_COMPOUND);
         for(int i=0;i<extraDataTags.size();i++){
             CompoundTag tag = extraDataTags.getCompound(i);
@@ -109,16 +115,73 @@ public class RailwayData extends SavedData {
 
     public void addSegment(ResourceLocation featureName, UUID featureId, CustomTrackSegment segment){
         segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
+        setDirty();
     }
 
     public void removeSegment(ResourceLocation featureName, UUID featureId) {
+        if (featureName == null || featureId == null) return;
         var segments = segmentInstances.get(featureName);
         if (segments == null) return;
         var removed = segments.remove(featureId);
+        if (segments.isEmpty()) {
+            segmentInstances.remove(featureName);
+        }
         if (removed != null) {
             setDirty();
             removed.onRemoved();
         }
+    }
+
+    /**
+     * Removes every segment that is no longer referenced by any surviving graph's edge data or
+     * boundary edge points.
+     */
+    public int pruneUnreferencedSegments(Collection<TrackGraph> graphs) {
+        if (segmentInstances.isEmpty()) return 0;
+        Map<ResourceLocation, Set<UUID>> referenced = new HashMap<>();
+        for (GraphExtraData graphData : extraData.values()) {
+            graphData.collectReferencedSegments(referenced);
+        }
+        if (graphs != null) {
+            List<EdgePointType<? extends CustomBoundary>> boundaryTypes =
+                    BoundarySegmentRegistry.getBoundaries();
+            for (TrackGraph graph : graphs) {
+                if (graph == null) continue;
+                for (EdgePointType<? extends CustomBoundary> boundaryType : boundaryTypes) {
+                    ResourceLocation featureName =
+                            BoundarySegmentRegistry.getFeatureName(boundaryType);
+                    if (featureName == null) continue;
+                    for (CustomBoundary boundary : graph.getPoints(boundaryType)) {
+                        for (boolean front : Iterate.trueAndFalse) {
+                            UUID id = boundary.getGroupId(front);
+                            if (id != null && !EdgeExtraData.passiveBoundaryGroup.equals(id)) {
+                                referenced
+                                        .computeIfAbsent(featureName, k -> new HashSet<>())
+                                        .add(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        int removed = 0;
+        for (ResourceLocation featureName : List.copyOf(segmentInstances.keySet())) {
+            HashMap<UUID, CustomTrackSegment> segments = segmentInstances.get(featureName);
+            if (segments == null || segments.isEmpty()) {
+                segmentInstances.remove(featureName);
+                continue;
+            }
+            Set<UUID> live = referenced.getOrDefault(featureName, Set.of());
+            List<UUID> stale = new ArrayList<>();
+            for (UUID id : segments.keySet()) {
+                if (!live.contains(id)) stale.add(id);
+            }
+            for (UUID id : stale) {
+                removeSegment(featureName, id);
+                removed++;
+            }
+        }
+        return removed;
     }
 
     public CustomTrackSegment getSegment(ResourceLocation featureName, UUID featureId) {

@@ -36,7 +36,14 @@ import javax.annotation.Nullable;
 @Mixin(value = Carriage.class, remap = false)
 public abstract class CarriageDeviceMixin
         implements CarriageIdentity, cn.kycraft.lattice.create.compat.createconsist.CarriageDeviceState {
-    @Unique private final Store lattice$state = new Store();
+    @Unique private Store lattice$state = new Store();
+
+    @Override
+    public Store lattice$replaceDeviceState(Store next) {
+        var old = lattice$state;
+        lattice$state = next;
+        return old;
+    }
 
     @Override
     public Store lattice$deviceState() {

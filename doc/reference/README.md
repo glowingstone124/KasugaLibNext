@@ -5,3 +5,5 @@ Java API 文档由源码 Javadoc 生成。打开 [Lattice Javadoc 浏览器](htt
 Markdown 文档保留环境配置、功能接入、数据格式和系统设计；不再复制 Java API 的签名或成员说明。
 
 如果你在选接入点，先查[公开 API 能力清单](./api-capabilities.md)。
+
+[列车与车厢设备](train-carriage-devices.md)介绍全列系统、车厢注册和换编时的设备交接。

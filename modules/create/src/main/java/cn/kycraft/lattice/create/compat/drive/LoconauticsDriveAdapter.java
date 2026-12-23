@@ -91,10 +91,7 @@ public final class LoconauticsDriveAdapter {
         manager.prepareControl(cart.level(), cart.level().getGameTime());
         var location = carriageLocation(cart);
         if (location.isEmpty()) return Optional.empty();
-        var resolved =
-                cart.isGhost()
-                        ? manager.circuit().resolution()
-                        : manager.circuit().effectiveResolution(location.get());
+        var resolved = manager.carriage(location.get()).circuit().resolution();
         if (!resolved.controlled()) return Optional.empty();
         CabCommand command = resolved.command();
         // A native-mode surrogate scales effort only; native target/direction stays untouched.
