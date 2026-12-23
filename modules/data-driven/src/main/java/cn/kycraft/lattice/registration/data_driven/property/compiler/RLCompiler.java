@@ -9,10 +9,18 @@ import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
+/** Property compiler keyed by a case-insensitive resource location. */
 public class RLCompiler extends PropertyCompiler {
 
+    /** Resource-location key matched by this compiler. */
     protected final ResourceLocation id;
 
+    /**
+     * Creates a resource-location keyed compiler.
+     *
+     * @param location property key to match
+     * @param supplier supplier that creates the block modifier
+     */
     public RLCompiler(ResourceLocation location, BiFunction<String, JsonElement, Function<BlockBehaviour.Properties, BlockBehaviour.Properties>> supplier) {
         super((s, element) -> {
             ResourceLocation inputLoc = ResourceLocation.tryParse(s.toLowerCase(Locale.ROOT));
@@ -24,6 +32,11 @@ public class RLCompiler extends PropertyCompiler {
         this.id = location;
     }
 
+    /**
+     * Returns the key matched by this compiler.
+     *
+     * @return property resource location
+     */
     public ResourceLocation getId() {
         return id;
     }

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/** Script-owned directed weighted graph of device dependencies. */
 public final class ScriptDeviceGraph implements ReusableScriptHandle {
     private final ScriptGame game;
     private final String id;
@@ -30,8 +31,20 @@ public final class ScriptDeviceGraph implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the graph name.
+     *
+     * @return graph name
+     */
     @Api public String id() { return id; }
 
+    /**
+     * Replaces the graph topology from a JSON-like definition.
+     *
+     * @param definition graph definition containing nodes and edges
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void replace(ScriptValue definition, ScriptFunction done) throws ScriptException {
         JsonObject json = StrictResourceJson.object(GameData.json(definition, 65_536));
         JsonElement nodes = json.remove("nodes");
@@ -68,6 +81,14 @@ public final class ScriptDeviceGraph implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Finds a lowest-cost path between two devices.
+     *
+     * @param from source device UUID
+     * @param to target device UUID
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void path(String from, String to, ScriptFunction done) throws ScriptException {
         UUID source = UUID.fromString(from);
         UUID target = UUID.fromString(to);
@@ -80,6 +101,12 @@ public final class ScriptDeviceGraph implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads a topological ordering of the graph.
+     *
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void topology(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
             removeDeletedDevices();

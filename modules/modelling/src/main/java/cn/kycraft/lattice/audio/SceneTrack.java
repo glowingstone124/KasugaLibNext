@@ -11,7 +11,16 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
-/** Resource-pack replaceable metadata for a registered positional music event. */
+/**
+ * Resource-pack replaceable metadata for a registered positional music event.
+ *
+ * @param title track title
+ * @param artist track artist
+ * @param album track album
+ * @param durationSeconds track duration in seconds
+ * @param sound registered sound event id
+ * @param audioFile resource id of the audio file
+ */
 public record SceneTrack(String title, String artist, String album, float durationSeconds,
                          ResourceLocation sound, ResourceLocation audioFile) {
     public SceneTrack {

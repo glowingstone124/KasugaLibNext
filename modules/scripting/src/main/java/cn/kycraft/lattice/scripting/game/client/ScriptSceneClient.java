@@ -37,13 +37,27 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+/** Creates client-side script scene views and their display nodes. */
 public final class ScriptSceneClient {
     private ScriptSceneClient() {}
 
+    /**
+     * Opens a scene at a fixed world position.
+     *
+     * @param position the scene position
+     * @return the scene view
+     */
     public static ScriptSceneNode.View open(Vec3 position) {
         return open(ScriptGameClient.level(), position, null);
     }
 
+    /**
+     * Opens a scene that follows an entity.
+     *
+     * @param id the entity UUID
+     * @param offset the scene offset from the entity
+     * @return the scene view
+     */
     public static ScriptSceneNode.View followEntity(UUID id, Vec3 offset) {
         ClientLevel level = ScriptGameClient.level();
         Entity entity = ScriptGameClient.findEntity(level, id);
@@ -61,6 +75,13 @@ public final class ScriptSceneClient {
         return open(level, offset, host);
     }
 
+    /**
+     * Opens a scene that follows a script rigid body.
+     *
+     * @param body the rigid body to follow
+     * @param offset the scene offset from the body
+     * @return the scene view
+     */
     public static ScriptSceneNode.View followBody(ScriptRigidBody body, Vec3 offset) {
         if (body.scenePose() == null) throw new IllegalStateException("Rigid body was removed");
         SceneHost host = new SceneHost() {
@@ -70,6 +91,14 @@ public final class ScriptSceneClient {
         return open(ScriptGameClient.level(), offset, host);
     }
 
+    /**
+     * Opens a scene that follows a Create contraption.
+     *
+     * @param id the contraption entity UUID
+     * @param offset the scene offset from the contraption
+     * @param provider the Create integration provider
+     * @return the scene view
+     */
     public static ScriptSceneNode.View followContraption(UUID id, Vec3 offset, ScriptCreateProvider provider) {
         ClientLevel level = ScriptGameClient.level();
         return open(level, offset, provider.contraptionHost(ScriptGameClient.findEntity(level, id)));

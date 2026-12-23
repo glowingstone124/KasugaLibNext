@@ -60,19 +60,35 @@ public final class AnimatorApi {
                 }
             });
 
+    /** Creates an API backed by the global FSM registries without an engine callback hub. */
     public AnimatorApi() {
         this(FsmRegistries.GLOBAL, null);
     }
 
+    /**
+     * Creates an API backed by the supplied registries without an engine callback hub.
+     *
+     * @param registries FSM registries
+     */
     public AnimatorApi(FsmRegistries registries) {
         this(registries, null);
     }
 
-    /** Engine-aware ctor used by {@code FsmApiRegistration} (the supplier receives the engine). */
+    /**
+     * Creates an engine-aware API backed by the global registries.
+     *
+     * @param engine owning script engine
+     */
     public AnimatorApi(ScriptEngine engine) {
         this(FsmRegistries.GLOBAL, engine);
     }
 
+    /**
+     * Creates an API with explicit registry and engine ownership.
+     *
+     * @param registries FSM registries, or {@code null} to use the global registries
+     * @param engine owning script engine, or {@code null} for Java-host callers
+     */
     public AnimatorApi(@Nullable FsmRegistries registries, @Nullable ScriptEngine engine) {
         this.machines = registries.machines();
         this.stateVars = registries.vars();
@@ -86,6 +102,13 @@ public final class AnimatorApi {
 
     //region typed value store
 
+    /**
+     * Reads one typed state variable.
+     *
+     * @param handle scripting machine handle
+     * @param varId full variable id or short name
+     * @return boxed value, or {@code null} when the handle or variable is unknown
+     */
     @Api
     public Object get(int handle, String varId) {
         StateMachine<?> m = machine(handle);
@@ -99,6 +122,13 @@ public final class AnimatorApi {
         return StateValueCoercer.box(readValue(m.vars(), var));
     }
 
+    /**
+     * Tests whether one variable has an explicitly stored value.
+     *
+     * @param handle scripting machine handle
+     * @param varId full variable id or short name
+     * @return whether the variable exists and has a value
+     */
     @Api
     public boolean has(int handle, String varId) {
         StateMachine<?> m = machine(handle);
@@ -109,6 +139,13 @@ public final class AnimatorApi {
         return var != null && m.vars().has(var);
     }
 
+    /**
+     * Writes one typed state variable after coercion and validation.
+     *
+     * @param handle scripting machine handle
+     * @param varId full variable id or short name
+     * @param value value to coerce and store
+     */
     @Api
     public void set(int handle, String varId, Object value) {
         StateMachine<?> m = machine(handle);
@@ -136,7 +173,12 @@ public final class AnimatorApi {
         writeValue(m.mutableVars(), var, coerced);
     }
 
-    /** The ids of every var with an explicitly-set value on this machine (defaults are not listed). */
+    /**
+     * Returns ids of variables with explicitly stored values. Defaults are omitted.
+     *
+     * @param handle scripting machine handle
+     * @return variable ids, or an empty array for an unknown handle
+     */
     @Api
     public String[] listVars(int handle) {
         StateMachine<?> m = machine(handle);
@@ -156,6 +198,9 @@ public final class AnimatorApi {
      * The ids of every var <b>declared</b> by this machine's definition (inline + referenced, including
      * unset ones with only a default) — the discoverable set, as opposed to {@link #listVars} which only
      * lists vars with an explicitly-set value. Lets a script enumerate a machine's vars without guessing ids.
+     *
+     * @param handle scripting machine handle
+     * @return all declared variable ids
      */
     @Api
     public String[] declaredVars(int handle) {
@@ -176,6 +221,8 @@ public final class AnimatorApi {
      * Release a scripting handle and its machine (multi-instance: other handles stay live). Also drops the
      * handle from auto-tick and tears down its {@code onTick} callback if one was registered. Inert for an
      * unknown/already-released handle. Host-owned machines are not registered here and are unaffected.
+     *
+     * @param handle scripting machine handle
      */
     @Api
     public void dispose(int handle) {
@@ -190,6 +237,9 @@ public final class AnimatorApi {
      * "every author hand-rolls {@code timer.setInterval(() => Animator.tick(h), 50)}" friction: the machine
      * is advanced on the owning script thread each server tick. Inert for an invalid handle or an API
      * instance without an engine (Java host callers should tick manually).
+     *
+     * @param handle scripting machine handle
+     * @param on whether automatic ticking should be enabled
      */
     @Api
     public void autoTick(int handle, boolean on) {
@@ -205,6 +255,9 @@ public final class AnimatorApi {
      * Auto-advance the machine each tick AND invoke {@code callback} (a no-arg JS function) after each
      * advance — the script-side hook for "react to the tick". Use the {@link AnimatorApi} read methods
      * inside the callback to inspect state. Replaces any prior onTick callback for the handle.
+     *
+     * @param handle scripting machine handle
+     * @param callback no-argument callback invoked after each tick
      */
     @Api
     public void onTick(int handle, ScriptFunction callback) {
@@ -221,6 +274,9 @@ public final class AnimatorApi {
      * machine's active state changes (a state switch or cross-fade starts/stops — detected via the version
      * bump). The efficient alternative to polling {@link #getState} every tick. Uses the {@link AnimatorApi}
      * read methods inside the callback to inspect the new state.
+     *
+     * @param handle scripting machine handle
+     * @param callback no-argument callback invoked after state changes
      */
     @Api
     public void onStateChanged(int handle, ScriptFunction callback) {
@@ -232,7 +288,12 @@ public final class AnimatorApi {
         tickHub.setOnStateChanged(handle, callback);
     }
 
-    /** The built-in type token of {@code varId} ({@code "bool"/"int"/"float"/...}), or {@code ""} if unknown. */
+    /**
+     * Returns the built-in type token of a variable.
+     *
+     * @param varId full variable id
+     * @return type token, or an empty string when unknown
+     */
     @Api
     public String varType(String varId) {
         StateVar<?> var = stateVars.resolve(varId);
@@ -247,6 +308,13 @@ public final class AnimatorApi {
 
     //region structural reads (typed, named — no path strings)
 
+    /**
+     * Returns the active state id for a layer.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @return active state id, or an empty string when unavailable
+     */
     @Api
     public String getState(int handle, String layerId) {
         StateMachine<?> m = machine(handle);
@@ -257,18 +325,39 @@ public final class AnimatorApi {
         return id == null ? "" : id;
     }
 
+    /**
+     * Returns elapsed ticks for a layer.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @return elapsed ticks, or zero when unavailable
+     */
     @Api
     public int getStateElapsed(int handle, String layerId) {
         StateMachine<?> m = machine(handle);
         return m == null ? 0 : m.layerElapsedTicks(layerId);
     }
 
+    /**
+     * Returns the active state's duration for a layer.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @return duration in ticks, or {@code -1} when unavailable
+     */
     @Api
     public int getStateDuration(int handle, String layerId) {
         StateMachine<?> m = machine(handle);
         return m == null ? -1 : m.layerDurationTicks(layerId);
     }
 
+    /**
+     * Returns the layer blend mode token.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @return serialized blend mode, or an empty string when unavailable
+     */
     @Api
     public String getLayerMode(int handle, String layerId) {
         StateMachine<?> m = machine(handle);
@@ -279,12 +368,26 @@ public final class AnimatorApi {
         return mode == null ? "" : mode.serialName();
     }
 
+    /**
+     * Returns the current layer weight.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @return layer weight, or zero when unavailable
+     */
     @Api
     public double getLayerWeight(int handle, String layerId) {
         StateMachine<?> m = machine(handle);
         return m == null ? 0.0 : m.layerWeight(layerId);
     }
 
+    /**
+     * Tests whether a layer is locked.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @return whether the layer is locked
+     */
     @Api
     public boolean isLayerLocked(int handle, String layerId) {
         StateMachine<?> m = machine(handle);
@@ -295,6 +398,9 @@ public final class AnimatorApi {
      * Total tick count the machine has been advanced. Returns {@code double} (not {@code long}) so it
      * arrives in JS as a plain Number — a {@code long} would become a JS BigInt, which breaks arithmetic
      * and {@code JSON.stringify}. The value is exact well beyond 2^53 ticks (~14 million years at 20 tps).
+     *
+     * @param handle scripting machine handle
+     * @return tick count as a JavaScript-safe number
      */
     @Api
     public double getTick(int handle) {
@@ -302,6 +408,12 @@ public final class AnimatorApi {
         return m == null ? 0.0 : m.tickCount();
     }
 
+    /**
+     * Returns the machine version.
+     *
+     * @param handle scripting machine handle
+     * @return machine version, or zero when unavailable
+     */
     @Api
     public int getVersion(int handle) {
         StateMachine<?> m = machine(handle);
@@ -312,7 +424,12 @@ public final class AnimatorApi {
 
     //region triggers / imperative
 
-    /** Fire a tick-scoped trigger (an ephemeral boolean var) by full id or short name. */
+    /**
+     * Fires a tick-scoped trigger by full id or short name.
+     *
+     * @param handle scripting machine handle
+     * @param triggerVarId trigger variable id
+     */
     @Api
     public void trigger(int handle, String triggerVarId) {
         StateMachine<?> m = machine(handle);
@@ -325,7 +442,13 @@ public final class AnimatorApi {
         }
     }
 
-    /** Whether the tick-scoped trigger {@code triggerVarId} is set this tick. */
+    /**
+     * Tests whether a tick-scoped trigger is set this tick.
+     *
+     * @param handle scripting machine handle
+     * @param triggerVarId trigger variable id
+     * @return whether the trigger is set
+     */
     @Api
     public boolean isTriggered(int handle, String triggerVarId) {
         StateMachine<?> m = machine(handle);
@@ -336,6 +459,13 @@ public final class AnimatorApi {
         return trigger != null && m.isTriggered(trigger);
     }
 
+    /**
+     * Requests a layer state transition.
+     *
+     * @param handle scripting machine handle
+     * @param layerId layer id
+     * @param stateId target state id
+     */
     @Api
     public void goTo(int handle, String layerId, String stateId) {
         StateMachine<?> m = machine(handle);
@@ -346,6 +476,8 @@ public final class AnimatorApi {
 
     /**
      * Advance the machine bound to {@code handle} by one tick (1/20s). Inert for invalid handles.
+     *
+     * @param handle scripting machine handle
      */
     @Api
     public void tick(int handle) {
@@ -359,6 +491,9 @@ public final class AnimatorApi {
      * Advance the machine bound to {@code handle} by {@code dt} seconds. Takes {@code double} (not
      * {@code float}) so JS numbers — which the bridge always delivers as Integer/Double — match without
      * an "Illegal invocation". The value is narrowed to float for the engine-internal tick.
+     *
+     * @param handle scripting machine handle
+     * @param dt elapsed seconds
      */
     @Api
     public void tick(int handle, double dt) {

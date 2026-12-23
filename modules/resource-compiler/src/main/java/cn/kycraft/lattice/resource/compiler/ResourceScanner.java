@@ -21,8 +21,20 @@ import java.util.concurrent.ForkJoinTask;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/** Scans module roots and groups source files by their compiled target path. */
 public class ResourceScanner {
+    /** Creates a resource scanner utility holder. */
+    public ResourceScanner() {}
 
+    /**
+     * Scans module roots concurrently.
+     *
+     * @param moduleRoots module directories containing category folders
+     * @param modId namespace assigned to each discovered resource
+     * @return resources grouped by target path
+     * @throws ExecutionException when a module scan fails
+     * @throws InterruptedException when the calling thread is interrupted
+     */
     public static Map<Path, Set<SourceResource>> scan(Set<Path> moduleRoots, String modId)
             throws ExecutionException, InterruptedException {
         ForkJoinPool pool = ForkJoinPool.commonPool();

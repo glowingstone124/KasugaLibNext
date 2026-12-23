@@ -151,6 +151,7 @@ public final class ReloadOrchestrator implements ScopedResourceManagerConsumer, 
         }
     }
 
+    /** Registers this orchestrator as a resource-system consumer. */
     @PostConstruct
     public void init() {
         resourceSystem.registerConsumer(this);

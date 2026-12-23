@@ -5,7 +5,12 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-/** Logical render target used to declare graph resource access. */
+/**
+ * Logical render target used to declare graph resource access.
+ *
+ * @param kind target kind
+ * @param id managed target id, or {@code null} for the main target
+ */
 public record PostProcessGraphTarget(Kind kind, @Nullable ResourceLocation id) {
     private static final PostProcessGraphTarget MAIN = new PostProcessGraphTarget(Kind.MAIN, null);
 

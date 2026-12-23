@@ -18,7 +18,12 @@ import java.util.HashMap;
 import static cn.kycraft.lattice.rendering.models.mc.util.Direction.DOWN;
 import static cn.kycraft.lattice.rendering.models.mc.util.Direction.UP;
 
+/** Processes the directional UV rectangle of one Bedrock cube face. */
 public class BEDirectionalLayerProcessor extends Processor<JsonObject> {
+
+    /** Creates a directional UV processor. */
+    public BEDirectionalLayerProcessor() {
+    }
     @Override
     public void process(JsonObject input, Context context) {
         Input definition = ModelJson.GSON.fromJson(input, Input.class);

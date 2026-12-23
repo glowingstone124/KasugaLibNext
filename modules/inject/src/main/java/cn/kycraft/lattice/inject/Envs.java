@@ -7,6 +7,9 @@ import net.neoforged.fml.loading.FMLLoader;
  */
 public class Envs {
 
+    /** Creates an environment-query utility. */
+    public Envs() {}
+
     /**
      * Dev means the environment in IDEs like IDEA, Eclipse and so on.
      * @return is we are in dev environment?

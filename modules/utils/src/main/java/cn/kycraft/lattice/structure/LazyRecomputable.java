@@ -17,12 +17,22 @@ public class LazyRecomputable<T> {
     private T cachedValue;
     private boolean isCached;
 
-    /** Creates a lazy cache backed by {@code supplier}. */
+    /**
+     * Creates a lazy cache backed by {@code supplier}.
+     *
+     * @param supplier computes the value after the cache is empty
+     */
     public LazyRecomputable(Supplier<T> supplier) {
         this.supplier = supplier;
     }
 
-    /** Creates a lazy cache backed by {@code supplier}. */
+    /**
+     * Creates a lazy cache backed by {@code supplier}.
+     *
+     * @param <T> the cached value type
+     * @param supplier computes the value after the cache is empty
+     * @return a new lazy cache
+     */
     public static <T> LazyRecomputable<T> of(Supplier<T> supplier){
         return new LazyRecomputable<>(supplier);
     }
@@ -33,7 +43,11 @@ public class LazyRecomputable<T> {
         this.cachedValue = null;
     }
 
-    /** Returns the cached value, computing it on first access or after invalidation. */
+    /**
+     * Returns the cached value, computing it on first access or after invalidation.
+     *
+     * @return the cached or newly computed value
+     */
     public T get(){
         if(!isCached){
             this.cachedValue = supplier.get();
@@ -42,20 +56,42 @@ public class LazyRecomputable<T> {
         return this.cachedValue;
     }
 
-    /** Creates a cache that clears itself whenever {@code predict} returns false. */
+    /**
+     * Creates a cache that clears itself whenever {@code predict} returns false.
+     *
+     * @param <T> the cached value type
+     * @param supplier computes the value after the cache is empty
+     * @param predict reports whether the current cached value remains valid
+     * @return a validity-aware lazy cache
+     */
     public static <T> PredictableLazyRecomputable<T> predictable(Supplier<T> supplier, Supplier<Boolean> predict){
         return new PredictableLazyRecomputable<>(supplier,predict);
     }
 
-    /** Lazy cache whose validity is checked by a caller-supplied predicate. */
+    /**
+     * Lazy cache whose validity is checked by a caller-supplied predicate.
+     *
+     * @param <T> the cached value type
+     */
     public static class PredictableLazyRecomputable<T> extends LazyRecomputable<T>{
         private final Supplier<Boolean> predict;
 
+        /**
+         * Creates a validity-aware lazy cache.
+         *
+         * @param supplier computes the value after the cache is empty
+         * @param predict reports whether the current cached value remains valid
+         */
         public PredictableLazyRecomputable(Supplier<T> supplier, Supplier<Boolean> predict) {
             super(supplier);
             this.predict = predict;
         }
 
+        /**
+         * Returns the value after checking the validity predicate.
+         *
+         * @return the cached or newly computed value
+         */
         @Override
         public T get() {
             if(!predict.get())

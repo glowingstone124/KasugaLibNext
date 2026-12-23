@@ -12,8 +12,14 @@ import java.io.*;
 import java.util.Locale;
 import java.util.Optional;
 
+/** Texture source that encodes buffered images as PNG input streams. */
 public class BufferedImageTextureSource extends TextureSource<Pair> {
 
+    /**
+     * Creates a buffered-image texture source.
+     *
+     * @param name source registry name
+     */
     public BufferedImageTextureSource(String name) {
         super(name);
     }

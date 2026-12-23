@@ -15,8 +15,25 @@ import cn.kycraft.lattice.scripting.ScriptException;
  */
 @FunctionalInterface
 public interface RequireResolver {
+    /**
+     * Resolves a module requested from a source path.
+     *
+     * @param moduleName module name as written by the script
+     * @param fromSourcePath source path making the request
+     * @return loaded module handle, or {@code null} when not found
+     * @throws ScriptException if resolution or loading fails
+     */
     ScriptModuleHandle resolve(String moduleName, String fromSourcePath) throws ScriptException;
 
+    /**
+     * Resolves a module with an explicit owning package.
+     *
+     * @param moduleName module name as written by the script
+     * @param fromSourcePath source path making the request
+     * @param owner owning package, or {@code null} when unknown
+     * @return loaded module handle, or {@code null} when not found
+     * @throws ScriptException if resolution or loading fails
+     */
     default ScriptModuleHandle resolve(String moduleName, String fromSourcePath, ResolvedPackage owner)
             throws ScriptException {
         return resolve(moduleName, fromSourcePath);

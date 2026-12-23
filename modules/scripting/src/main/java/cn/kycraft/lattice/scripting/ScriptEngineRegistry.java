@@ -10,6 +10,12 @@ import java.util.function.Supplier;
 @Singleton()
 public class ScriptEngineRegistry {
 
+    /**
+     * Engine identifier paired with its language selection priority.
+     *
+     * @param name registered engine identifier
+     * @param priority language selection priority
+     */
     protected record EngineNameWithPriority(ResourceLocation name, int priority) implements Comparable<EngineNameWithPriority> {
         @Override
         public int compareTo(EngineNameWithPriority o) {
@@ -28,9 +34,15 @@ public class ScriptEngineRegistry {
             ResourceLocation engineName
     ) { }
 
+    /** Engines indexed by registered identifier. */
     protected Map<ResourceLocation, ScriptEngineType<?>> scriptEngines = new HashMap<>();
 
+    /** Engine identifiers grouped by supported language name. */
     protected Map<String, PriorityQueue<EngineNameWithPriority>> engineLanguages = new HashMap<>();
+
+    /** Creates an empty engine registry. */
+    public ScriptEngineRegistry() {
+    }
 
     /**
      * Resolves an engine by registered id or language name.

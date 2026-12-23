@@ -30,6 +30,7 @@ import org.joml.Matrix4fStack;
 import java.util.List;
 import java.util.Map;
 
+/** Client-side renderer for a script world mesh. */
 public final class ScriptWorldMeshClient implements ScriptWorldMesh.Mesh {
     private final Level level = ScriptGameClient.level();
     private final RenderPipelineScope scope;
@@ -40,6 +41,12 @@ public final class ScriptWorldMeshClient implements ScriptWorldMesh.Mesh {
     private long frames;
     private boolean enabled = true;
 
+    /**
+     * Creates a client renderer for a validated mesh definition.
+     *
+     * @param id the render pipeline identifier
+     * @param definition the mesh definition
+     */
     public ScriptWorldMeshClient(ResourceLocation id, ScriptWorldMesh.Definition definition) {
         vertices = definition.vertices();
         textured = definition.texture() != null;

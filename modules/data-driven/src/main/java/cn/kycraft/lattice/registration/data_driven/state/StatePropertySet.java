@@ -27,7 +27,9 @@ import java.util.regex.Pattern;
 
 /** Immutable, validated properties and their defaults for one block. */
 public final class StatePropertySet {
+    /** Maximum number of values permitted for one property. */
     public static final int MAX_VALUES_PER_PROPERTY = 64;
+    /** Maximum product of property value counts for one block. */
     public static final int MAX_STATES = 4096;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_]+");
     private static final Pattern VANILLA_FIELD = Pattern.compile("[A-Z0-9_]+");
@@ -39,16 +41,30 @@ public final class StatePropertySet {
         this.entries = List.copyOf(entries);
     }
 
+    /**
+     * Returns the shared empty property set.
+     *
+     * @return empty property set
+     */
     public static StatePropertySet empty() {
         return EMPTY;
     }
 
-    /** Build the same kind of property set as a {@code state_properties} JSON object. */
+    /**
+     * Builds the same kind of property set as a {@code state_properties} JSON object.
+     *
+     * @return mutable property-set builder
+     */
     public static Builder builder() {
         return new Builder();
     }
 
-    /** Parse a block's {@code state_properties} object; invalid declarations fail the whole block. */
+    /**
+     * Parses a block's {@code state_properties} object. Invalid declarations fail the whole block.
+     *
+     * @param json state-properties JSON object
+     * @return validated immutable property set
+     */
     public static StatePropertySet parse(JsonElement json) {
         if (json == null || !json.isJsonObject()) {
             throw new IllegalArgumentException("state_properties must be an object");
@@ -189,6 +205,11 @@ public final class StatePropertySet {
         return new IllegalArgumentException("state property '" + name + "': " + message);
     }
 
+    /**
+     * Returns the declared Minecraft properties in declaration order.
+     *
+     * @return immutable property list
+     */
     public List<Property<?>> properties() {
         return entries.stream().<Property<?>>map(Entry::property).toList();
     }
@@ -215,17 +236,40 @@ public final class StatePropertySet {
 
         private Builder() {}
 
+        /**
+         * Adds a boolean property.
+         *
+         * @param name property name
+         * @param defaultValue default property value
+         * @return this builder
+         */
         public Builder booleanProperty(String name, boolean defaultValue) {
             requireName(name);
             return add(BooleanProperty.create(name), defaultValue);
         }
 
+        /**
+         * Adds an integer property with an inclusive range.
+         *
+         * @param name property name
+         * @param min minimum value
+         * @param max maximum value
+         * @param defaultValue default property value
+         * @return this builder
+         */
         public Builder integerProperty(String name, int min, int max, int defaultValue) {
             requireName(name);
             return addEntry(integerEntry(name, min, max, defaultValue));
         }
 
-        /** Add a finite string-valued property, analogous to JSON's {@code enum} type. */
+        /**
+         * Adds a finite string-valued property, analogous to JSON's {@code enum} type.
+         *
+         * @param name property name
+         * @param values allowed serialized values
+         * @param defaultValue default serialized value
+         * @return this builder
+         */
         public Builder stringProperty(String name, List<String> values, String defaultValue) {
             requireName(name);
             Objects.requireNonNull(values, "values");
@@ -238,7 +282,14 @@ public final class StatePropertySet {
             return add(new StringStateProperty(name, values), defaultValue);
         }
 
-        /** Add an existing Minecraft property, retaining its exact instance. */
+        /**
+         * Adds an existing Minecraft property, retaining its exact instance.
+         *
+         * @param property property instance
+         * @param defaultValue default property value
+         * @param <T> comparable property value type
+         * @return this builder
+         */
         public <T extends Comparable<T>> Builder add(Property<T> property, T defaultValue) {
             Objects.requireNonNull(property, "property");
             return addEntry(new Entry<>(property, defaultValue));
@@ -279,6 +330,11 @@ public final class StatePropertySet {
             }
         }
 
+        /**
+         * Builds an immutable property set.
+         *
+         * @return immutable property set, or the shared empty set
+         */
         public StatePropertySet build() {
             return entries.isEmpty() ? EMPTY : new StatePropertySet(new ArrayList<>(entries.values()));
         }

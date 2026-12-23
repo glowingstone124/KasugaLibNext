@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
 
+/** Script handle for a Create track block. */
 public final class ScriptCreateTrack implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation dimension;
@@ -24,12 +25,32 @@ public final class ScriptCreateTrack implements ReusableScriptHandle {
         this.pos = pos;
     }
 
+    /**
+     * Returns the block handle for the track position.
+     *
+     * @return track block handle
+     */
     @Api public ScriptBlock block() { return game.blocks().at(dimension.toString(), pos.getX(), pos.getY(), pos.getZ()); }
 
+    /**
+     * Reads track data.
+     *
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction done) throws ScriptException {
         inspect(null, done);
     }
 
+    /**
+     * Reads track data while specifying a look direction.
+     *
+     * @param dx direction X component
+     * @param dy direction Y component
+     * @param dz direction Z component
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void align(Number dx, Number dy, Number dz, ScriptFunction done) throws ScriptException {
         Vec3 direction = GameData.vector(dx, dy, dz);
         double length = direction.length();
@@ -37,6 +58,17 @@ public final class ScriptCreateTrack implements ReusableScriptHandle {
         inspect(direction.scale(1 / length), done);
     }
 
+    /**
+     * Connects this track to another block.
+     *
+     * @param x target block X coordinate
+     * @param y target block Y coordinate
+     * @param z target block Z coordinate
+     * @param player player UUID
+     * @param extend whether the track may extend
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void connect(int x, int y, int z, String player, boolean extend, ScriptFunction done) throws ScriptException {
         BlockPos to = new BlockPos(x, y, z);
         UUID actor = UUID.fromString(player);
@@ -48,6 +80,16 @@ public final class ScriptCreateTrack implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Disconnects this track from another block.
+     *
+     * @param x target block X coordinate
+     * @param y target block Y coordinate
+     * @param z target block Z coordinate
+     * @param drop whether items should be dropped
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void disconnect(int x, int y, int z, boolean drop, ScriptFunction done) throws ScriptException {
         BlockPos to = new BlockPos(x, y, z);
         game.call(done, () -> game.create().provider().disconnectTrack(endpoints(to), pos, to, drop));

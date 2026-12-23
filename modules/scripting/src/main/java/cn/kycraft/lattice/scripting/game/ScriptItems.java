@@ -27,6 +27,12 @@ public final class ScriptItems implements ReusableScriptHandle {
 
     ScriptItems(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns a handle for an item type.
+     *
+     * @param id the item resource location
+     * @return the item handle
+     */
     @Api
     public ScriptItem type(String id) {
         game.requireOwner();
@@ -34,26 +40,65 @@ public final class ScriptItems implements ReusableScriptHandle {
         return items.get(GameData.id(id), key -> new ScriptItem(game, key));
     }
 
+    /**
+     * Returns a handle for a player's inventory slot.
+     *
+     * @param player the player UUID
+     * @param slot the zero-based slot index
+     * @return the item-slot handle
+     */
     @Api
     public ScriptItemSlot slot(String player, int slot) {
         return playerInventory(player).slot(slot);
     }
 
+    /**
+     * Reports a player's inventory to a callback.
+     *
+     * @param player the player UUID
+     * @param callback the callback receiving the inventory snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void inventory(String player, ScriptFunction callback) throws ScriptException {
         playerInventory(player).get(callback);
     }
 
+    /**
+     * Returns a handle for a player's inventory.
+     *
+     * @param player the player UUID
+     * @return the player inventory handle
+     */
     @Api
     public ScriptInventory playerInventory(String player) {
         return inventory(new ScriptInventory.PlayerAddress(UUID.fromString(player)));
     }
 
+    /**
+     * Returns an unsided block inventory handle.
+     *
+     * @param dimension the dimension resource location
+     * @param x the block X coordinate
+     * @param y the block Y coordinate
+     * @param z the block Z coordinate
+     * @return the block inventory handle
+     */
     @Api
     public ScriptInventory blockInventory(String dimension, int x, int y, int z) {
         return blockInventory(GameData.id(dimension), new BlockPos(x, y, z), null);
     }
 
+    /**
+     * Returns a sided block inventory handle.
+     *
+     * @param dimension the dimension resource location
+     * @param x the block X coordinate
+     * @param y the block Y coordinate
+     * @param z the block Z coordinate
+     * @param side the capability side name
+     * @return the block inventory handle
+     */
     @Api
     public ScriptInventory blockInventory(String dimension, int x, int y, int z, String side) {
         return blockInventory(GameData.id(dimension), new BlockPos(x, y, z), side(side));
@@ -63,11 +108,26 @@ public final class ScriptItems implements ReusableScriptHandle {
         return inventory(new ScriptInventory.BlockAddress(dimension, position.immutable(), side));
     }
 
+    /**
+     * Returns an unsided entity inventory handle.
+     *
+     * @param dimension the dimension resource location
+     * @param entity the entity UUID
+     * @return the entity inventory handle
+     */
     @Api
     public ScriptInventory entityInventory(String dimension, String entity) {
         return entityInventory(GameData.id(dimension), UUID.fromString(entity), null);
     }
 
+    /**
+     * Returns a sided entity inventory handle.
+     *
+     * @param dimension the dimension resource location
+     * @param entity the entity UUID
+     * @param side the capability side name
+     * @return the entity inventory handle
+     */
     @Api
     public ScriptInventory entityInventory(String dimension, String entity, String side) {
         return entityInventory(GameData.id(dimension), UUID.fromString(entity), side(side));
@@ -89,6 +149,13 @@ public final class ScriptItems implements ReusableScriptHandle {
         return slots.get(new SlotAddress(inventory.address, index), ignored -> new ScriptItemSlot(inventory, index));
     }
 
+    /**
+     * Reports the currently open menu for a player.
+     *
+     * @param player the player UUID
+     * @param callback the callback receiving the menu snapshot or {@code null}
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void menu(String player, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(player);
@@ -99,6 +166,13 @@ public final class ScriptItems implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Closes the currently open non-inventory menu for a player.
+     *
+     * @param player the player UUID
+     * @param callback the callback receiving whether a menu was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void closeMenu(String player, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(player);
@@ -139,16 +213,43 @@ public final class ScriptItems implements ReusableScriptHandle {
         return side;
     }
 
+    /**
+     * Registers an item event listener.
+     *
+     * @param id the item resource location
+     * @param event the item event name
+     * @param callback the listener callback
+     * @return the listener subscription ID
+     * @throws ScriptException if the callback cannot be registered
+     */
     @Api
     public int on(String id, String event, ScriptFunction callback) throws ScriptException {
         return game.events().on("item." + event, id, callback);
     }
 
+    /**
+     * Registers an item event interceptor.
+     *
+     * @param id the item resource location
+     * @param event the item event name
+     * @param callback the interceptor callback
+     * @return the interceptor subscription ID
+     * @throws ScriptException if the callback cannot be registered
+     */
     @Api
     public int intercept(String id, String event, ScriptFunction callback) throws ScriptException {
         return game.events().intercept("item." + event, id, callback);
     }
 
+    /**
+     * Registers a behavior callback for a script item.
+     *
+     * @param id the item resource location
+     * @param hook the behavior hook name
+     * @param callback the behavior callback
+     * @return the behavior subscription ID
+     * @throws ScriptException if the callback cannot be registered
+     */
     @Api
     public int behavior(String id, String hook, ScriptFunction callback) throws ScriptException {
         return game.behavior(ScriptContentKind.ITEM, id, hook, callback);

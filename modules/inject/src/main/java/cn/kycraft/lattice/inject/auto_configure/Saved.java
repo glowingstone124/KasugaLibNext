@@ -22,7 +22,11 @@ import java.util.Map;
  * @param <T> the saved-data type
  */
 public interface Saved<T extends SavedData> {
-    /** Runtime handle that binds a saved-data factory to the current server lifecycle. */
+    /**
+     * Runtime handle that binds a saved-data factory to the current server lifecycle.
+     *
+     * @param <T> saved-data type
+     */
     public class Impl<T extends SavedData> implements Saved<T> {
         private final SavedData.Factory<T> factory;
         private MinecraftServer server;
@@ -30,6 +34,12 @@ public interface Saved<T extends SavedData> {
 
         private Map<ResourceKey<Level>, T> dataMap = new HashMap<>();
 
+        /**
+         * Creates a lifecycle-bound saved-data handle.
+         *
+         * @param name persistent saved-data name
+         * @param factory factory for creating and loading the saved data
+         */
         public Impl(String name, SavedData.Factory<T> factory) {
             this.name = name;
             this.factory = factory;
@@ -56,7 +66,11 @@ public interface Saved<T extends SavedData> {
         }
 
 
-        /** Binds this handle to a server instance. */
+        /**
+         * Binds this handle to a server instance.
+         *
+         * @param server active server instance
+         */
         public void onLoad(MinecraftServer server) {
             onUnload();
             this.server = server;
@@ -68,12 +82,20 @@ public interface Saved<T extends SavedData> {
             this.dataMap.clear();
         }
 
-        /** Binds this handle when the server finishes starting. */
+        /**
+         * Binds this handle when the server finishes starting.
+         *
+         * @param startedEvent server-start event containing the active server
+         */
         public void onServerStart(ServerStartedEvent startedEvent) {
             this.onLoad(startedEvent.getServer());
         }
 
-        /** Clears cached stores when the server stops. */
+        /**
+         * Clears cached stores when the server stops.
+         *
+         * @param event server-stopping event
+         */
         public void onServerStop(ServerStoppingEvent event) {
             this.onUnload();
         }
@@ -85,11 +107,25 @@ public interface Saved<T extends SavedData> {
         }
     }
 
+    /**
+     * Returns the overworld store.
+     *
+     * @return the overworld saved-data instance
+     */
     T get();
 
-    /** Returns the store for one dimension. */
+    /**
+     * Returns the store for one dimension.
+     *
+     * @param levelResourceKey target dimension key
+     * @return the dimension's saved-data instance
+     */
     T get(ResourceKey<Level> levelResourceKey);
 
-    /** Binds this handle to the running server. */
+    /**
+     * Binds this handle to the running server.
+     *
+     * @param server active server instance
+     */
     public void onLoad(MinecraftServer server);
 }

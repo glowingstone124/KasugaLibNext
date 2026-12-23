@@ -37,7 +37,11 @@ public final class ClientEffectRuntime {
         PIPELINES.remove(pipeline);
     }
 
-    /** Stable diagnostics snapshot for GUIs and tooling. */
+    /**
+     * Returns a stable diagnostics snapshot for GUIs and tooling.
+     *
+     * @return active effect pipeline snapshots
+     */
     public static List<EffectPipelineSnapshot> snapshot() {
         return PIPELINES.stream()
                 .map(pipeline -> new EffectPipelineSnapshot(
@@ -48,6 +52,11 @@ public final class ClientEffectRuntime {
                 .toList();
     }
 
+    /**
+     * Advances active effect pipelines after a client tick.
+     *
+     * @param event client tick event
+     */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -61,6 +70,17 @@ public final class ClientEffectRuntime {
         PIPELINES.forEach(pipeline -> pipeline.tick(level));
     }
 
+    /**
+     * Immutable diagnostics view of one effect pipeline.
+     *
+     * @param owner owner namespace of the effect pipeline
+     * @param id effect pipeline identifier
+     * @param descriptor render-pipeline descriptor
+     * @param effectType effect implementation name
+     * @param activeCount number of active effects
+     * @param visibleCount number of effects visible during the last render
+     * @param lastRenderNanos duration of the last render in nanoseconds
+     */
     public record EffectPipelineSnapshot(
             net.minecraft.resources.ResourceLocation owner,
             net.minecraft.resources.ResourceLocation id,

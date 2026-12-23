@@ -18,6 +18,13 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+/**
+ * OpenGL context used when vertex skinning is performed on the CPU.
+ *
+ * <p>The context prepares the render state and vertex buffer needed by the
+ * CPU-skinned draw path. GPU dispatch is intentionally not required for this
+ * implementation.</p>
+ */
 public class CpuSkinningContext implements GLContext {
 
     private boolean previousRasterizerDiscard;
@@ -29,6 +36,12 @@ public class CpuSkinningContext implements GLContext {
     @Nullable
     private final Consumer<ShaderInstance> beforeShaderApply;
 
+    /**
+     * Creates a CPU skinning context.
+     *
+     * @param bufferSupplier supplies the vertex buffer used by the draw path
+     * @param beforeShaderApply optional callback invoked before shader uniforms are applied
+     */
     public CpuSkinningContext(@NotNull Supplier<VertexBuffer> bufferSupplier,
                               @Nullable Consumer<ShaderInstance> beforeShaderApply) {
         this.bufferSupplier = bufferSupplier;
@@ -80,6 +93,6 @@ public class CpuSkinningContext implements GLContext {
 
     @Override
     public void dispatchSkinning(int numVertices) {
-        // do nothing.
+        // CPU skinning has already completed before this context is entered.
     }
 }

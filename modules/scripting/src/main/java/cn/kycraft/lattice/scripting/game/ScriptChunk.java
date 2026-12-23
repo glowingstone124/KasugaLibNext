@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
 
+/** Script handle for a world chunk and its loading lease. */
 public final class ScriptChunk implements ReusableScriptHandle {
     private static final TicketType<UUID> TICKET = TicketType.create("lattice_script_chunk", UUID::compareTo);
     private final ScriptGame game;
@@ -26,15 +27,43 @@ public final class ScriptChunk implements ReusableScriptHandle {
         this.position = position;
     }
 
+    /**
+     * Returns the chunk dimension.
+     *
+     * @return dimension resource id
+     */
     @Api public String dimension() { return dimension.toString(); }
+    /**
+     * Returns the chunk X coordinate.
+     *
+     * @return chunk X coordinate
+     */
     @Api public int x() { return position.x; }
+    /**
+     * Returns the chunk Z coordinate.
+     *
+     * @return chunk Z coordinate
+     */
     @Api public int z() { return position.z; }
 
+    /**
+     * Reads the chunk snapshot.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> ScriptWorld.chunkSnapshot(game.runtime.level(dimension), position.x, position.z));
     }
 
+    /**
+     * Pins the chunk with a loading ticket.
+     *
+     * @param mode ticket mode
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void pin(String mode, ScriptFunction callback) throws ScriptException {
         int radius = switch (mode) {
@@ -57,6 +86,12 @@ public final class ScriptChunk implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Releases the active chunk loading ticket.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void release(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {

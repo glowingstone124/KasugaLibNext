@@ -8,7 +8,17 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Bounded MPSC submission ring; its single consumer is exactly the engine's ScriptThread. */
 public final class ScriptSubmissionRing implements AutoCloseable {
-    @FunctionalInterface public interface Invocation { Object invoke(List<Object> arguments) throws Exception; }
+    /** Executes one frozen submission on the owning script thread. */
+    @FunctionalInterface public interface Invocation {
+        /**
+         * Invokes the submission.
+         *
+         * @param arguments frozen submission arguments
+         * @return the invocation result
+         * @throws Exception if the invocation fails
+         */
+        Object invoke(List<Object> arguments) throws Exception;
+    }
     private record Request(ScriptTicket.Submission completion, ScriptContract contract, List<Object> arguments, Invocation invocation) {}
     private final String scopeId;
     private final long generation;
@@ -19,12 +29,29 @@ public final class ScriptSubmissionRing implements AutoCloseable {
     private final Object lifecycle = new Object();
     private volatile boolean closed;
 
+    /**
+     * Creates a bounded submission ring.
+     *
+     * @param scopeId the resource scope identifier
+     * @param generation the resource scope generation
+     * @param owner the only thread allowed to drain the ring
+     * @param capacity the maximum queued request count
+     * @param wakeup action used to wake the owner thread
+     */
     public ScriptSubmissionRing(String scopeId, long generation, Thread owner, int capacity, Runnable wakeup) {
         if (capacity < 1 || capacity > 65536) throw new IllegalArgumentException("Invalid ring capacity");
         this.scopeId = Objects.requireNonNull(scopeId); this.generation = generation;
         this.owner = Objects.requireNonNull(owner); this.wakeup = Objects.requireNonNull(wakeup);
         queue = new ArrayBlockingQueue<>(capacity);
     }
+    /**
+     * Enqueues a script invocation.
+     *
+     * @param contract the argument and result contract
+     * @param arguments invocation arguments
+     * @param invocation the owner-thread invocation
+     * @return the ticket tracking completion
+     */
     public ScriptTicket submit(ScriptContract contract, List<?> arguments, Invocation invocation) {
         ScriptTicket.Submission completion = ScriptTicket.submission(scopeId, generation);
         ScriptTicket ticket = completion.ticket();
@@ -40,8 +67,27 @@ public final class ScriptSubmissionRing implements AutoCloseable {
         wakeup.run();
         return ticket;
     }
+    /**
+     * Tests whether queued requests remain.
+     *
+     * @return whether queued requests remain
+     */
     public boolean hasPending() { return !queue.isEmpty(); }
+
+    /**
+     * Returns the number of requests awaiting completion.
+     *
+     * @return the number of pending requests
+     */
     public int pendingCount() { return pending.size(); }
+
+    /**
+     * Drains queued requests on the owning script thread.
+     *
+     * @param maximumRequests maximum number of requests to process
+     * @param budgetNanos maximum processing time in nanoseconds
+     * @return the number of processed requests
+     */
     public int drain(int maximumRequests, long budgetNanos) {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Only the owning ScriptThread may drain submissions");
         if (maximumRequests < 1 || budgetNanos < 1) throw new IllegalArgumentException("Invalid drain budget");
@@ -63,6 +109,7 @@ public final class ScriptSubmissionRing implements AutoCloseable {
         }
         return processed;
     }
+    /** Cancels queued requests and closes the ring. */
     @Override public void close() {
         List<ScriptTicket.Submission> cancelled;
         synchronized (lifecycle) {

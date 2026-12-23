@@ -13,12 +13,23 @@ import java.util.Optional;
  * @param height block-grid extent on Y
  */
 public record BlockDimensions(int length, int width, int height) {
+    /**
+     * Validates positive block-grid extents.
+     *
+     * @param length block-grid extent on X
+     * @param width block-grid extent on Z
+     * @param height block-grid extent on Y
+     */
     public BlockDimensions {
         if (length <= 0 || width <= 0 || height <= 0)
             throw new IllegalArgumentException("Block dimensions must be positive");
     }
 
-    /** Largest of the three block-grid extents. */
+    /**
+     * Returns the largest of the three block-grid extents.
+     *
+     * @return longest block-grid extent
+     */
     public int longestAxis() {
         return Math.max(length, Math.max(width, height));
     }

@@ -38,6 +38,11 @@ public final class ScriptHost implements ReusableScriptHandle {
         this.source = source;
     }
 
+    /**
+     * Returns host and package metadata visible to the script.
+     *
+     * @return a metadata map
+     */
     @Api public Map<String, Object> info() {
         game.requireOwner();
         Map<String, Object> info = new LinkedHashMap<>();
@@ -51,25 +56,58 @@ public final class ScriptHost implements ReusableScriptHandle {
         return info;
     }
 
+    /**
+     * Looks up an installed mod version.
+     *
+     * @param modId the mod ID
+     * @return the mod version, or {@code null} when the mod is absent
+     */
     @Api public @Nullable String modVersion(String modId) {
         game.requireOwner();
         return ModList.get().getModContainerById(modId).map(mod -> mod.getModInfo().getVersion().toString()).orElse(null);
     }
 
+    /**
+     * Reads the package JSON configuration.
+     *
+     * @return the decoded configuration, or {@code null} when no configuration exists
+     */
     @Api public @Nullable Object config() {
         game.requireOwner();
         return decode(readConfig());
     }
 
+    /**
+     * Merges a JSON patch into the package configuration.
+     *
+     * @param patch the configuration fields to merge
+     * @return the updated decoded configuration
+     * @throws ScriptException if the patch cannot be decoded
+     */
     @Api public Object updateConfig(ScriptValue patch) throws ScriptException {
         return updateConfig(GameData.object(patch));
     }
 
+    /**
+     * Reads a declared NeoForge configuration scope.
+     *
+     * @param scope the NeoForge configuration scope
+     * @param done the callback receiving the configuration snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void nativeConfig(String scope, ScriptFunction done) throws ScriptException {
         ModConfig.Type type = ScriptNativeConfig.type(scope);
         game.call(done, () -> nativeConfig(type).snapshot());
     }
 
+    /**
+     * Updates a declared NeoForge configuration scope.
+     *
+     * @param scope the NeoForge configuration scope
+     * @param patch the configuration fields to merge
+     * @param done the callback receiving the updated configuration
+     * @throws ScriptException if the patch or callback is invalid
+     */
     @Api public void updateNativeConfig(String scope, ScriptValue patch, ScriptFunction done) throws ScriptException {
         ModConfig.Type type = ScriptNativeConfig.type(scope);
         JsonObject changes = GameData.object(patch);

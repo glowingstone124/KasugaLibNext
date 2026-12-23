@@ -191,6 +191,15 @@ public record BbModelDefinition(
         /**
          * Creates a texture with ordinary alpha coverage. All arguments follow the canonical
          * texture constructor, with {@code emissive} defaulting to {@code false}.
+         *
+         * @param index zero-based position in the source textures array
+         * @param id exported texture identifier
+         * @param name exported texture name
+         * @param source exported locator or embedded image data
+         * @param width image width in pixels
+         * @param height image height in pixels
+         * @param uvWidth horizontal UV-canvas span in pixels
+         * @param uvHeight vertical UV-canvas span in pixels
          */
         public Texture(int index, String id, String name, String source, int width, int height,
                        int uvWidth, int uvHeight) {

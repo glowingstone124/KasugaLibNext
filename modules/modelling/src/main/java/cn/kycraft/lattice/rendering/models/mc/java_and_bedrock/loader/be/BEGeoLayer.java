@@ -19,7 +19,12 @@ import org.joml.Vector3f;
 
 import java.util.HashMap;
 
+/** Builds materials, bones, and geometry for one Bedrock geometry description. */
 public class BEGeoLayer extends Layer<JsonObject> {
+
+    /** Creates a Bedrock geometry layer processor. */
+    public BEGeoLayer() {
+    }
 
     @Override
     public void process(JsonObject input, Context context) {

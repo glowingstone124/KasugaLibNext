@@ -55,6 +55,11 @@ public final class ScriptInventory implements ReusableScriptHandle {
         this.address = address;
     }
 
+    /**
+     * Returns the kind of inventory addressed by this handle.
+     *
+     * @return {@code player}, {@code block}, or {@code entity}
+     */
     @Api
     public String kind() {
         return switch (address) {
@@ -64,24 +69,53 @@ public final class ScriptInventory implements ReusableScriptHandle {
         };
     }
 
+    /**
+     * Returns the addressed player UUID when this is a player inventory.
+     *
+     * @return the player UUID, or {@code null} for a non-player inventory
+     */
     @Api
     public @Nullable String player() {
         return address instanceof PlayerAddress player ? player.player().toString() : null;
     }
 
+    /**
+     * Returns a handle for one inventory slot.
+     *
+     * @param index the zero-based slot index
+     * @return the item-slot handle
+     */
     @Api
     public ScriptItemSlot slot(int index) { return game.items().slot(this, index); }
 
+    /**
+     * Reports whether the addressed inventory currently exists.
+     *
+     * @param callback the callback receiving the existence flag
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void exists(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> find() != null);
     }
 
+    /**
+     * Reports the current number of inventory slots.
+     *
+     * @param callback the callback receiving the slot count
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void size(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> access().handler().getSlots());
     }
 
+    /**
+     * Reports snapshots of all inventory slots.
+     *
+     * @param callback the callback receiving the slot snapshots
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -94,6 +128,13 @@ public final class ScriptInventory implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Opens the addressed unsided block inventory for a player.
+     *
+     * @param player the viewer player UUID
+     * @param callback the callback receiving whether the menu opened
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void open(String player, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(player);

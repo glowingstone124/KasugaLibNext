@@ -127,6 +127,10 @@ public final class ScriptContentRegistration {
                                   Map<ResourceLocation, ScriptRegistryEntry.Value> entries) {}
     private final Map<ResourceLocation, NativeRegistry> nativeRegistries = new LinkedHashMap<>();
 
+    /** Creates the process-wide content registration service. */
+    public ScriptContentRegistration() {
+    }
+
     @Inject PackageSystem packages;
     @Inject @Named("modEventBus") IEventBus modBus;
     @Inject @Named("forgeEventBus") IEventBus gameBus;
@@ -563,6 +567,12 @@ public final class ScriptContentRegistration {
         });
     }
 
+    /**
+     * Adds installed script packs to the runtime pack list.
+     *
+     * @param resources existing runtime resources
+     * @return runtime resources including installed script packs
+     */
     public List<ScopedPackResources> runtimePacks(List<ScopedPackResources> resources) {
         if (packs.isEmpty()) return new ArrayList<>(resources);
         List<ScopedPackResources> result = new ArrayList<>();
@@ -577,6 +587,12 @@ public final class ScriptContentRegistration {
         return result;
     }
 
+    /**
+     * Tests whether a package matches the currently installed owner record.
+     *
+     * @param owner package to test
+     * @return whether the package is the installed owner
+     */
     public boolean isOwner(ResolvedPackage owner) {
         String name = owner.info().name();
         if (name == null) return false;
@@ -633,6 +649,12 @@ public final class ScriptContentRegistration {
 
     @Nullable ScriptContentEvents world(MinecraftServer server) { return worlds.get(server); }
 
+    /**
+     * Activates content callbacks for a server runtime.
+     *
+     * @param server server being activated
+     * @param runtime script game runtime
+     */
     public void activate(MinecraftServer server, ScriptGameRuntime runtime) {
         ScriptContentEvents world = world(server);
         if (world != null) {
@@ -641,6 +663,12 @@ public final class ScriptContentRegistration {
         }
     }
 
+    /**
+     * Retires content callbacks from a server runtime.
+     *
+     * @param server server being retired
+     * @param runtime script game runtime
+     */
     public void retire(MinecraftServer server, ScriptGameRuntime runtime) {
         ScriptContentEvents world = world(server);
         if (world != null) world.retire(runtime);

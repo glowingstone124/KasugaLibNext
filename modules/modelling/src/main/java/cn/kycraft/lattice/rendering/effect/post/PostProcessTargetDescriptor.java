@@ -5,7 +5,21 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.Objects;
 import java.util.List;
 
-/** Immutable allocation policy for a reusable post-processing texture target. */
+/**
+ * Immutable allocation policy for a reusable post-processing texture target.
+ *
+ * @param id target id
+ * @param sizeMode whether dimensions are relative to the screen or fixed
+ * @param width width scale or pixel width
+ * @param height height scale or pixel height
+ * @param useDepth whether a depth attachment is allocated
+ * @param filter texture sampling filter
+ * @param clearRed red clear component
+ * @param clearGreen green clear component
+ * @param clearBlue blue clear component
+ * @param clearAlpha alpha clear component
+ * @param colorAttachments color attachment formats
+ */
 public record PostProcessTargetDescriptor(
         ResourceLocation id,
         SizeMode sizeMode,

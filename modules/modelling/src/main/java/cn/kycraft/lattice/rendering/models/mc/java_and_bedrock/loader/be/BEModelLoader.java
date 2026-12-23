@@ -35,6 +35,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.*;
 import java.util.function.BiFunction;
 
+/** Loads Bedrock geometry JSON into Lattice models and registers them by resource location. */
 public class BEModelLoader extends Loader<JsonObject, ResourceLocation, String> {
 
     private final HashMap<ResourceLocation, Model> loadedModels;
@@ -42,6 +43,12 @@ public class BEModelLoader extends Loader<JsonObject, ResourceLocation, String> 
     @Getter
     private final String nameSpace;
 
+    /**
+     * Creates a Bedrock model loader.
+     *
+     * @param name loader name
+     * @param nameSpace resource namespace used by the loader
+     */
     public BEModelLoader(String name, String nameSpace) {
         super(name);
         this.nameSpace = nameSpace;

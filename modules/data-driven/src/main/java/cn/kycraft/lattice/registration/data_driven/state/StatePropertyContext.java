@@ -13,7 +13,14 @@ public final class StatePropertyContext {
 
     private StatePropertyContext() {}
 
-    /** Construct one opted-in block; nested calls and exceptions restore the previous context. */
+    /**
+     * Constructs one opted-in block. Nested calls and exceptions restore the previous context.
+     *
+     * @param properties state properties to expose during construction
+     * @param constructor block constructor callback
+     * @param <T> constructed block type
+     * @return constructed block
+     */
     public static <T> T construct(StatePropertySet properties, Supplier<T> constructor) {
         Objects.requireNonNull(properties, "properties");
         Objects.requireNonNull(constructor, "constructor");
@@ -27,13 +34,22 @@ public final class StatePropertyContext {
         }
     }
 
-    /** Called from an opted-in block's {@code createBlockStateDefinition} override. */
+    /**
+     * Adds the current state properties to a block-state builder.
+     *
+     * @param builder block-state builder receiving the properties
+     */
     public static void addTo(StateDefinition.Builder<Block, BlockState> builder) {
         StatePropertySet properties = CURRENT.get();
         if (properties != null) properties.addTo(builder);
     }
 
-    /** Called after {@code super(properties)} and before registering the block's default state. */
+    /**
+     * Applies current default values to a block state.
+     *
+     * @param state state to update
+     * @return state with current property defaults
+     */
     public static BlockState applyDefaults(BlockState state) {
         StatePropertySet properties = CURRENT.get();
         return properties == null ? state : properties.applyDefaults(state);

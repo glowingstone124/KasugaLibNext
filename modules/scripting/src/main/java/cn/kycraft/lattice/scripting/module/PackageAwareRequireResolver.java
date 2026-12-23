@@ -29,6 +29,13 @@ public final class PackageAwareRequireResolver implements RequireResolver {
     private final PackageRegistry packageRegistry;
     private final ModuleResolver resolver;
 
+    /**
+     * Creates a package-aware resolver.
+     *
+     * @param engine script engine that loads resolved modules
+     * @param packageRegistry discovered package registry
+     * @param resolver engine-specific module resolver
+     */
     public PackageAwareRequireResolver(ScriptEngine engine, PackageRegistry packageRegistry, ModuleResolver resolver) {
         this.engine = engine;
         this.packageRegistry = packageRegistry;
@@ -47,6 +54,14 @@ public final class PackageAwareRequireResolver implements RequireResolver {
         return script == null ? null : engine.loadModule(script);
     }
 
+    /**
+     * Locates a module without loading it.
+     *
+     * @param moduleName module name or relative path
+     * @param fromSourcePath source path making the request
+     * @param owner owning package, or {@code null} for legacy unscoped lookup
+     * @return resolved script, or {@code null} when not found or ambiguous
+     */
     public ResolvedScript locate(String moduleName, String fromSourcePath, ResolvedPackage owner) {
         if (moduleName == null || moduleName.isEmpty()) return null;
         if (!moduleName.startsWith("./") && !moduleName.startsWith("../")) {

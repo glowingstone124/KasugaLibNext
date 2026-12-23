@@ -71,12 +71,23 @@ import static cn.kycraft.lattice.scripting.game.ScriptContentKind.BLOCK;
 import static cn.kycraft.lattice.scripting.game.ScriptContentKind.ENTITY;
 import static cn.kycraft.lattice.scripting.game.ScriptContentKind.ITEM;
 
+/** Bridges NeoForge server events to the script game event and content-hook systems. */
 public final class ScriptGameEventBridge {
     private static final ResourceLocation PLAYER_INVENTORY = ResourceLocation.withDefaultNamespace("inventory");
     private final ScriptingSystem system;
 
+    /**
+     * Creates an event bridge backed by the given scripting system.
+     *
+     * @param system the scripting system that owns game runtimes
+     */
     public ScriptGameEventBridge(ScriptingSystem system) { this.system = system; }
 
+    /**
+     * Registers all server event listeners used by the script game runtime.
+     *
+     * @param bus the NeoForge event bus
+     */
     public void register(IEventBus bus) {
         bus.addListener(ScriptCommands::registerRoot);
         bus.addListener(this::loadWorld);
@@ -132,6 +143,16 @@ public final class ScriptGameEventBridge {
 
     private void closeMenu(PlayerContainerEvent.Close event) { menu(event, "menu.close", "inventory_close"); }
 
+    /**
+     * Dispatches a container click to script listeners and reports whether it was consumed.
+     *
+     * @param level the server level containing the menu
+     * @param player the player who submitted the click
+     * @param menu the clicked container menu
+     * @param packet the vanilla click packet
+     * @param before whether the pre-click event should be emitted
+     * @return {@code true} when a matching script listener consumed the click
+     */
     public static boolean menuClick(ServerLevel level, ServerPlayer player, AbstractContainerMenu menu,
                                     ServerboundContainerClickPacket packet, boolean before) {
         if (!Lattice.isRunning()) return false;
@@ -335,6 +356,17 @@ public final class ScriptGameEventBridge {
                 Map.of("hand", hand(event.getHand()), "result", ScriptItem.snapshot(event.getResultStack())));
     }
 
+    /**
+     * Dispatches a crafting preview to script listeners before the result is shown.
+     *
+     * @param level the server level containing the crafting operation
+     * @param input the normalized crafting input
+     * @param recipe the recipe ID being previewed
+     * @param result the proposed result stack
+     * @param player the player involved in the operation, when one exists
+     * @param position the crafting block position, when one exists
+     * @return {@code true} when a matching script listener handled the preview
+     */
     public static boolean interceptCrafting(ServerLevel level, CraftingInput input, ResourceLocation recipe, ItemStack result,
                                              @Nullable Player player, @Nullable BlockPos position) {
         if (result.isEmpty() || !result.isItemEnabled(level.enabledFeatures())) return false;

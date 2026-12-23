@@ -113,57 +113,161 @@ public final class ScriptGame implements ReusableScriptHandle {
         thread.onTermination(this::close);
     }
 
-    /** Returns {@code "server"} or {@code "client"} for this runtime. */
+    /**
+     * Returns {@code "server"} or {@code "client"} for this runtime.
+     *
+     * @return logical side name
+     */
     @Api public String side() { return runtime.isServer() ? "server" : "client"; }
-    /** Returns the block content and world-block facade. */
+    /**
+     * Returns the block content and world-block facade.
+     *
+     * @return block facade
+     */
     @Api public ScriptBlocks blocks() { return blocks; }
-    /** Returns the fluid lookup and interaction facade. */
+    /**
+     * Returns the fluid lookup and interaction facade.
+     *
+     * @return fluid facade
+     */
     @Api public ScriptFluids fluids() { return fluids; }
-    /** Returns dimension and world access. */
+    /**
+     * Returns dimension and world access.
+     *
+     * @return world facade
+     */
     @Api public ScriptWorlds worlds() { return worlds; }
-    /** Returns entity lookup and interaction. */
+    /**
+     * Returns entity lookup and interaction.
+     *
+     * @return entity facade
+     */
     @Api public ScriptEntities entities() { return entities; }
-    /** Returns status-effect access. */
+    /**
+     * Returns status-effect access.
+     *
+     * @return effect facade
+     */
     @Api public ScriptEffects effects() { return effects; }
-    /** Returns item lookup, inventory, and slot access. */
+    /**
+     * Returns item lookup, inventory, and slot access.
+     *
+     * @return item facade
+     */
     @Api public ScriptItems items() { return items; }
-    /** Returns menu registration and player-menu access. */
+    /**
+     * Returns menu registration and player-menu access.
+     *
+     * @return menu facade
+     */
     @Api public ScriptMenus menus() { return menus; }
-    /** Returns package event registration and dispatch. */
+    /**
+     * Returns package event registration and dispatch.
+     *
+     * @return event facade
+     */
     @Api public ScriptEvents events() { return events; }
-    /** Returns command registration and command context access. */
+    /**
+     * Returns command registration and command context access.
+     *
+     * @return command facade
+     */
     @Api public ScriptCommands commands() { return commands; }
-    /** Returns persistent world data access. */
+    /**
+     * Returns persistent world data access.
+     *
+     * @return world-data facade
+     */
     @Api public ScriptWorldData data() { return data; }
-    /** Returns client/server package messaging. */
+    /**
+     * Returns client/server package messaging.
+     *
+     * @return network facade
+     */
     @Api public ScriptNetwork network() { return network; }
-    /** Returns player forms and form-response handling. */
+    /**
+     * Returns player forms and form-response handling.
+     *
+     * @return forms facade
+     */
     @Api public ScriptForms forms() { return forms; }
-    /** Returns sound playback and scene audio access. */
+    /**
+     * Returns sound playback and scene audio access.
+     *
+     * @return audio facade
+     */
     @Api public ScriptAudio audio() { return audio; }
-    /** Returns scene creation and scene-node access. */
+    /**
+     * Returns scene creation and scene-node access.
+     *
+     * @return scene facade
+     */
     @Api public ScriptScenes scenes() { return scenes; }
-    /** Returns rigid-body and physics-world access. */
+    /**
+     * Returns rigid-body and physics-world access.
+     *
+     * @return physics facade
+     */
     @Api public ScriptPhysics physics() { return physics; }
-    /** Returns camera and viewport controls. */
+    /**
+     * Returns camera and viewport controls.
+     *
+     * @return camera facade
+     */
     @Api public ScriptCameras cameras() { return cameras; }
-    /** Returns render effects and client rendering controls. */
+    /**
+     * Returns render effects and client rendering controls.
+     *
+     * @return rendering facade
+     */
     @Api public ScriptRendering rendering() { return rendering; }
-    /** Returns screen, HUD, and world-panel access. */
+    /**
+     * Returns screen, HUD, and world-panel access.
+     *
+     * @return UI facade
+     */
     @Api public ScriptUi ui() { return ui; }
-    /** Returns package resource access and virtual-resource registration. */
+    /**
+     * Returns package resource access and virtual-resource registration.
+     *
+     * @return resource facade
+     */
     @Api public ScriptResources resources() { return resources; }
-    /** Returns host metadata and host configuration access. */
+    /**
+     * Returns host metadata and host configuration access.
+     *
+     * @return host facade
+     */
     @Api public ScriptHost host() { return host; }
-    /** Returns delayed and scheduled task controls. */
+    /**
+     * Returns delayed and scheduled task controls.
+     *
+     * @return task facade
+     */
     @Api public ScriptTasks tasks() { return tasks; }
-    /** Returns gameplay data queries and callback helpers. */
+    /**
+     * Returns gameplay data queries and callback helpers.
+     *
+     * @return gameplay data facade
+     */
     @Api public ScriptGameplayData gameplay() { return gameplay; }
-    /** Returns structure and block-pattern operations. */
+    /**
+     * Returns structure and block-pattern operations.
+     *
+     * @return structures facade
+     */
     @Api public ScriptStructures structures() { return structures; }
-    /** Returns device and train-device registration and access. */
+    /**
+     * Returns device and train-device registration and access.
+     *
+     * @return devices facade
+     */
     @Api public ScriptDevices devices() { return devices; }
-    /** Returns optional Create integration. */
+    /**
+     * Returns the optional Create integration.
+     *
+     * @return Create facade
+     */
     @Api public ScriptCreate create() { return create; }
 
     boolean isActive() { return !closed && runtime.isActive(); }

@@ -24,6 +24,12 @@ public final class EmbeddedIkReader {
 
     private EmbeddedIkReader() {}
 
+    /**
+     * Result of reading the embedded IK asset.
+     *
+     * @param rig bound IK rig when parsing and binding succeeded
+     * @param diagnostics parsing and binding diagnostics
+     */
     public record Result(Optional<BoundIkRig> rig, List<IkDiagnostic> diagnostics) {
         public Result {
             rig = java.util.Objects.requireNonNull(rig);
@@ -31,7 +37,14 @@ public final class EmbeddedIkReader {
         }
     }
 
-    /** Missing IK is a normal, empty result; malformed embedded content is a diagnostic. */
+    /**
+     * Reads the lattice IK extension from a decoded Blockbench model.
+     * Missing IK is a normal, empty result. Malformed embedded content is returned as a diagnostic.
+     *
+     * @param bbmodel decoded Blockbench model object
+     * @param skeleton model skeleton used for role binding
+     * @return parsed IK rig and diagnostics
+     */
     public static Result read(JsonObject bbmodel, Skeleton skeleton) {
         try {
             return readComponents(bbmodel == null ? null : object(bbmodel.get("lattice")), skeleton);
@@ -40,7 +53,13 @@ public final class EmbeddedIkReader {
         }
     }
 
-    /** Entry point for BbModelDefinition.components(), which already contains lattice. */
+    /**
+     * Reads the lattice IK extension from model components that already contain the lattice object.
+     *
+     * @param components model component object
+     * @param skeleton model skeleton used for role binding
+     * @return parsed IK rig and diagnostics
+     */
     public static Result readComponents(JsonObject components, Skeleton skeleton) {
         if (components == null || !components.has("ik")) return new Result(Optional.empty(), List.of());
         try {

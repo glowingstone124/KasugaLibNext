@@ -95,6 +95,18 @@ public final class FsmAnimatedModel {
     private boolean modelBound;
     private int lastLoggedVersion = -1;
 
+    /**
+     * Creates an animation model using the legacy instance-key derivation.
+     *
+     * @param owner host object that owns the animation
+     * @param ownerDiscriminator stable per-owner discriminator used for model and sync keys
+     * @param rootTransform supplier for the model root transform
+     * @param stateMachineId initial state-machine definition id, or {@code null}
+     * @param modelLoc initial model resource id, or {@code null}
+     * @param modelName model name within the resource, or {@code null}
+     * @param onMachineBuilt callback invoked after a machine is built, or {@code null}
+     * @param onClientModelBound callback invoked after a client model is bound, or {@code null}
+     */
     public FsmAnimatedModel(Object owner, long ownerDiscriminator, Supplier<Transform> rootTransform,
                             @Nullable Id stateMachineId, @Nullable ResourceLocation modelLoc, @Nullable String modelName,
                             @Nullable Consumer<StateMachine<?>> onMachineBuilt,
@@ -111,6 +123,16 @@ public final class FsmAnimatedModel {
      * own a stable identity (see {@code ProxyIdentity}) should pass it: the legacy derivation
      * ignores the dimension, so two hosts at the same coordinate in different dimensions share one
      * instance, and it changes when the model changes.
+     *
+     * @param owner host object that owns the animation
+     * @param ownerDiscriminator stable per-owner discriminator used for fallback keys and synchronization
+     * @param instanceLoc explicit model instance key, or {@code null} to derive one from the model and owner
+     * @param rootTransform supplier for the model root transform
+     * @param stateMachineId initial state-machine definition id, or {@code null}
+     * @param modelLoc initial model resource id, or {@code null}
+     * @param modelName model name within the resource, or {@code null}
+     * @param onMachineBuilt callback invoked after a machine is built, or {@code null}
+     * @param onClientModelBound callback invoked after a client model is bound, or {@code null}
      */
     public FsmAnimatedModel(Object owner, long ownerDiscriminator, @Nullable ResourceLocation instanceLoc,
                             Supplier<Transform> rootTransform,
@@ -130,30 +152,64 @@ public final class FsmAnimatedModel {
 
     //region accessors
 
+    /**
+     * Returns the configured state-machine definition id.
+     *
+     * @return the configured id, or {@code null} when no machine is assigned
+     */
     public @Nullable Id stateMachineId() {
         return stateMachineId;
     }
 
+    /**
+     * Returns the configured model resource id.
+     *
+     * @return the model resource id, or {@code null} when no model is assigned
+     */
     public @Nullable ResourceLocation modelLoc() {
         return modelLoc;
     }
 
+    /**
+     * Returns the configured model name.
+     *
+     * @return the model name, or {@code null} when the model has no named entry
+     */
     public @Nullable String modelName() {
         return modelName;
     }
 
+    /**
+     * Reports whether a client model is currently bound.
+     *
+     * @return {@code true} when a bound model instance is available
+     */
     public boolean isModelBound() {
         return modelBound && modelInstance != null;
     }
 
+    /**
+     * Returns the currently bound client model.
+     *
+     * @return the bound model, or {@code null} when binding has not completed
+     */
     public @Nullable ModelInstance clientModel() { return modelInstance; }
 
-    /** {@code -1} until the machine is built (definitions not ready / model not bound yet). */
+    /**
+     * Returns the current machine version.
+     *
+     * @return machine version, or {@code -1} until the machine is built
+     */
     public int machineVersion() {
         StateMachine<?> m = machine;
         return m == null ? -1 : m.version();
     }
 
+    /**
+     * Returns the active state name for each animation layer.
+     *
+     * @return active layer states, or an empty map before the machine is built
+     */
     public Map<String, String> activeStates() {
         StateMachine<?> m = machine;
         return m == null ? Map.of() : m.activeStates();
@@ -161,13 +217,26 @@ public final class FsmAnimatedModel {
 
     //region parameter face (container facade — forwards to the machine; tolerates a not-yet-built machine)
 
-    /** Read a declared parameter; returns the spec's default when the machine is not built yet. */
+    /**
+     * Reads a declared parameter and returns its default before the machine is built.
+     *
+     * @param <T> parameter value type
+     * @param spec parameter specification to read
+     * @return current parameter value, or the specification default before machine construction
+     */
     public <T> T get(ParameterSpec<T> spec) {
         StateMachine<?> m = machine;
         return m == null ? spec.defaultValue() : m.get(spec);
     }
 
-    /** External write — forwards to {@link StateMachine#set} (rejects derived parameters); no-op before build. */
+    /**
+     * Writes a declared parameter through {@link StateMachine#set}.
+     *
+     * @param <T> parameter value type
+     * @param spec parameter specification to update
+     * @param value new parameter value
+     * @return the supplied value
+     */
     public <T> T set(ParameterSpec<T> spec, T value) {
         StateMachine<?> m = machine;
         if (m != null) {
@@ -176,7 +245,14 @@ public final class FsmAnimatedModel {
         return value;
     }
 
-    /** Machine-internal write (provider / action / sync landing) — no-op before build. */
+    /**
+     * Writes a parameter through the machine-internal path.
+     *
+     * @param <T> parameter value type
+     * @param spec parameter specification to update
+     * @param value new parameter value
+     * @return the supplied value
+     */
     public <T> T setInternal(ParameterSpec<T> spec, T value) {
         StateMachine<?> m = machine;
         if (m != null) {
@@ -187,8 +263,10 @@ public final class FsmAnimatedModel {
 
     /**
      * Attach (or swap) the per-entity rendering variable provider. The provider is driven on the main
-     * thread each tick by the {@link FsmPoseEvaluator} and derives the render projection for formula tracks;
-     * see {@link VarProvider}. Takes effect on the next driver (re)attachment — typically the next tick.
+     * thread each tick by the {@link FsmPoseEvaluator} and derives the render projection for formula tracks.
+     * See {@link VarProvider}. Takes effect on the next driver (re)attachment, typically the next tick.
+     *
+     * @param provider provider used for per-entity rendering variables, or {@code null} to clear it
      */
     public void setVarProvider(@Nullable VarProvider provider) {
         this.varProvider = provider;
@@ -200,7 +278,12 @@ public final class FsmAnimatedModel {
 
     //region config (idempotent; trigger lazy rebuild / rebind)
 
-    /** Programmatic machine assignment; takes effect on the next tick (machine rebuilt lazily). */
+    /**
+     * Assigns a machine definition and invalidates the current machine when it changes.
+     *
+     * @param id machine definition id, or {@code null} to clear the assignment
+     * @param level level used to remove the old synchronization binding, or {@code null} during construction
+     */
     public void stateMachine(@Nullable Id id, @Nullable Level level) {
         if (Objects.equals(stateMachineId, id)) {
             return;
@@ -221,7 +304,13 @@ public final class FsmAnimatedModel {
         definitionWarned = false;
     }
 
-    /** Programmatic model assignment; unbinds the previous binding, if any. */
+    /**
+     * Assigns a model definition and unbinds the previous client binding.
+     *
+     * @param loc model resource id, or {@code null} to clear the assignment
+     * @param name model name within the resource, or {@code null} when the resource has no named entry
+     * @param level level used for client-side unbinding, or {@code null} during construction
+     */
     public void model(@Nullable ResourceLocation loc, @Nullable String name, @Nullable Level level) {
         if (Objects.equals(modelLoc, loc) && Objects.equals(modelName, name)) {
             return;
@@ -232,13 +321,22 @@ public final class FsmAnimatedModel {
         modelInstance = null;
     }
 
-    /** Opts a block model into server-authoritative collision using a data-pack model. */
+    /**
+     * Enables server-authoritative collision using a data-pack model.
+     *
+     * @param location collision model resource id, or {@code null} to disable collision
+     */
     public void collisionModel(@Nullable ResourceLocation location) {
         if (Objects.equals(collisionModelLoc, location)) return;
         collisionModelLoc = location;
         detachCollision();
     }
 
+    /**
+     * Returns the configured collision model resource id.
+     *
+     * @return collision model resource id, or {@code null} when collision is disabled
+     */
     public @Nullable ResourceLocation collisionModelLoc() {
         return collisionModelLoc;
     }
@@ -251,6 +349,9 @@ public final class FsmAnimatedModel {
      * The machine owned by this host, built lazily from its definition. {@code null} when no definition id is
      * set or the definition is not (yet) available. The build is synchronized so cap lookups from other threads
      * never trigger a duplicate build.
+     *
+     * @param level level that determines whether the client puppet path is used
+     * @return the built machine, or {@code null} when no definition is configured or available
      */
     public synchronized @Nullable StateMachine<?> machine(Level level) {
         if (machine != null) {
@@ -455,7 +556,12 @@ public final class FsmAnimatedModel {
         FsmSyncServer.GLOBAL.unbind(syncKey(level)); // drop this key's dedup and heartbeat state on teardown
     }
 
-    /** The sync key; {@code dimension} is a plain String (the uml FSM core is MC-free). */
+    /**
+     * Builds the synchronization key for this host.
+     *
+     * @param level level supplying the dimension, or {@code null} to use the overworld dimension
+     * @return synchronization key for the configured machine and owner
+     */
     public FsmSyncKey syncKey(Level level) {
         String dimension = (level != null ? level.dimension().location() : Level.OVERWORLD.location()).toString();
         return new FsmSyncKey(stateMachineId, dimension, ownerDiscriminator);

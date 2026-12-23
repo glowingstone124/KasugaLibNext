@@ -19,7 +19,12 @@ import org.joml.Vector3f;
 import java.util.Collection;
 import java.util.HashMap;
 
+/** Builds cube geometry and delegates UV processing to the selected Bedrock face processor. */
 public class BECubeLayer extends Layer<JsonObject> {
+
+    /** Creates a Bedrock cube layer processor. */
+    public BECubeLayer() {
+    }
 
     @Override
     @SuppressWarnings("unchecked")

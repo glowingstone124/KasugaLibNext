@@ -15,7 +15,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Registered world pipeline with managed, tickable and individually removable effects. */
+/**
+ * Registered world pipeline with managed, tickable and individually removable effects.
+ *
+ * @param <T> effect type managed by this pipeline
+ */
 public final class EffectRenderPipeline<T extends RenderEffect> implements PipelineRegistration {
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -57,6 +61,17 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
         }
     }
 
+    /**
+     * Registers an effect pipeline with the world render pipeline registry.
+     *
+     * @param owner owner namespace for the registration
+     * @param descriptor render-pipeline descriptor
+     * @param duplicatePolicy policy used when the pipeline id already exists
+     * @param sortBackToFront whether visible effects are sorted from farthest to nearest
+     * @param renderer renderer used for each visible effect
+     * @param <T> effect type managed by the pipeline
+     * @return registered effect pipeline
+     */
     public static <T extends RenderEffect> EffectRenderPipeline<T> register(
             ResourceLocation owner,
             RenderPipelineDescriptor descriptor,
@@ -67,7 +82,12 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
         return new EffectRenderPipeline<>(owner, descriptor, duplicatePolicy, sortBackToFront, renderer);
     }
 
-    /** Thread-safe. The instance becomes visible no later than the next render invocation. */
+    /**
+     * Spawns an effect instance. The instance becomes visible no later than the next render invocation.
+     *
+     * @param effect effect instance to add
+     * @return handle that can remove the spawned effect
+     */
     public EffectHandle<T> spawn(T effect) {
         if (closed.get()) throw new IllegalStateException("Effect pipeline is closed: " + id);
         Slot<T> slot = new Slot<>(Objects.requireNonNull(effect, "effect"));
@@ -106,7 +126,11 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
         }
     }
 
-    /** Draws the same managed effects in another registered world pass without ticking them. */
+    /**
+     * Draws the same managed effects in another registered world pass without ticking them.
+     *
+     * @param context current world-render context
+     */
     public void render(WorldRenderPipelineContext context) {
         if (!isActive() || !renderer.shouldRender(context)) return;
         drainMutations();
@@ -175,10 +199,30 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
         if (slot.live.compareAndSet(true, false)) activeCount.decrementAndGet();
     }
 
+    /**
+     * Returns the number of active effect instances.
+     *
+     * @return number of active effect instances
+     */
     public int activeCount() { return activeCount.get(); }
+    /**
+     * Returns the number of effects visible during the last render.
+     *
+     * @return number of visible effects
+     */
     public int lastVisibleCount() { return lastVisibleCount; }
+    /**
+     * Returns the duration of the last render.
+     *
+     * @return render duration in nanoseconds
+     */
     public long lastRenderNanos() { return lastRenderNanos; }
 
+    /**
+     * Returns the simple class name of one active or pending effect.
+     *
+     * @return current effect type name, or {@code -} when empty
+     */
     public String effectTypeName() {
         Slot<T> current = active.isEmpty() ? pending.peek() : active.getFirst();
         return current == null ? "-" : current.effect.getClass().getSimpleName();
@@ -190,7 +234,9 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
     @Override public RenderPipelineDescriptor descriptor() { return descriptor; }
     @Override public CompiledRenderPipeline compiledPipeline() { return registration.compiledPipeline(); }
 
-    /** Thread-safe; removal is applied on the next tick or render traversal. */
+    /**
+     * Removes all currently managed effects. Removal is applied on the next tick or render traversal.
+     */
     public void clear() {
         if (closed.get()) return;
         mutations.add(this::clearImmediately);

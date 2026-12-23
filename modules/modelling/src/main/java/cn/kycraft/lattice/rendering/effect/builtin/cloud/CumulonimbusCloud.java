@@ -13,15 +13,83 @@ import net.minecraft.world.phys.Vec3;
 public final class CumulonimbusCloud implements RenderEffect, AutoCloseable {
     private final CumulonimbusVolume volume;
 
+    /**
+     * Creates a cumulonimbus cloud from a pose and settings.
+     *
+     * @param pose initial cloud pose
+     * @param settings cloud settings
+     */
     public CumulonimbusCloud(CloudPose pose, CloudSettings settings) { volume = new CumulonimbusVolume(pose, settings); }
+
+    /**
+     * Creates a default cumulonimbus cloud at a world position.
+     *
+     * @param baseCenter initial cloud base center
+     */
     public CumulonimbusCloud(Vec3 baseCenter) { this(CloudPose.at(baseCenter.x, baseCenter.y, baseCenter.z), CloudSettings.CUMULONIMBUS); }
+
+    /**
+     * Returns the underlying cloud volume.
+     *
+     * @return underlying cloud volume
+     */
     public CumulonimbusVolume volume() { return volume; }
+
+    /**
+     * Returns the current cloud pose.
+     *
+     * @return current cloud pose
+     */
     public CloudPose pose() { return volume.pose(); }
+
+    /**
+     * Moves the cloud to a world position.
+     *
+     * @param x target X coordinate
+     * @param y target Y coordinate
+     * @param z target Z coordinate
+     */
     public void moveTo(double x, double y, double z) { volume.moveTo(x, y, z); }
+
+    /**
+     * Moves the cloud by a world-space offset.
+     *
+     * @param x X offset
+     * @param y Y offset
+     * @param z Z offset
+     */
     public void moveBy(double x, double y, double z) { volume.moveBy(x, y, z); }
+
+    /**
+     * Rotates the cloud around its vertical axis.
+     *
+     * @param yaw yaw rotation in degrees
+     */
     public void rotateBy(float yaw) { volume.rotateBy(yaw); }
+
+    /**
+     * Scales the cloud volume.
+     *
+     * @param x X scale
+     * @param y Y scale
+     * @param z Z scale
+     */
     public void scale(float x, float y, float z) { volume.scale(x, y, z); }
+
+    /**
+     * Applies a wind vector to the cloud.
+     *
+     * @param x wind X component
+     * @param y wind Y component
+     * @param z wind Z component
+     */
     public void wind(double x, double y, double z) { volume.wind(x, y, z); }
+
+    /**
+     * Replaces the cloud settings.
+     *
+     * @param value new cloud settings
+     */
     public void settings(CloudSettings value) { volume.settings(value); }
     @Override public void tick(ClientLevel level) { volume.tick(1.0 / 20); }
     @Override public boolean isAlive() { return volume.isAlive(); }

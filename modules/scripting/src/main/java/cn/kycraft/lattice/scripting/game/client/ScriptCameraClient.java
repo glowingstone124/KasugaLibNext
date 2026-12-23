@@ -34,6 +34,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
+/** Client-side factories for script camera views. */
 public final class ScriptCameraClient {
     private static final int MAX_CAPTURE_PIXELS = 4_194_304;
     private static final FrameReadbackBudget READBACK_BUDGET = new FrameReadbackBudget();
@@ -42,18 +43,38 @@ public final class ScriptCameraClient {
 
     private ScriptCameraClient() {}
 
+    /**
+     * Creates a view backed by the player's camera.
+     *
+     * @return player camera view
+     */
     public static ScriptCamera.View player() {
         Camera view = new Camera(ScriptGameClient.level());
         view.handle = MinecraftCameras.createPlayer(view::frame);
         return view;
     }
 
+    /**
+     * Creates a free camera view.
+     *
+     * @param pose initial camera pose
+     * @param settings render settings
+     * @return camera view
+     */
     public static ScriptCamera.View free(WorldCameraView pose, CameraRenderSettings settings) {
         Camera view = new Camera(ScriptGameClient.level());
         view.handle = MinecraftCameras.createFree(id(), pose, settings, view::frame);
         return view;
     }
 
+    /**
+     * Creates a camera view fixed to an entity.
+     *
+     * @param id entity UUID
+     * @param projection projection settings
+     * @param settings render settings
+     * @return camera view
+     */
     public static ScriptCamera.View follow(UUID id, CameraProjection projection, CameraRenderSettings settings) {
         ClientLevel level = ScriptGameClient.level();
         Entity entity = ScriptGameClient.findEntity(level, id);

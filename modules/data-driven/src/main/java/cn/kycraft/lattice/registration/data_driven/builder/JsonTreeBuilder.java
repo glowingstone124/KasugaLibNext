@@ -210,7 +210,11 @@ public class JsonTreeBuilder {
         }
     }
 
-    /** Builds every mod that ships data-driven content, keyed by mod id. */
+    /**
+     * Builds every mod that ships data-driven content, keyed by mod id.
+     *
+     * @return built registry roots keyed by mod id
+     */
     public static Map<String, JsonRegistryGroup> buildAll() {
         Set<Path> visitedRoots = new HashSet<>();
         Map<String, JsonRegistryGroup> result = new LinkedHashMap<>();
@@ -442,7 +446,11 @@ public class JsonTreeBuilder {
      */
     public record ResolvedIndex(boolean declaredOnRegister, boolean declaredOnReload,
                                 List<String> onRegisterPaths, List<String> onReloadPaths) {
-        /** True when no index file declared either domain (D4). */
+        /**
+         * True when no index file declared either domain (D4).
+         *
+         * @return whether both index domains were absent
+         */
         public boolean nothingDeclared() {
             return !declaredOnRegister && !declaredOnReload;
         }
@@ -459,6 +467,7 @@ public class JsonTreeBuilder {
      * Pure function with no NeoForge dependency, exposed so the path contract can be asserted by a
      * plain JVM test (in the same spirit as {@link #indexDirectorySegments(String)}).
      *
+     * @param path path relative to {@code data/<mod>/}
      * @return {@code null} when the path is valid, otherwise a human-readable reason
      */
     public static String validateSourcePath(String path) {
@@ -785,6 +794,9 @@ public class JsonTreeBuilder {
      * "failed apply is recorded" contract is otherwise only reachable through a full mod-jar load.
      *
      * @param modId the owning mod's id, used to bucket the diagnostic
+     * @param handler handler that applies the parsed definition
+     * @param definition parsed definition value
+     * @param context mutable build context for the apply phase
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static void applyUnchecked(TypeHandler handler, Object definition, BuildContext context, String modId) {
@@ -880,6 +892,9 @@ public class JsonTreeBuilder {
     /**
      * Snapshot of the loading errors recorded for {@code modId}. Returns an empty list when the mod
      * has none.
+     *
+     * @param modId mod id whose errors should be returned
+     * @return a snapshot of the mod's loading errors
      */
     public static List<Throwable> getLoadingErrors(String modId) {
         List<Throwable> bucket = loadingErrorsByMod.get(modId);
@@ -892,6 +907,8 @@ public class JsonTreeBuilder {
     /**
      * Snapshot of every mod's loading errors, keyed by mod id. Mods are ordered by id so the result
      * is deterministic.
+     *
+     * @return an immutable map of mod ids to loading-error snapshots
      */
     public static Map<String, List<Throwable>> getLoadingErrorsByMod() {
         List<String> modIds = new ArrayList<>(loadingErrorsByMod.keySet());
@@ -906,6 +923,8 @@ public class JsonTreeBuilder {
     /**
      * Aggregate snapshot of the loading errors of every mod, mods ordered by id. Prefer
      * {@link #getLoadingErrors(String)} when the mod is known — this view mixes mods together.
+     *
+     * @return an immutable aggregate of all loading errors
      */
     public static List<Throwable> getLoadingErrors() {
         List<Throwable> all = new ArrayList<>();
@@ -918,6 +937,9 @@ public class JsonTreeBuilder {
     /**
      * Records a loading error against {@code modId}. Called by the parse pipeline for every
      * malformed input, and exposed so diagnostics and tests can attribute errors to a mod.
+     *
+     * @param modId mod id receiving the error
+     * @param error loading failure to record
      */
     public static void addLoadingError(String modId, Throwable error) {
         List<Throwable> bucket = loadingErrorsByMod.computeIfAbsent(modId, k -> new ArrayList<>());
@@ -926,7 +948,11 @@ public class JsonTreeBuilder {
         }
     }
 
-    /** Clears only {@code modId}'s recorded loading errors; other mods' buckets are untouched. */
+    /**
+     * Clears only {@code modId}'s recorded loading errors; other mods' buckets are untouched.
+     *
+     * @param modId mod id whose errors should be cleared
+     */
     public static void clearLoadingErrors(String modId) {
         loadingErrorsByMod.remove(modId);
     }

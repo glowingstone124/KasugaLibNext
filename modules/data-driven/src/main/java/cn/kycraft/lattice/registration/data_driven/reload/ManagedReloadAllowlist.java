@@ -25,6 +25,13 @@ public final class ManagedReloadAllowlist {
     private ManagedReloadAllowlist() {
     }
 
+    /**
+     * Installs an allowlist using no projected source-pack id overrides.
+     *
+     * @param hostModId host mod owning the policy
+     * @param indexes approved index manifests
+     * @param reloadFiles approved reload content files
+     */
     public static synchronized void install(
             String hostModId,
             List<LocatedIndexPath> indexes,
@@ -33,6 +40,14 @@ public final class ManagedReloadAllowlist {
         install(hostModId, List.of(), indexes, reloadFiles);
     }
 
+    /**
+     * Installs an allowlist for prepared sources and approved reload resources.
+     *
+     * @param hostModId host mod owning the policy
+     * @param sources prepared content sources
+     * @param indexes approved index manifests
+     * @param reloadFiles approved reload content files
+     */
     public static synchronized void install(
             String hostModId,
             List<SourceDescriptor> sources,
@@ -42,6 +57,15 @@ public final class ManagedReloadAllowlist {
         install(hostModId, sources, Map.of(), indexes, reloadFiles);
     }
 
+    /**
+     * Installs or replaces the policy for one host mod.
+     *
+     * @param hostModId host mod owning the policy
+     * @param sources prepared content sources
+     * @param projectedSourcePackIds source identities mapped to projected pack ids
+     * @param indexes approved index manifests
+     * @param reloadFiles approved reload content files
+     */
     public static synchronized void install(
             String hostModId,
             List<SourceDescriptor> sources,
@@ -93,11 +117,24 @@ public final class ManagedReloadAllowlist {
         ));
     }
 
+    /**
+     * Tests whether a source-pack id belongs to any managed policy.
+     *
+     * @param sourcePackId source-pack id to test
+     * @return whether the source-pack id is managed
+     */
     public static synchronized boolean isManaged(String sourcePackId) {
         return sourcePackId != null
                 && POLICIES.values().stream().anyMatch(policy -> policy.managedSource(sourcePackId));
     }
 
+    /**
+     * Tests whether a managed source may expose one index resource.
+     *
+     * @param sourcePackId source-pack id providing the resource
+     * @param location resource location to test
+     * @return whether the index resource is allowlisted, or {@code true} for unmanaged sources
+     */
     public static synchronized boolean allowsIndex(String sourcePackId, ResourceLocation location) {
         return POLICIES.values().stream()
                 .filter(policy -> policy.managedSource(sourcePackId))
@@ -106,6 +143,13 @@ public final class ManagedReloadAllowlist {
                 .orElse(true);
     }
 
+    /**
+     * Tests whether a managed source may expose one reload content resource.
+     *
+     * @param sourcePackId source-pack id providing the resource
+     * @param location resource location to test
+     * @return whether the content resource is allowlisted, or {@code true} for unmanaged sources
+     */
     public static synchronized boolean allowsContent(String sourcePackId, ResourceLocation location) {
         return POLICIES.values().stream()
                 .filter(policy -> policy.managedSource(sourcePackId))
@@ -114,6 +158,12 @@ public final class ManagedReloadAllowlist {
                 .orElse(true);
     }
 
+    /**
+     * Returns the prepared source rank associated with a managed source-pack id.
+     *
+     * @param sourcePackId source-pack id to look up
+     * @return source rank, or {@link Integer#MAX_VALUE} when no managed rank is known
+     */
     public static synchronized int priority(String sourcePackId) {
         return POLICIES.values().stream()
                 .filter(policy -> policy.managedSource(sourcePackId))
@@ -123,6 +173,7 @@ public final class ManagedReloadAllowlist {
                 .orElse(Integer.MAX_VALUE);
     }
 
+    /** Clears all installed policies. Intended for isolated tests. */
     public static synchronized void clearForTests() {
         POLICIES.clear();
     }

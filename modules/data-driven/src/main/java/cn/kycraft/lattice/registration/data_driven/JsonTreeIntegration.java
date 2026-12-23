@@ -15,6 +15,9 @@ public class JsonTreeIntegration {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** Creates the integration managed by the application context. */
+    public JsonTreeIntegration() {}
+
     @Inject
     private RegisterContextRegistry registry;
 

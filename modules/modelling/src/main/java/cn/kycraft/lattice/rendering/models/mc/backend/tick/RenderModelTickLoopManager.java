@@ -10,7 +10,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
 
-/** Registers instance-owned pipelines with the single Minecraft frame scheduler. */
+/**
+ * Registers instance-owned pipelines with the single Minecraft frame scheduler.
+ *
+ * @param <M> compatibility model type retained by subclasses
+ */
 public abstract class RenderModelTickLoopManager<M> {
     // Do not store ModelTickLoop as a weak-key value: it strongly retains the instance.
     private final Map<ModelInstance, Boolean> registeredInstances = new WeakHashMap<>();

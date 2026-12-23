@@ -41,6 +41,8 @@ public final class DataDiagnosticsCommands {
      *
      * <p>Requires permission level 2: the command dumps internal load diagnostics, which is operator
      * information on a dedicated server (the console, at level 4, is unaffected).
+     *
+     * @return command tree for the {@code /lattice_data} command
      */
     public static LiteralArgumentBuilder<CommandSourceStack> latticeDataCommand() {
         return Commands.literal("lattice_data")
@@ -52,7 +54,11 @@ public final class DataDiagnosticsCommands {
                                         StringArgumentType.getString(context, "mod")))));
     }
 
-    /** Registers the command tree on the server's dispatcher. */
+    /**
+     * Registers the command tree on the server's dispatcher.
+     *
+     * @param event command-registration event
+     */
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(latticeDataCommand());

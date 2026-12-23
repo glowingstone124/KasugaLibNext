@@ -32,16 +32,41 @@ public final class ScriptNetwork implements ReusableScriptHandle {
 
     ScriptNetwork(ScriptGame game) { this.game = game; }
 
+    /**
+     * Registers a one-way message listener.
+     *
+     * @param channel the message channel
+     * @param callback the listener callback
+     * @return the listener subscription ID
+     * @throws ScriptException if the callback cannot be registered
+     */
     @Api
     public int on(String channel, ScriptFunction callback) throws ScriptException {
         return game.events().register(event(GameData.name(channel)), null, false, callback);
     }
 
+    /**
+     * Registers a request handler.
+     *
+     * @param channel the request channel
+     * @param callback the request handler
+     * @return the handler subscription ID
+     * @throws ScriptException if the callback cannot be registered
+     */
     @Api
     public int handle(String channel, ScriptFunction callback) throws ScriptException {
         return game.events().register(requestEvent(GameData.name(channel)), null, true, callback);
     }
 
+    /**
+     * Sends a one-way message to a player.
+     *
+     * @param player the target player UUID
+     * @param channel the message channel
+     * @param data the message data
+     * @param callback the callback receiving whether the packet was sent
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void sendToPlayer(String player, String channel, ScriptValue data, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -53,6 +78,14 @@ public final class ScriptNetwork implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sends a one-way message to the connected server.
+     *
+     * @param channel the message channel
+     * @param data the message data
+     * @param callback the callback receiving whether the packet was sent
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void sendToServer(String channel, ScriptValue data, ScriptFunction callback) throws ScriptException {
         if (game.runtime.isServer()) throw new IllegalStateException("This operation requires a client script");
@@ -60,6 +93,14 @@ public final class ScriptNetwork implements ReusableScriptHandle {
         game.call(callback, () -> ScriptGameClient.send(packet));
     }
 
+    /**
+     * Broadcasts a one-way message to connected players.
+     *
+     * @param channel the message channel
+     * @param data the message data
+     * @param callback the callback receiving the number of recipients
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void broadcast(String channel, ScriptValue data, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -73,6 +114,13 @@ public final class ScriptNetwork implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reports packet capabilities for one player.
+     *
+     * @param player the target player UUID
+     * @param callback the callback receiving capability flags
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void capabilities(String player, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -83,18 +131,41 @@ public final class ScriptNetwork implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reports packet capabilities for the connected server.
+     *
+     * @param callback the callback receiving capability flags
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void capabilities(ScriptFunction callback) throws ScriptException {
         game.runtime.requireClient();
         game.call(callback, () -> ScriptGamePackets.capabilities(ScriptGameClient::hasChannel));
     }
 
+    /**
+     * Sends a request to a player and receives its eventual response through a callback.
+     *
+     * @param player the target player UUID
+     * @param channel the request channel
+     * @param data the request data
+     * @param callback the callback receiving the response or error
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void requestToPlayer(String player, String channel, ScriptValue data, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
         request(UUID.fromString(player), channel, data, callback);
     }
 
+    /**
+     * Sends a request to the connected server.
+     *
+     * @param channel the request channel
+     * @param data the request data
+     * @param callback the callback receiving the response or error
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void requestToServer(String channel, ScriptValue data, ScriptFunction callback) throws ScriptException {
         game.runtime.requireClient();
@@ -122,11 +193,27 @@ public final class ScriptNetwork implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Completes a request with a successful result.
+     *
+     * @param token the request token
+     * @param data the response data
+     * @param callback the callback receiving whether the response was sent
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void respond(String token, ScriptValue data, ScriptFunction callback) throws ScriptException {
         reply(UUID.fromString(token), RpcKind.SUCCESS, GameData.encode(data, MAX_PAYLOAD), callback);
     }
 
+    /**
+     * Completes a request with an error.
+     *
+     * @param token the request token
+     * @param error the response error text
+     * @param callback the callback receiving whether the response was sent
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void reject(String token, String error, ScriptFunction callback) throws ScriptException {
         if (error.isBlank() || error.length() > 512) throw new IllegalArgumentException("Expected a 1–512 character request error");

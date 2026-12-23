@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 /** Sink for geometry outside a capture pass's supported vertex formats. */
 public enum DiscardedVertices implements VertexConsumer {
+    /** Singleton vertex consumer that discards every submitted vertex attribute. */
     INSTANCE;
 
     @Override public VertexConsumer addVertex(float x, float y, float z) { return this; }

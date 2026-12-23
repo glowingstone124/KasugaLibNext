@@ -16,10 +16,24 @@ public final class ScriptPhysics implements ReusableScriptHandle {
 
     ScriptPhysics(ScriptGame game) { this.game = game; }
 
+    /**
+     * Reports whether the native physics backend is available.
+     *
+     * @param callback the callback receiving the availability flag
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void available(ScriptFunction callback) throws ScriptException {
         game.call(callback, NativeBox3D::available);
     }
 
+    /**
+     * Opens a physics world in a loaded dimension.
+     *
+     * @param dimension the dimension resource location
+     * @param definition the physics-world options
+     * @param callback the callback receiving the world handle
+     * @throws ScriptException if the definition or callback is invalid
+     */
     @Api public void open(String dimension, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ResourceLocation id = GameData.id(dimension);
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));

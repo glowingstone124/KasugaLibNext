@@ -61,6 +61,14 @@ public final class ScriptCommands implements ReusableScriptHandle {
 
     ScriptCommands(ScriptGame game) { this.game = game; }
 
+    /**
+     * Registers a script command under the shared root.
+     *
+     * @param name command name
+     * @param permission required permission level from zero to four
+     * @param handler command callback
+     * @throws ScriptException if the callback cannot be retained
+     */
     @Api
     public void register(String name, int permission, ScriptFunction handler) throws ScriptException {
         game.requireOwner();
@@ -70,9 +78,24 @@ public final class ScriptCommands implements ReusableScriptHandle {
         register(name, permission, false, handler, null);
     }
 
+    /**
+     * Binds a declared content command without a suggestion callback.
+     *
+     * @param name declared command name
+     * @param handler command callback
+     * @throws ScriptException if the callback cannot be retained
+     */
     @Api
     public void bind(String name, ScriptFunction handler) throws ScriptException { bind(name, handler, null); }
 
+    /**
+     * Binds a declared content command.
+     *
+     * @param name declared command name
+     * @param handler command callback
+     * @param suggest optional suggestion callback
+     * @throws ScriptException if a callback cannot be retained
+     */
     @Api
     public void bind(String name, ScriptFunction handler, @Nullable ScriptFunction suggest) throws ScriptException {
         game.requireOwner();
@@ -101,11 +124,23 @@ public final class ScriptCommands implements ReusableScriptHandle {
         registrations.put(name, registration);
     }
 
+    /**
+     * Unbinds a declared content command.
+     *
+     * @param name command name
+     * @return whether a command was removed
+     */
     @Api
     public boolean unbind(String name) {
         return unregister(ScriptContentKind.BLOCK.id(game.packageName, name).toString());
     }
 
+    /**
+     * Unregisters a command by its full registered name.
+     *
+     * @param name registered command name
+     * @return whether a command was removed
+     */
     @Api
     public boolean unregister(String name) {
         game.requireOwner();
@@ -116,6 +151,15 @@ public final class ScriptCommands implements ReusableScriptHandle {
         return true;
     }
 
+    /**
+     * Sends a reply to a pending command invocation.
+     *
+     * @param invocation invocation id
+     * @param message reply text
+     * @param success whether the command succeeded
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void reply(String invocation, String message, boolean success, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(invocation);
@@ -130,6 +174,14 @@ public final class ScriptCommands implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Supplies suggestions for a pending command completion request.
+     *
+     * @param invocation invocation id
+     * @param values suggestion values
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void suggest(String invocation, ScriptValue values, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(invocation);
@@ -159,6 +211,13 @@ public final class ScriptCommands implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Executes a command as the current server source.
+     *
+     * @param command command text
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void execute(String command, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -166,6 +225,14 @@ public final class ScriptCommands implements ReusableScriptHandle {
         game.call(callback, () -> execute(game.runtime.server().createCommandSourceStack(), command));
     }
 
+    /**
+     * Executes a command as a player.
+     *
+     * @param player player UUID
+     * @param command command text
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void executeAs(String player, String command, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -174,6 +241,14 @@ public final class ScriptCommands implements ReusableScriptHandle {
         game.call(callback, () -> execute(game.runtime.player(id).createCommandSourceStack(), command));
     }
 
+    /**
+     * Tests whether a player may use a declared command.
+     *
+     * @param name declared command name
+     * @param player player UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void hasPermission(String name, String player, ScriptFunction callback) throws ScriptException {
         game.runtime.server();
@@ -184,12 +259,29 @@ public final class ScriptCommands implements ReusableScriptHandle {
         game.call(callback, () -> definition.canUse(game.runtime.player(uuid).createCommandSourceStack()));
     }
 
+    /**
+     * Reads the visible command tree for the current server source.
+     *
+     * @param root command root filter
+     * @param limit maximum node count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void tree(String root, int limit, ScriptFunction callback) throws ScriptException {
         checkTree(root, limit);
         game.call(callback, () -> tree(game.runtime.server().createCommandSourceStack(), root, limit));
     }
 
+    /**
+     * Reads the visible command tree as a player.
+     *
+     * @param player player UUID
+     * @param root command root filter
+     * @param limit maximum node count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void treeAs(String player, String root, int limit, ScriptFunction callback) throws ScriptException {
         checkTree(root, limit);
@@ -197,6 +289,13 @@ public final class ScriptCommands implements ReusableScriptHandle {
         game.call(callback, () -> tree(game.runtime.player(id).createCommandSourceStack(), root, limit));
     }
 
+    /**
+     * Sends a command through the client command source.
+     *
+     * @param command command text
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void send(String command, ScriptFunction callback) throws ScriptException {
         if (game.runtime.isServer()) throw new IllegalStateException("This operation requires a client script");
@@ -273,6 +372,11 @@ public final class ScriptCommands implements ReusableScriptHandle {
         return result;
     }
 
+    /**
+     * Registers the shared {@code lattice_script} command root.
+     *
+     * @param event command registration event
+     */
     public static void registerRoot(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("lattice_script")
                 .then(Commands.argument("name", StringArgumentType.word())

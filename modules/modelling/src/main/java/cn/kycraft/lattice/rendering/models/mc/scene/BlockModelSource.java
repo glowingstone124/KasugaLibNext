@@ -25,8 +25,11 @@ import com.mojang.blaze3d.vertex.PoseStack;
 /** Native baked-block and block-entity renderers with a private, non-ticking neighbor view. */
 public class BlockModelSource extends LayeredModelSource {
     private final List<Element> elements;
+    /** Source-local block states keyed by their original world positions. */
     protected final Map<BlockPos, BlockState> blocks;
+    /** Private block entities created for the preview level. */
     protected final Map<BlockPos, BlockEntity> blockEntities = new LinkedHashMap<>();
+    /** Non-ticking level view used by native block and block-entity renderers. */
     protected final PreviewLevel level;
     private final BlockPos origin;
     private final Optional<BlockDimensions> dimensions;
@@ -38,28 +41,65 @@ public class BlockModelSource extends LayeredModelSource {
         static SliceKey of(Slice slice) { return new SliceKey(slice.isolated()?slice.axis():LayerLayout.Axis.Y, slice.isolated()?slice.coordinate():0,slice.isolated()); }
     }
     private long geometryBuilds;
-    /** Diagnostic count: camera, layout spacing and time changes must not retessellate static geometry. */
+    /**
+     * Returns the diagnostic count of static geometry rebuilds.
+     *
+     * @return number of geometry rebuilds
+     */
     public long geometryBuilds() { return geometryBuilds; }
 
+    /**
+     * Creates a source that includes block entities and uses the zero origin.
+     *
+     * @param host level supplying registries and native rendering context
+     * @param infos structure block entries to render
+     */
     public BlockModelSource(Level host, List<StructureBlockInfo> infos) {
         this(host, infos, BlockPos.ZERO);
     }
 
-    /** Geometry-only sources skip private block entities and their renderers. */
+    /**
+     * Creates a source with optional private block entities and the zero origin.
+     *
+     * @param host level supplying registries and native rendering context
+     * @param infos structure block entries to render
+     * @param includeBlockEntities whether block entities should be created for the preview
+     */
     public BlockModelSource(Level host, List<StructureBlockInfo> infos, boolean includeBlockEntities) {
         this(host, infos, BlockPos.ZERO, includeBlockEntities);
     }
 
-    /** Keeps world-based block-entity references intact while rendering geometry close to zero. */
+    /**
+     * Creates a source with block entities and a source origin.
+     *
+     * @param host level supplying registries and native rendering context
+     * @param infos structure block entries to render
+     * @param origin source origin in the structure coordinates
+     */
     public BlockModelSource(Level host, List<StructureBlockInfo> infos, BlockPos origin) {
         this(host, infos, origin, true);
     }
 
+    /**
+     * Creates a source with a source origin and optional block entities.
+     *
+     * @param host level supplying registries and native rendering context
+     * @param infos structure block entries to render
+     * @param origin source origin in the structure coordinates
+     * @param includeBlockEntities whether block entities should be created for the preview
+     */
     public BlockModelSource(Level host, List<StructureBlockInfo> infos, BlockPos origin, boolean includeBlockEntities) {
         this(host, infos, origin, includeBlockEntities ? state -> true : null);
     }
 
-    /** Selects which block states need private block entities in this view. */
+    /**
+     * Creates a source with a predicate selecting private block entities.
+     *
+     * @param host level supplying registries and native rendering context
+     * @param infos structure block entries to render
+     * @param origin source origin in the structure coordinates
+     * @param includeBlockEntity predicate selecting block states that create entities, or {@code null} to skip all
+     */
     public BlockModelSource(Level host, List<StructureBlockInfo> infos, BlockPos origin,
                             @Nullable Predicate<BlockState> includeBlockEntity) {
         this.origin = origin.immutable();
@@ -92,7 +132,11 @@ public class BlockModelSource extends LayeredModelSource {
         } catch (RuntimeException | Error failure) { close(); throw failure; }
     }
 
-    /** Tight non-air block extents; returns empty when the source contains no blocks. */
+    /**
+     * Returns the tight non-air block extents.
+     *
+     * @return block dimensions, or an empty optional when the source contains no blocks
+     */
     public Optional<BlockDimensions> dimensions() { return dimensions; }
 
     private static void validateSpan(List<Element> elements) {
@@ -105,6 +149,7 @@ public class BlockModelSource extends LayeredModelSource {
     }
 
     @Override protected List<Element> elements() { return elements; }
+    /** @return immutable element list used as the geometry cache identity */
     @Override protected Object geometryKey() { return elements; }
     private final java.util.EnumMap<LayerLayout.Axis, Map<Integer, Map<net.minecraft.resources.ResourceLocation, Integer>>> statistics =
             new java.util.EnumMap<>(LayerLayout.Axis.class);
@@ -140,21 +185,45 @@ public class BlockModelSource extends LayeredModelSource {
         }
         return java.util.Optional.ofNullable(nearest);
     }
-    /** Adapter bridge: source-local rays and original source block coordinates. */
+    /**
+     * Picks a block using source-local rays and original source block coordinates.
+     *
+     * @param slice slice to test
+     * @param from source-local ray start
+     * @param to source-local ray end
+     * @return nearest block hit, or an empty optional when nothing was hit
+     */
     public java.util.Optional<BlockHit> pickNativeSlice(Slice slice, net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 to) {
         return pickSlice(slice, from, to);
     }
+    /**
+     * Returns the private preview level used by native renderers.
+     *
+     * @return preview level
+     */
     public PreviewLevel previewLevel() { return level; }
+    /**
+     * Returns the preview block entity at a source position.
+     *
+     * @param position source block position
+     * @return preview block entity, or {@code null} when none exists
+     */
     @Nullable public BlockEntity blockEntity(BlockPos position) { return blockEntities.get(position); }
 
     @Override protected void renderSlice(Slice slice, Context context) {
         drawStatic(slice,context,false);
         renderBlockEntities(slice, context);
     }
+    /** @param context render context receiving the assembled block source */
     @Override protected void renderAssembled(Context context) {
         var slice = new Slice(LayerLayout.Axis.Y,0,elements,false);
         drawStatic(slice,context,true); renderBlockEntities(slice,context);
     }
+    /**
+     * Renders static blocks and fluids without block entities.
+     *
+     * @param context render context
+     */
     protected void renderStaticAssembled(Context context) {
         var slice = new Slice(LayerLayout.Axis.Y,0,elements,false);
         renderBlocks(slice,context);renderFluids(slice,context);
@@ -182,6 +251,12 @@ public class BlockModelSource extends LayeredModelSource {
         geometry.values().forEach(CachedBlockGeometry::close);geometry.clear();cachedAxis=null;
     }
 
+    /**
+     * Renders native block models for a slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     protected void renderBlocks(Slice slice, Context context) {
         var dispatcher = Minecraft.getInstance().getBlockRenderer();
         var random = RandomSource.create(42);
@@ -206,7 +281,12 @@ public class BlockModelSource extends LayeredModelSource {
             } finally { context.pose().popPose(); }
         }
     }
-    /** Model appearance is distinct from the view used to reveal cut faces. */
+    /**
+     * Returns the world view used for model appearance and tint queries.
+     *
+     * @param slice slice currently being rendered
+     * @return appearance view
+     */
     protected net.minecraft.world.level.BlockAndTintGetter appearanceView(Slice slice) { return level; }
 
     private net.minecraft.world.level.BlockAndTintGetter renderView(Slice slice) {
@@ -229,6 +309,12 @@ public class BlockModelSource extends LayeredModelSource {
         };
     }
 
+    /**
+     * Renders native fluids for a slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     protected void renderFluids(Slice slice, Context context) {
         var view = renderView(slice);
         for (Element element : slice.elements()) {
@@ -245,6 +331,12 @@ public class BlockModelSource extends LayeredModelSource {
         }
     }
 
+    /**
+     * Renders preview block entities for a slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     protected void renderBlockEntities(Slice slice, Context context) {
         var selected=entitySlices.computeIfAbsent(SliceKey.of(slice),ignored -> slice.elements().stream()
                 .filter(element -> blockEntities.containsKey(new BlockPos(element.x(),element.y(),element.z()).offset(origin))).toList());
@@ -263,11 +355,39 @@ public class BlockModelSource extends LayeredModelSource {
         }
     }
 
-    /** Native adapters may draw their own cached structure and reuse these private block entities. */
+    /**
+     * Renders only the block entities in a slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     public void renderEntitiesOnly(Slice slice, Context context) { renderBlockEntities(slice, context); }
+    /**
+     * Renders only the fluids in a slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     public void renderFluidsOnly(Slice slice, Context context) { renderFluids(slice, context); }
+    /**
+     * Renders one native slice.
+     *
+     * @param slice slice to render
+     * @param context render context
+     */
     public void renderNativeSlice(Slice slice, Context context) { renderSlice(slice, context); }
+    /**
+     * Returns source-local geometry elements.
+     *
+     * @return source-local geometry elements
+     */
     public List<Element> geometryElements() { return elements; }
+    /**
+     * Reports whether a block entity should be rendered.
+     *
+     * @param entity block entity to test
+     * @return {@code true} when the entity should be rendered
+     */
     protected boolean shouldRenderBlockEntity(BlockEntity entity) { return true; }
 
     /** Vanilla fluid vertices use section-local coordinates and bypass PoseStack. */

@@ -25,18 +25,53 @@ public final class ScriptBlockRegistry implements ScriptBlockResolver, AutoClose
     private volatile boolean closed;
     private final cn.kycraft.lattice.scripting.module.PackageRegistry modulePackages = new cn.kycraft.lattice.scripting.module.PackageRegistry();
     private java.util.function.Function<ResourceUri, cn.kycraft.lattice.core.resource.view.ResourceAccess> resourceAccess = ignored -> null;
+    /**
+     * Installs the resource access policy used by future package sessions.
+     *
+     * @param factory creates access handles for package identities
+     */
     public synchronized void resourceAccess(java.util.function.Function<ResourceUri, cn.kycraft.lattice.core.resource.view.ResourceAccess> factory) {
         if (!packages.isEmpty() || closed) throw new IllegalStateException("Install access policy before preparing packages");
         resourceAccess = Objects.requireNonNull(factory);
     }
+    /**
+     * Returns the package registry for this resource generation.
+     *
+     * @return package registry
+     */
     public cn.kycraft.lattice.scripting.module.PackageRegistry modulePackages() { return modulePackages; }
+
+    /**
+     * Returns a stage that completes when all package sessions are ready.
+     *
+     * @return preparation stage
+     */
     public CompletionStage<Void> preparation() {
         return CompletableFuture.allOf(packages.values().stream().map(session -> session.ready).toArray(CompletableFuture[]::new));
     }
+    /**
+     * Creates a generation-scoped script block registry.
+     *
+     * @param scopeId resource scope id
+     * @param generation resource generation
+     * @param side logical side served by the registry
+     * @param authorized authorization predicate for block references
+     */
     public ScriptBlockRegistry(String scopeId, long generation, LogicalSide side, Predicate<ScriptBlockRef> authorized) {
         if (side == LogicalSide.BOTH) throw new IllegalArgumentException("Concrete script side required");
         this.scopeId = Objects.requireNonNull(scopeId); this.generation = generation; this.side = side; this.authorized = Objects.requireNonNull(authorized);
     }
+    /**
+     * Attaches one script package to its owning script thread and engine.
+     *
+     * @param owner script package
+     * @param thread owning script thread
+     * @param engine package script engine
+     * @param packageUri package resource identity
+     * @param explicitlyTrusted whether the package is trusted
+     * @param capacity submission ring capacity
+     * @return attached package session
+     */
     public synchronized PackageSession attach(ScriptPackage owner, ScriptThread thread, ScriptEngine engine,
                                                ResourceUri packageUri, boolean explicitlyTrusted, int capacity) {
         if (closed) throw new IllegalStateException("STALE_REFERENCE: script registry closed");
@@ -92,6 +127,7 @@ public final class ScriptBlockRegistry implements ScriptBlockResolver, AutoClose
             this.ring = thread.createSubmissionRing(scopeId, generation, capacity);
             thread.onTermination(() -> { close(); cleanup(); });
         }
+        /** Installs script-facing globals for this package session. */
         public void install() {
             requireOwner(); engine.registerGlobal("ScriptBlocks", new RegistrationApi(this));
             if (access != null) {
@@ -99,9 +135,31 @@ public final class ScriptBlockRegistry implements ScriptBlockResolver, AutoClose
                 engine.registerGlobal("Resources", resources);
             }
         }
+        /** Marks the package session ready after registration completes. */
         public void markReady() { requireOwner(); if (closed || stopped.get()) ready.cancel(false); else ready.complete(null); }
+
+        /**
+         * Fails package preparation and closes the session.
+         *
+         * @param failure preparation failure
+         */
         public void failPreparation(Throwable failure) { requireOwner(); ready.completeExceptionally(failure); close(); }
+
+        /**
+         * Returns the package readiness stage.
+         *
+         * @return readiness stage
+         */
         public CompletionStage<Void> preparation() { return ready.minimalCompletionStage(); }
+
+        /**
+         * Registers a script block callback.
+         *
+         * @param name block name
+         * @param contract block contract
+         * @param function callback function
+         * @throws ScriptException if the callback cannot be retained
+         */
         public void register(String name, ScriptContract contract, ScriptFunction function) throws ScriptException {
             requireOwner();
             if (closed || stopped.get() || ready.isDone()) throw new IllegalStateException("Script block registration is closed");
@@ -146,9 +204,18 @@ public final class ScriptBlockRegistry implements ScriptBlockResolver, AutoClose
         }
     }
 
+    /** Script-visible registration surface exposed to one package session. */
     public static final class RegistrationApi {
         private final PackageSession session;
         private RegistrationApi(PackageSession session) { this.session = session; }
+        /**
+         * Registers a script block from its JSON contract.
+         *
+         * @param name block name
+         * @param contractJson serialized block contract
+         * @param callback block callback
+         * @throws ScriptException if the callback cannot be retained
+         */
         @Api public void register(String name, String contractJson, ScriptFunction callback) throws ScriptException {
             session.register(name, ScriptReferenceCodec.contract(StrictResourceJson.parse(contractJson)), callback);
         }

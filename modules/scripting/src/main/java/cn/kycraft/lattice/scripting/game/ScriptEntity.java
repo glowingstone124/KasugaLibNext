@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/** Script handle for an entity in a loaded server dimension. */
 public final class ScriptEntity implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation dimension;
@@ -46,15 +47,42 @@ public final class ScriptEntity implements ReusableScriptHandle {
         this.uuid = uuid;
     }
 
+    /**
+     * Returns the entity UUID.
+     *
+     * @return entity UUID string
+     */
     @Api public String uuid() { return uuid.toString(); }
+
+    /**
+     * Reads the entity animation state.
+     *
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void animation(ScriptFunction done) throws ScriptException {
         game.call(done, () -> ScriptContentAnimation.snapshot(animationModel()));
     }
 
+    /**
+     * Sets an entity animation parameter.
+     *
+     * @param id parameter id
+     * @param value parameter value
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void setAnimationParameter(String id, ScriptValue value, ScriptFunction done) throws ScriptException {
         ScriptContentAnimation.set(game, this::animationModel, id, value, done);
     }
 
+    /**
+     * Reads an entity animation parameter.
+     *
+     * @param id parameter id
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void animationParameter(String id, ScriptFunction done) throws ScriptException {
         ScriptContentAnimation.get(game, this::animationModel, id, done);
     }
@@ -65,16 +93,38 @@ public final class ScriptEntity implements ReusableScriptHandle {
         return null;
     }
 
+    /**
+     * Returns the entity dimension.
+     *
+     * @return dimension resource id
+     */
     @Api public String dimension() { return dimension.toString(); }
 
+    /**
+     * Returns the entity inventory.
+     *
+     * @return entity inventory
+     */
     @Api
     public ScriptInventory inventory() { return game.items().entityInventory(dimension, uuid, null); }
 
+    /**
+     * Returns the entity inventory from one side.
+     *
+     * @param side side name, or {@code null} for the unrestricted inventory
+     * @return entity inventory
+     */
     @Api
     public ScriptInventory inventory(String side) {
         return game.items().entityInventory(dimension, uuid, ScriptItems.side(side));
     }
 
+    /**
+     * Reads the entity snapshot.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -83,6 +133,15 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Teleports the entity within its dimension.
+     *
+     * @param x target X coordinate
+     * @param y target Y coordinate
+     * @param z target Z coordinate
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void teleport(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         double px = GameData.coordinate(x);
@@ -96,6 +155,16 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Teleports the entity to another dimension or position.
+     *
+     * @param destination destination dimension id
+     * @param x target X coordinate
+     * @param y target Y coordinate
+     * @param z target Z coordinate
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void teleportTo(String destination, Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(destination);
@@ -114,6 +183,15 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the entity velocity.
+     *
+     * @param x velocity X component
+     * @param y velocity Y component
+     * @param z velocity Z component
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setVelocity(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vec3 velocity = new Vec3(GameData.coordinate(x), GameData.coordinate(y), GameData.coordinate(z));
@@ -125,6 +203,16 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Starts untracked mob navigation.
+     *
+     * @param x target X coordinate
+     * @param y target Y coordinate
+     * @param z target Z coordinate
+     * @param speed movement speed
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void navigate(Number x, Number y, Number z, Number speed, ScriptFunction callback) throws ScriptException {
         double px = GameData.coordinate(x);
@@ -141,6 +229,17 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Starts navigation with a timeout and completion tracking.
+     *
+     * @param x target X coordinate
+     * @param y target Y coordinate
+     * @param z target Z coordinate
+     * @param speed movement speed
+     * @param timeout timeout in ticks
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void navigateTo(Number x, Number y, Number z, Number speed, int timeout, ScriptFunction callback) throws ScriptException {
         Vec3 destination = GameData.vector(x, y, z);
@@ -155,6 +254,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads the current navigation state.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void navigation(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -172,6 +277,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Stops mob navigation.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void stopNavigation(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -184,11 +295,24 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads whether mob AI is enabled.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void isAiEnabled(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> !mob().isNoAi());
     }
 
+    /**
+     * Enables or disables mob AI.
+     *
+     * @param enabled whether AI should be enabled
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setAiEnabled(boolean enabled, ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -199,6 +323,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads a scripted goal state.
+     *
+     * @param name goal name
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void goal(String name, ScriptFunction callback) throws ScriptException {
         String id = GameData.name(name);
@@ -208,6 +339,14 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Enables or disables a scripted goal.
+     *
+     * @param name goal name
+     * @param enabled whether the goal should be enabled
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setGoalEnabled(String name, boolean enabled, ScriptFunction callback) throws ScriptException {
         String id = GameData.name(name);
@@ -222,6 +361,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         return mob.scriptGoal(id);
     }
 
+    /**
+     * Reads the mob target.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void target(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -230,6 +375,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the mob target.
+     *
+     * @param target target entity UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setTarget(String target, ScriptFunction callback) throws ScriptException {
         UUID targetId = UUID.fromString(target);
@@ -244,6 +396,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Clears the mob target.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void clearTarget(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -253,6 +411,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the custom entity name.
+     *
+     * @param name name text, or an empty string to clear it
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setName(String name, ScriptFunction callback) throws ScriptException {
         if (name.length() > 256) throw new IllegalArgumentException("Entity name is too long");
@@ -262,6 +427,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets living entity health.
+     *
+     * @param health positive health value
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setHealth(Number health, ScriptFunction callback) throws ScriptException {
         double value = GameData.coordinate(health);
@@ -273,12 +445,28 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads an equipment slot.
+     *
+     * @param slot equipment slot name
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void equipment(String slot, ScriptFunction callback) throws ScriptException {
         EquipmentSlot equipment = EquipmentSlot.byName(slot);
         game.call(callback, () -> ScriptItem.snapshot(equipmentOwner(equipment).getItemBySlot(equipment)));
     }
 
+    /**
+     * Sets an equipment slot.
+     *
+     * @param slot equipment slot name
+     * @param id item resource id
+     * @param count item count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setEquipment(String slot, String id, int count, ScriptFunction callback) throws ScriptException {
         EquipmentSlot equipment = EquipmentSlot.byName(slot);
@@ -298,6 +486,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Clears an equipment slot.
+     *
+     * @param slot equipment slot name
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void clearEquipment(String slot, ScriptFunction callback) throws ScriptException {
         EquipmentSlot equipment = EquipmentSlot.byName(slot);
@@ -309,6 +504,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Lists active effects.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void effects(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -318,6 +519,14 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Adds a status effect.
+     *
+     * @param id effect resource id
+     * @param value effect options
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void addEffect(String id, ScriptValue value, ScriptFunction callback) throws ScriptException {
         ResourceLocation effectId = GameData.id(id);
@@ -333,17 +542,36 @@ public final class ScriptEntity implements ReusableScriptHandle {
                 new MobEffectInstance(ScriptEffect.resolve(effectId), duration, amplifier, ambient, particles, icon)));
     }
 
+    /**
+     * Removes one status effect.
+     *
+     * @param id effect resource id
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void removeEffect(String id, ScriptFunction callback) throws ScriptException {
         ResourceLocation effectId = GameData.id(id);
         game.call(callback, () -> living().removeEffect(ScriptEffect.resolve(effectId)));
     }
 
+    /**
+     * Clears all status effects.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void clearEffects(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> living().removeAllEffects());
     }
 
+    /**
+     * Reads vehicle and passenger relationships.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void riding(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -358,6 +586,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Mounts this entity on another entity.
+     *
+     * @param vehicle vehicle entity
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void mount(ScriptEntity vehicle, ScriptFunction callback) throws ScriptException {
         if (vehicle.game != game || !vehicle.dimension.equals(dimension)) {
@@ -371,6 +606,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Dismounts this entity.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void dismount(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -381,11 +622,26 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Applies generic damage.
+     *
+     * @param damage damage amount
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void hurt(Number damage, ScriptFunction callback) throws ScriptException {
         applyDamage(damage, null, callback);
     }
 
+    /**
+     * Applies damage attributed to an attacker.
+     *
+     * @param damage damage amount
+     * @param attacker attacker entity UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void hurt(Number damage, String attacker, ScriptFunction callback) throws ScriptException {
         applyDamage(damage, UUID.fromString(attacker), callback);
@@ -407,6 +663,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Discards the entity.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void discard(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -417,6 +679,12 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads a dropped-item entity snapshot.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void droppedItem(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -430,6 +698,14 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Replaces a dropped item stack.
+     *
+     * @param item item resource id
+     * @param count item count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setDroppedItem(String item, int count, ScriptFunction callback) throws ScriptException {
         ResourceLocation key = GameData.id(item);
@@ -440,6 +716,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the dropped item's pickup delay.
+     *
+     * @param ticks delay in ticks
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setPickupDelay(int ticks, ScriptFunction callback) throws ScriptException {
         if (ticks < 0 || ticks > Short.MAX_VALUE) throw new IllegalArgumentException("Item pickup delay must be 0–32767 ticks");
@@ -449,6 +732,13 @@ public final class ScriptEntity implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the dropped item's pickup target.
+     *
+     * @param player player UUID, or an empty string to clear the target
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setPickupTarget(String player, ScriptFunction callback) throws ScriptException {
         UUID target = player.isEmpty() ? null : UUID.fromString(player);
@@ -463,11 +753,24 @@ public final class ScriptEntity implements ReusableScriptHandle {
         return item;
     }
 
+    /**
+     * Reads package-scoped persistent entity data.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void getData(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> ScriptWorldData.read(entity().getPersistentData(), game.packageName));
     }
 
+    /**
+     * Writes package-scoped persistent entity data.
+     *
+     * @param data data to encode
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setData(ScriptValue data, ScriptFunction callback) throws ScriptException {
         String value = GameData.encode(data, ScriptWorldData.MAX_VALUE_LENGTH);

@@ -19,6 +19,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.Map;
 import java.util.UUID;
 
+/** Provides server-side operations for one registered item ID. */
 public final class ScriptItem implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -28,8 +29,21 @@ public final class ScriptItem implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the item ID.
+     *
+     * @return the item resource location
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Gives item stacks to a player and reports the delivered count.
+     *
+     * @param player the target player UUID
+     * @param count the requested item count
+     * @param callback the callback receiving the delivered count
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void give(String player, int count, ScriptFunction callback) throws ScriptException {
         UUID playerId = UUID.fromString(player);
@@ -50,6 +64,14 @@ public final class ScriptItem implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Removes items from a player's inventory and reports the removed count.
+     *
+     * @param player the target player UUID
+     * @param count the requested item count
+     * @param callback the callback receiving the removed count
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void take(String player, int count, ScriptFunction callback) throws ScriptException {
         UUID playerId = UUID.fromString(player);
@@ -67,12 +89,27 @@ public final class ScriptItem implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads the current cooldown progress for this item.
+     *
+     * @param player the target player UUID
+     * @param callback the callback receiving the cooldown progress
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void cooldown(String player, ScriptFunction callback) throws ScriptException {
         UUID target = UUID.fromString(player);
         game.call(callback, () -> game.runtime.player(target).getCooldowns().getCooldownPercent(resolve(id), 0));
     }
 
+    /**
+     * Sets or clears this item's cooldown for a player.
+     *
+     * @param player the target player UUID
+     * @param ticks the cooldown duration in ticks, or zero to clear it
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setCooldown(String player, int ticks, ScriptFunction callback) throws ScriptException {
         if (ticks < 0 || ticks > 72_000) throw new IllegalArgumentException("Item cooldown must be 0–72000 ticks");
@@ -86,6 +123,17 @@ public final class ScriptItem implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Drops item stacks at a loaded world position.
+     *
+     * @param dimension the dimension resource location
+     * @param x the drop X coordinate
+     * @param y the drop Y coordinate
+     * @param z the drop Z coordinate
+     * @param count the item count
+     * @param callback the callback receiving the spawned entity handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void drop(String dimension, Number x, Number y, Number z, int count, ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);

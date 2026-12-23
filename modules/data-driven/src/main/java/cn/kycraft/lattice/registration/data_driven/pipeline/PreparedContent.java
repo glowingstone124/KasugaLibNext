@@ -46,6 +46,18 @@ public record PreparedContent(
 ) {
     /**
      * Creates prepared content without index-file provenance or compiled artifacts.
+     *
+     * @param hostModId mod that owns the session
+     * @param options strict or legacy build policy
+     * @param sources prepared source descriptors
+     * @param definitions definitions selected for apply
+     * @param allDefinitions all parsed definition candidates
+     * @param registerFiles registration content files
+     * @param reloadFiles reload content files
+     * @param claims registry claims collected during preparation
+     * @param diagnostics preparation diagnostics
+     * @param dependencies owner dependency graph
+     * @param reservedSymbols symbols reserved by the host
      */
     public PreparedContent(
             String hostModId,
@@ -79,6 +91,19 @@ public record PreparedContent(
 
     /**
      * Creates prepared content with index-file provenance but no compiled artifacts.
+     *
+     * @param hostModId mod that owns the session
+     * @param options strict or legacy build policy
+     * @param sources prepared source descriptors
+     * @param definitions definitions selected for apply
+     * @param allDefinitions all parsed definition candidates
+     * @param registerFiles registration content files
+     * @param reloadFiles reload content files
+     * @param indexFiles discovered index manifests
+     * @param claims registry claims collected during preparation
+     * @param diagnostics preparation diagnostics
+     * @param dependencies owner dependency graph
+     * @param reservedSymbols symbols reserved by the host
      */
     public PreparedContent(
             String hostModId,

@@ -11,9 +11,16 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.function.Function;
 
+/** Class loader that redirects Micronaut metadata lookup to a mod resource path. */
 public class ModComplexClassLoader extends ClassLoader {
     private final Function<String, Path> pathFinder;
 
+    /**
+     * Creates a loader with a parent loader and resource path resolver.
+     *
+     * @param superLoader parent class loader
+     * @param pathFinder resolves redirected resource names
+     */
     public ModComplexClassLoader(ClassLoader superLoader, Function<String, Path> pathFinder) {
         super(superLoader);
         this.pathFinder = pathFinder;
@@ -38,6 +45,13 @@ public class ModComplexClassLoader extends ClassLoader {
         return super.getResources(name);
     }
 
+    /**
+     * Resolves one redirected resource name.
+     *
+     * @param name resource name
+     * @return enumeration containing the resolved resource URL
+     * @throws IOException if the resolved path cannot be converted to a URL
+     */
     protected Enumeration<URL> readResourcesRedirected(String name) throws IOException {
         return Collections.enumeration(List.of(pathFinder.apply(name).toUri().toURL()));
     }

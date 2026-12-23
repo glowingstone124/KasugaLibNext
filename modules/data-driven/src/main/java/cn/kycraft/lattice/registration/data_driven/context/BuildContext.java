@@ -28,14 +28,35 @@ public class BuildContext {
     private final Map<String, Map<String, Object>> metaStore = new LinkedHashMap<>();
     private LocatedDefinition<?> currentDefinition;
 
+    /**
+     * Creates a legacy non-strict build context.
+     *
+     * @param modId host mod id
+     * @param rootGroup root registration group
+     */
     public BuildContext(String modId, JsonRegistryGroup rootGroup) {
         this(modId, rootGroup, false, PreparedArtifacts.empty());
     }
 
+    /**
+     * Creates a build context with an explicit strict-mode flag.
+     *
+     * @param modId host mod id
+     * @param rootGroup root registration group
+     * @param strict whether strict validation is active
+     */
     public BuildContext(String modId, JsonRegistryGroup rootGroup, boolean strict) {
         this(modId, rootGroup, strict, PreparedArtifacts.empty());
     }
 
+    /**
+     * Creates a build context with prepared artifacts.
+     *
+     * @param modId host mod id
+     * @param rootGroup root registration group
+     * @param strict whether strict validation is active
+     * @param artifacts immutable artifacts prepared for this session
+     */
     public BuildContext(
             String modId,
             JsonRegistryGroup rootGroup,
@@ -49,21 +70,39 @@ public class BuildContext {
     }
 
     /**
-     * Historical name for the host mod id. Use {@link #getHostModId()} when the distinction from a
-     * content source owner matters.
+     * Returns the historical host mod id accessor. Use {@link #getHostModId()} when the distinction
+     * from a content source owner matters.
+     *
+     * @return host mod id
      */
     public String getModId() { return modId; }
 
-    /** Returns the mod id hosting this build, which may differ from a content source owner. */
+    /**
+     * Returns the mod id hosting this build, which may differ from a content source owner.
+     *
+     * @return host mod id
+     */
     public String getHostModId() { return modId; }
 
-    /** Returns the root group receiving registrations created by handlers. */
+    /**
+     * Returns the root group receiving registrations created by handlers.
+     *
+     * @return root registration group
+     */
     public JsonRegistryGroup getRootGroup() { return rootGroup; }
 
-    /** Returns whether strict preflight and validation are enabled. */
+    /**
+     * Returns whether strict preflight and validation are enabled.
+     *
+     * @return {@code true} when strict mode is enabled
+     */
     public boolean isStrict() { return strict; }
 
-    /** Returns the immutable artifacts compiled for this pass. */
+    /**
+     * Returns the immutable artifacts compiled for this pass.
+     *
+     * @return prepared artifacts
+     */
     public PreparedArtifacts artifacts() {
         return artifacts;
     }
@@ -73,48 +112,88 @@ public class BuildContext {
      *
      * @param type the artifact class
      * @param <T> the artifact type
+     * @return the prepared artifact
      * @throws IllegalArgumentException if the artifact is absent
      */
     public <T> T artifact(Class<T> type) {
         return artifacts.get(type);
     }
 
-    /** Returns the definition currently being applied, if any. */
+    /**
+     * Returns the definition currently being applied, if any.
+     *
+     * @return current definition, or an empty optional outside an apply scope
+     */
     public Optional<LocatedDefinition<?>> getCurrentDefinition() {
         return Optional.ofNullable(currentDefinition);
     }
 
+    /**
+     * Returns the current content source id, when an apply scope is active.
+     *
+     * @return source id, or {@code null} outside an apply scope
+     */
     @Nullable
     public String getSourceId() {
         return currentDefinition == null ? null : currentDefinition.source().sourceId();
     }
 
+    /**
+     * Returns the current content owner id, when an apply scope is active.
+     *
+     * @return owner id, or {@code null} outside an apply scope
+     */
     @Nullable
     public String getOwnerId() {
         return currentDefinition == null ? null : currentDefinition.source().ownerId();
     }
 
+    /**
+     * Returns namespaces declared by the current definition source.
+     *
+     * @return source namespaces, or an empty set outside an apply scope
+     */
     public Set<String> getNamespaces() {
         return currentDefinition == null ? Set.of() : currentDefinition.source().namespaces();
     }
 
+    /**
+     * Returns the current handler type, when an apply scope is active.
+     *
+     * @return handler type, or {@code null} outside an apply scope
+     */
     @Nullable
     public String getCurrentHandlerType() {
         return currentDefinition == null ? null : currentDefinition.typeName();
     }
 
+    /**
+     * Returns the current logical content path, when an apply scope is active.
+     *
+     * @return logical path, or {@code null} outside an apply scope
+     */
     @Nullable
     public String getCurrentLogicalPath() {
         return currentDefinition == null ? null : currentDefinition.logicalPath().value();
     }
 
+    /**
+     * Returns the current JSON pointer, when an apply scope is active.
+     *
+     * @return JSON pointer, or {@code null} outside an apply scope
+     */
     @Nullable
     public String getCurrentJsonPointer() {
         return currentDefinition == null ? null : currentDefinition.jsonPointer();
     }
 
     /**
-     * Runs apply while exposing immutable source and definition provenance to the handler.
+     * Runs an action while exposing immutable source and definition provenance to the handler.
+     *
+     * @param definition definition exposed during the action
+     * @param action action executed within the definition scope
+     * @param <R> action result type
+     * @return action result
      */
     public <R> R withCurrentDefinition(LocatedDefinition<?> definition, Supplier<R> action) {
         LocatedDefinition<?> previous = currentDefinition;
@@ -126,11 +205,27 @@ public class BuildContext {
         }
     }
 
+    /**
+     * Stores metadata for one definition id.
+     *
+     * @param typeName definition type name
+     * @param id definition id
+     * @param value metadata value
+     * @param <T> metadata type
+     */
     @SuppressWarnings("unchecked")
     public <T> void putMeta(String typeName, String id, T value) {
         metaStore.computeIfAbsent(typeName, k -> new LinkedHashMap<>()).put(id, value);
     }
 
+    /**
+     * Returns metadata previously stored for one definition id.
+     *
+     * @param typeName definition type name
+     * @param id definition id
+     * @param <T> metadata type
+     * @return stored metadata, or {@code null} when absent
+     */
     @SuppressWarnings("unchecked")
     public <T> T getMeta(String typeName, String id) {
         Map<String, Object> map = metaStore.get(typeName);

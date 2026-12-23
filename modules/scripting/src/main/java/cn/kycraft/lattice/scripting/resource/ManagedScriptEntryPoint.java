@@ -15,17 +15,42 @@ import java.util.function.*;
 
 /** Opt-in script packages from routed, leased files. Does not share legacy global package registries. */
 public final class ManagedScriptEntryPoint implements ResourceEntryPoint {
+    /** Resource entry-point identifier used by the managed script loader. */
     public static final String ID = "lattice:script_blocks";
     private final Function<String, ScriptEngineType<?>> engines;
     private final Predicate<ResourceDescriptor> trusted;
     private final Predicate<ScriptBlockRef> authorized;
+    /** Creates resource access for one managed script package invocation. */
     @FunctionalInterface public interface AccessFactory {
+        /**
+         * Creates resource access for a package.
+         *
+         * @param batch the resource batch being prepared
+         * @param context the invocation context
+         * @param scriptPackage the package identity
+         * @return package resource access, or {@code null} when no access is needed
+         */
         cn.kycraft.lattice.core.resource.view.ResourceAccess create(ResourceBatch batch, InvocationContext context, cn.kycraft.lattice.core.resource.identity.ResourceUri scriptPackage);
     }
     private final AccessFactory access;
+    /**
+     * Creates a managed entry point with no additional package resource access.
+     *
+     * @param engines resolves script engines by name
+     * @param trusted checks whether routed resources are trusted
+     * @param authorized checks whether script blocks are authorized
+     */
     public ManagedScriptEntryPoint(Function<String, ScriptEngineType<?>> engines, Predicate<ResourceDescriptor> trusted, Predicate<ScriptBlockRef> authorized) {
         this(engines, trusted, authorized, (batch, context, identity) -> null);
     }
+    /**
+     * Creates a managed entry point with a custom package resource-access factory.
+     *
+     * @param engines resolves script engines by name
+     * @param trusted checks whether routed resources are trusted
+     * @param authorized checks whether script blocks are authorized
+     * @param access creates resource access for each package
+     */
     public ManagedScriptEntryPoint(Function<String, ScriptEngineType<?>> engines, Predicate<ResourceDescriptor> trusted, Predicate<ScriptBlockRef> authorized, AccessFactory access) {
         this.engines = engines; this.trusted = trusted; this.authorized = authorized; this.access = access;
     }

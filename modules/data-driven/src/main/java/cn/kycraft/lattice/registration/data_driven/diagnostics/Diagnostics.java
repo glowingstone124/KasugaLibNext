@@ -60,6 +60,9 @@ public final class Diagnostics {
      * Records a failure against {@code modId}. Equivalent to
      * {@link JsonTreeBuilder#addLoadingError(String, Throwable)}; use whichever names the caller's
      * intent.
+     *
+     * @param modId owning mod id
+     * @param error failure to record
      */
     public static void report(String modId, Throwable error) {
         JsonTreeBuilder.addLoadingError(modId, error);
@@ -69,17 +72,28 @@ public final class Diagnostics {
      * Snapshot of the errors recorded for {@code modId}; empty when the mod has none. Delegates to
      * {@link JsonTreeBuilder#getLoadingErrors(String)}, whose result is the documented assertion
      * target.
+     *
+     * @param modId owning mod id
+     * @return snapshot of recorded failures
      */
     public static List<Throwable> errors(String modId) {
         return JsonTreeBuilder.getLoadingErrors(modId);
     }
 
-    /** Every mod's errors keyed by mod id, mods ordered by id. Delegates to the existing bucket. */
+    /**
+     * Every mod's errors keyed by mod id, mods ordered by id.
+     *
+     * @return snapshots keyed by mod id
+     */
     public static Map<String, List<Throwable>> errorsByMod() {
         return JsonTreeBuilder.getLoadingErrorsByMod();
     }
 
-    /** Drops {@code modId}'s bucket; other mods and every source bucket are untouched. */
+    /**
+     * Drops {@code modId}'s bucket. Other mods and every source bucket are untouched.
+     *
+     * @param modId owning mod id
+     */
     public static void clear(String modId) {
         JsonTreeBuilder.clearLoadingErrors(modId);
     }
@@ -92,6 +106,10 @@ public final class Diagnostics {
      *
      * <p>The key is the addressing unit of that domain: a resource path for assets, a file name for
      * config, the owning namespace for reload data. It is never a mod id bucket — that is dimension 1.
+     *
+     * @param domain failure domain
+     * @param key source key within the domain
+     * @param error failure to record
      */
     public static void report(Domain domain, String key, Throwable error) {
         Objects.requireNonNull(domain, "domain");
@@ -103,7 +121,13 @@ public final class Diagnostics {
         }
     }
 
-    /** Snapshot of one source bucket; empty when nothing was reported for that domain/key pair. */
+    /**
+     * Snapshot of one source bucket. Empty when nothing was reported for that domain/key pair.
+     *
+     * @param domain failure domain
+     * @param key source key within the domain
+     * @return snapshot of recorded failures
+     */
     public static List<Throwable> errors(Domain domain, String key) {
         List<Throwable> bucket = errorsBySource.get(new SourceKey(domain, key));
         if (bucket == null) return List.of();
@@ -112,7 +136,12 @@ public final class Diagnostics {
         }
     }
 
-    /** Every error of {@code domain}, sources ordered by key. */
+    /**
+     * Returns every error of {@code domain}, with sources ordered by key.
+     *
+     * @param domain failure domain
+     * @return failures in deterministic source order
+     */
     public static List<Throwable> errors(Domain domain) {
         List<Throwable> all = new ArrayList<>();
         for (String key : sourceKeys(domain)) {
@@ -121,12 +150,16 @@ public final class Diagnostics {
         return List.copyOf(all);
     }
 
-    /** Drops every source bucket of {@code domain}, leaving other domains and all mod buckets alone. */
+    /**
+     * Drops every source bucket of {@code domain}, leaving other domains and all mod buckets alone.
+     *
+     * @param domain failure domain to clear
+     */
     public static void clear(Domain domain) {
         errorsBySource.keySet().removeIf(sourceKey -> sourceKey.domain() == domain);
     }
 
-    /** Drops both dimensions completely. */
+    /** Drops both diagnostic dimensions completely. */
     public static void clearAll() {
         errorsBySource.clear();
         JsonTreeBuilder.clearLoadingErrors();
@@ -139,6 +172,8 @@ public final class Diagnostics {
      * for a mod bucket and {@code "<DOMAIN>[<key>]: N error(s)"} for a source bucket. Mods come first,
      * ordered by id; then the domains in declaration order, their sources ordered by key. Deterministic,
      * so callers (the {@code /lattice_data errors} command, tests) can assert on it.
+     *
+     * @return deterministic summary lines for non-empty buckets
      */
     public static List<String> summarize() {
         List<String> lines = new ArrayList<>();
@@ -162,6 +197,10 @@ public final class Diagnostics {
      * The label {@link #summarize()} gives one source bucket: {@code "<DOMAIN>[<key>]"}. Kept here so
      * the per-source detail view ({@code /lattice_data errors <mod>}) prefixes an individual reload
      * failure with the exact same label the summary line uses, instead of a second copy of the format.
+     *
+     * @param domain failure domain
+     * @param key source key
+     * @return formatted source-bucket label
      */
     static String bucketLabel(Domain domain, String key) {
         return domain + "[" + key + "]";

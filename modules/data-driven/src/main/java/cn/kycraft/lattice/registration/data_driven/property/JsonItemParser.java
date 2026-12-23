@@ -20,6 +20,7 @@ import java.util.function.Function;
  */
 public class JsonItemParser {
 
+    /** Shared parser instance used by built-in item handlers. */
     public static final JsonItemParser INSTANCE = new JsonItemParser();
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -45,7 +46,12 @@ public class JsonItemParser {
         parsers.put("no_repair", (k, v) -> GsonBindings.GSON.fromJson(v, Boolean.class) ? props -> { props.setNoRepair(); return props; } : null);
     }
 
-    /** Parses recognized item properties into modifiers; unknown or invalid legacy values are skipped. */
+    /**
+     * Parses recognized item properties into modifiers; unknown or invalid legacy values are skipped.
+     *
+     * @param json item property object, or {@code null}
+     * @return property modifiers in JSON entry order
+     */
     public List<Function<Item.Properties, Item.Properties>> parseItemProperties(JsonObject json) {
         if (json == null) return List.of();
         List<Function<Item.Properties, Item.Properties>> result = new ArrayList<>();
@@ -186,8 +192,8 @@ public class JsonItemParser {
         );
     }
 
-    @FunctionalInterface
     /** Converts one JSON property value into a modifier for item properties. */
+    @FunctionalInterface
     public interface ItemPropertyParser {
         /**
          * Parses a property value and returns the modifier to apply.

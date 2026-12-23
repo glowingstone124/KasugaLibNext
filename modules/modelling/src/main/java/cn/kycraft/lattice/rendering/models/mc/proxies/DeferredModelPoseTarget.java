@@ -17,6 +17,10 @@ import java.util.Objects;
  */
 public final class DeferredModelPoseTarget implements AnimationTarget<PoseOutput> {
 
+    /** Creates an unbound deferred model pose target. */
+    public DeferredModelPoseTarget() {
+    }
+
     @Nullable
     private ModelPoseTarget delegate;
     @Nullable
@@ -28,6 +32,11 @@ public final class DeferredModelPoseTarget implements AnimationTarget<PoseOutput
         return AnimationTargetRef.modelPose();
     }
 
+    /**
+     * Binds this target to a model and republishes the latest pose if present.
+     *
+     * @param model model receiving future pose publications
+     */
     public synchronized void rebind(ModelInstance model) {
         Objects.requireNonNull(model, "model");
         if (closed) {

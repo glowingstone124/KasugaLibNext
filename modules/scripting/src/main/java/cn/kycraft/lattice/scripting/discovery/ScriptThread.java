@@ -89,6 +89,7 @@ public class ScriptThread extends Thread {
     /**
      * Queues a task on this script thread.
      *
+     * @param task the task to run on the script thread
      * @throws java.util.concurrent.RejectedExecutionException if the thread is shutting down or
      *         its bounded queue is full
      */
@@ -106,9 +107,17 @@ public class ScriptThread extends Thread {
         return submissionRings.stream().anyMatch(ScriptSubmissionRing::hasPending);
     }
 
+    /** Wakes the script thread so it can process pending work. */
     public void wakeup() { synchronized (this) { this.notifyAll(); } }
 
-    /** Creates a bounded submission ring drained by this thread on every loop iteration. */
+    /**
+     * Creates a bounded submission ring drained by this thread on every loop iteration.
+     *
+     * @param scopeId the resource scope associated with the ring
+     * @param generation the scope generation associated with the ring
+     * @param capacity the maximum number of queued submissions
+     * @return the new submission ring
+     */
     public ScriptSubmissionRing createSubmissionRing(String scopeId, long generation, int capacity) {
         synchronized (pendingTasks) {
             if (shouldShutdown.get()) throw new java.util.concurrent.RejectedExecutionException("Script thread closed");
@@ -117,7 +126,11 @@ public class ScriptThread extends Thread {
         }
     }
 
-    /** Engine-valued resources must be released on their owner before engine.close(). */
+    /**
+     * Registers a resource cleanup action for this thread.
+     *
+     * @param action the cleanup action
+     */
     public void onTermination(Runnable action) {
         synchronized (pendingTasks) {
             if (shouldShutdown.get()) throw new java.util.concurrent.RejectedExecutionException("Script thread closed");
@@ -125,10 +138,19 @@ public class ScriptThread extends Thread {
         }
     }
 
-    /** Returns whether {@code candidate} is the engine owned by this thread. */
+    /**
+     * Returns whether {@code candidate} is the engine owned by this thread.
+     *
+     * @param candidate the engine to compare
+     * @return whether this thread owns the engine
+     */
     public boolean owns(ScriptEngine candidate) { return engine == candidate; }
 
-    /** Requests shutdown and returns a future completed after cleanup and engine close. */
+    /**
+     * Requests shutdown and returns a future completed after cleanup and engine close.
+     *
+     * @return the shutdown completion future
+     */
     public CompletableFuture<Void> shutdown() {
         synchronized (pendingTasks) { shouldShutdown.set(true); pendingTasks.clear(); }
         submissionRings.forEach(ScriptSubmissionRing::close);

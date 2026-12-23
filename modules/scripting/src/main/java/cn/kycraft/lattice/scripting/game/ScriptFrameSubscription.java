@@ -40,6 +40,7 @@ public final class ScriptFrameSubscription implements ReusableScriptHandle, Scri
      * Stops the frame feed without closing its camera.
      *
      * @param callback completion receiving whether the subscription was removed
+     * @throws ScriptException if the callback cannot be invoked
      */
     @Api public void remove(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {

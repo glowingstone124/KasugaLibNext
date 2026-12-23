@@ -27,9 +27,17 @@ import net.neoforged.neoforgespi.language.IModInfo;
  * }</pre>
  */
 public class ModApplicationContext {
-    /** Creates a context scanning the main class and its package hierarchy. */
+    /** Creates a context factory holder. */
+    public ModApplicationContext() {}
+
+    /**
+     * Creates a context scanning the main class and its package hierarchy.
+     *
+     * @param modMainClass mod entry class used as the scan root
+     * @return an unstarted Micronaut context
+     */
     public static ApplicationContext create(Class<?> modMainClass) {
-        return create(modMainClass, null);
+        return create(modMainClass, (String[]) null);
     }
 
     /**

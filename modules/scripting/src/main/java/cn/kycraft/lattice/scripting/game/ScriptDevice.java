@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/** Script handle for a registered device instance. */
 public final class ScriptDevice implements ReusableScriptHandle {
     private final ScriptGame game;
     private final UUID id;
@@ -30,8 +31,19 @@ public final class ScriptDevice implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the device UUID.
+     *
+     * @return device UUID string
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Reads the device snapshot.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> snapshot(id, device()));
     }
@@ -46,6 +58,13 @@ public final class ScriptDevice implements ReusableScriptHandle {
         return snapshot;
     }
 
+    /**
+     * Writes generic JSON data to a script-defined device.
+     *
+     * @param value data value
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void setData(ScriptValue value, ScriptFunction callback) throws ScriptException {
         String encoded = GameData.encode(value, ScriptWorldData.MAX_VALUE_LENGTH);
         game.call(callback, () -> {
@@ -61,6 +80,12 @@ public final class ScriptDevice implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads all device attributes.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void attributes(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             device();
@@ -82,6 +107,14 @@ public final class ScriptDevice implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Adds a device attribute.
+     *
+     * @param type attribute type id
+     * @param data attribute data
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void addAttribute(String type, ScriptValue data, ScriptFunction callback) throws ScriptException {
         ResourceLocation attributeId = GameData.id(type);
         String encoded = GameData.encode(data, 16_384);
@@ -98,6 +131,14 @@ public final class ScriptDevice implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Removes a device attribute.
+     *
+     * @param type attribute type id
+     * @param data attribute data
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void removeAttribute(String type, ScriptValue data, ScriptFunction callback) throws ScriptException {
         ResourceLocation attributeId = GameData.id(type);
         String encoded = GameData.encode(data, 16_384);
@@ -111,6 +152,12 @@ public final class ScriptDevice implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Removes a script-defined device.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             GlobalDeviceManager devices = game.runtime.deviceManager();
@@ -124,6 +171,13 @@ public final class ScriptDevice implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Merges another script-defined device into this device.
+     *
+     * @param sourceId source device UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void merge(String sourceId, ScriptFunction callback) throws ScriptException {
         UUID source = UUID.fromString(sourceId);
         game.call(callback, () -> {

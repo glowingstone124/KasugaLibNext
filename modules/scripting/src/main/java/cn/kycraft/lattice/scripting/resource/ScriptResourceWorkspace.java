@@ -46,24 +46,76 @@ public final class ScriptResourceWorkspace implements ReusableScriptHandle, Auto
         this.events = events;
     }
 
+    /**
+     * Reads metadata for a workspace path.
+     *
+     * @param path the workspace path
+     * @return a serializable metadata snapshot
+     * @throws IOException if the workspace cannot be queried
+     */
     @Api public Map<String, Object> stat(String path) throws IOException {
         return snapshot(access.workspaceStat(id, path));
     }
 
+    /**
+     * Lists the direct children of a workspace directory.
+     *
+     * @param path the workspace directory path
+     * @return the child paths
+     * @throws IOException if the workspace cannot be queried
+     */
     @Api public List<String> list(String path) throws IOException { return access.listWorkspace(id, path); }
 
+    /**
+     * Reads workspace data as UTF-8 text.
+     *
+     * @param path the workspace file path
+     * @param limit the maximum number of bytes to read
+     * @return the file contents
+     * @throws IOException if the file cannot be read
+     */
     @Api public String readText(String path, int limit) throws IOException {
         return new String(access.readWorkspace(id, path, limit), StandardCharsets.UTF_8);
     }
 
+    /**
+     * Reads workspace data and encodes it as Base64.
+     *
+     * @param path the workspace file path
+     * @param limit the maximum number of bytes to read
+     * @return the Base64-encoded file contents
+     * @throws IOException if the file cannot be read
+     */
     @Api public String readBase64(String path, int limit) throws IOException {
         return Base64.getEncoder().encodeToString(access.readWorkspace(id, path, limit));
     }
 
+    /**
+     * Writes UTF-8 text to a workspace file.
+     *
+     * @param path the workspace file path
+     * @param text the text to write
+     * @throws IOException if the file cannot be written
+     */
     @Api public void writeText(String path, String text) throws IOException { access.writeText(id, path, text); }
 
+    /**
+     * Deletes a workspace path.
+     *
+     * @param path the workspace path
+     * @return whether a path was deleted
+     * @throws IOException if the workspace cannot be modified
+     */
     @Api public boolean delete(String path) throws IOException { return access.delete(id, path); }
 
+    /**
+     * Applies a sequence of workspace edits atomically.
+     *
+     * @param operations an array of workspace edit objects
+     * @return metadata for the resulting workspace state
+     * @throws ScriptException if the operation value cannot be converted
+     * @throws IOException if the workspace cannot be modified
+     */
     @Api
     public Map<String, Object> transaction(ScriptValue operations) throws ScriptException, IOException {
         if (!(ScriptValues.toData(operations) instanceof List<?> values) || values.size() > 256) {
@@ -111,6 +163,14 @@ public final class ScriptResourceWorkspace implements ReusableScriptHandle, Auto
         throw new IllegalArgumentException("Expected a string workspace edit field: " + key);
     }
 
+    /**
+     * Subscribes to changes under a workspace path.
+     *
+     * @param path the workspace path to watch
+     * @param listener callback receiving change snapshots
+     * @return the subscription token
+     * @throws ScriptException if the callback cannot be retained
+     */
     @Api
     public int watch(String path, ScriptFunction listener) throws ScriptException {
         if (watches.size() >= MAX_WATCHES) throw new IllegalStateException("Too many workspace subscriptions");
@@ -131,6 +191,12 @@ public final class ScriptResourceWorkspace implements ReusableScriptHandle, Auto
         }
     }
 
+    /**
+     * Removes a workspace change subscription.
+     *
+     * @param token the token returned by {@link #watch(String, ScriptFunction)}
+     * @return whether a subscription was removed
+     */
     @Api
     public boolean unwatch(int token) {
         Watch watch = watches.remove(token);
@@ -139,6 +205,7 @@ public final class ScriptResourceWorkspace implements ReusableScriptHandle, Auto
         return true;
     }
 
+    /** Closes all workspace change subscriptions. */
     @Override public void close() {
         for (Watch watch : watches.values()) watch.close();
         watches.clear();

@@ -6,6 +6,7 @@ import cn.kycraft.lattice.scripting.security.Api;
 import cn.kycraft.lattice.scripting.value.ReusableScriptHandle;
 import cn.kycraft.lattice.scripting.value.ScriptFunction;
 
+/** Script handle for a physics distance joint. */
 public final class ScriptDistanceJoint implements ReusableScriptHandle {
     private final ScriptPhysicsWorld owner;
     private final DistanceJoint joint;
@@ -15,6 +16,13 @@ public final class ScriptDistanceJoint implements ReusableScriptHandle {
         this.joint = joint;
     }
 
+    /**
+     * Sets the joint rest length.
+     *
+     * @param length rest length
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void length(Number length, ScriptFunction callback) throws ScriptException {
         float rest = ScriptPhysicsWorld.positive(length, 1024, "Joint length");
         owner.game.call(callback, () -> {
@@ -24,6 +32,12 @@ public final class ScriptDistanceJoint implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Removes the joint from its physics world.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void remove(ScriptFunction callback) throws ScriptException {
         owner.game.call(callback, () -> {
             if (owner.isClosed() || !joint.isBound()) return false;

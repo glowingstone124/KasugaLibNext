@@ -11,6 +11,7 @@ import net.minecraft.world.entity.Entity;
 public interface CameraEntityPickRule {
     /** Hard bound for the spatial query, in blocks per face. */
     double MAX_INFLATION = 4;
+    /** Rule that accepts only direct hits. */
     CameraEntityPickRule EXACT = (entity, distance) -> 0;
 
     /**
@@ -18,10 +19,19 @@ public interface CameraEntityPickRule {
      * pickable candidates allowed by the camera's entity filter. Distance is measured from
      * the ray start to the entity's interpolated position. Negative or non-finite values
      * disable assistance; values above {@link #MAX_INFLATION} are clamped.
+     *
+     * @param entity candidate entity
+     * @param distance distance from the ray start to the interpolated entity position
+     * @return extra collision-box inflation in blocks per face
      */
     double inflation(Entity entity, double distance);
 
-    /** A constant margin in [0, 4] blocks. */
+    /**
+     * Creates a constant margin in the range from zero to four blocks.
+     *
+     * @param blocks margin in blocks per face
+     * @return constant pick rule
+     */
     static CameraEntityPickRule fixed(double blocks) {
         if (!(blocks >= 0 && blocks <= MAX_INFLATION))
             throw new IllegalArgumentException("Entity pick inflation must be in [0, " + MAX_INFLATION + "]");

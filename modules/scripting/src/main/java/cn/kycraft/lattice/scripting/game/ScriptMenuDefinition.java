@@ -80,7 +80,12 @@ public record ScriptMenuDefinition(String title, int width, List<Node> children,
      * @param y vertical GUI coordinate, or {@code -1} when positioned by the backend
      */
     public record ItemSlot(boolean player, int index, int x, int y) implements Node {
-        /** Creates a slot whose position is assigned by the menu backend. */
+        /**
+         * Creates a slot whose position is assigned by the menu backend.
+         *
+         * @param player whether the slot belongs to the player inventory
+         * @param index slot index within the selected inventory
+         */
         public ItemSlot(boolean player, int index) { this(player, index, -1, -1); }
 
         /**
@@ -100,7 +105,13 @@ public record ScriptMenuDefinition(String title, int width, List<Node> children,
      * @param id optional identifier used to update the progress value
      */
     public record Progress(float value, int width, int height, String id) implements Node {
-        /** Creates a progress indicator without an update identifier. */
+        /**
+         * Creates a progress indicator without an update identifier.
+         *
+         * @param value progress fraction
+         * @param width indicator width in GUI pixels
+         * @param height indicator height in GUI pixels
+         */
         public Progress(float value, int width, int height) { this(value, width, height, ""); }
     }
 

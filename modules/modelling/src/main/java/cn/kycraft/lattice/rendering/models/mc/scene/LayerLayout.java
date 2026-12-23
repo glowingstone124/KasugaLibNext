@@ -1,6 +1,13 @@
 package cn.kycraft.lattice.rendering.models.mc.scene;
 
-/** Immutable display layout. Layer coordinates always belong to the source's local frame. */
+/**
+ * Immutable display layout. Layer coordinates always belong to the source's local frame.
+ *
+ * @param axis layer axis
+ * @param firstLayer first included layer
+ * @param lastLayer last included layer
+ * @param separation displacement between layers
+ */
 public record LayerLayout(Axis axis, int firstLayer, int lastLayer, double separation) {
     public static final LayerLayout ASSEMBLED = new LayerLayout(Axis.Y, Integer.MIN_VALUE, Integer.MAX_VALUE, 0);
 

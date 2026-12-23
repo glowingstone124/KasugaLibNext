@@ -49,11 +49,23 @@ public final class ScriptResources implements ReusableScriptHandle {
         this.engine = engine;
     }
 
+    /**
+     * Tests whether a package resource exists.
+     *
+     * @param path the portable resource path
+     * @return whether the resource exists
+     */
     @Api public boolean exists(String path) {
         ResolvedPackage owner = owner();
         return owner.packResources().exists(owner.packRelativeRoot(), path(path, true));
     }
 
+    /**
+     * Lists the direct children of a package resource directory.
+     *
+     * @param path the portable directory path
+     * @return sorted child paths
+     */
     @Api public List<String> list(String path) {
         ResolvedPackage owner = owner();
         if (!(owner.packResources() instanceof HierarchicalScopedPackResources files)) {
@@ -66,18 +78,41 @@ public final class ScriptResources implements ReusableScriptHandle {
         }
     }
 
+    /**
+     * Reads a package resource as UTF-8 text.
+     *
+     * @param path the portable resource path
+     * @return the resource contents
+     */
     @Api public String readText(String path) {
         return new String(read(path), StandardCharsets.UTF_8);
     }
 
+    /**
+     * Reads a package resource and encodes it as Base64.
+     *
+     * @param path the portable resource path
+     * @return the Base64-encoded resource contents
+     */
     @Api public String readBase64(String path) {
         return Base64.getEncoder().encodeToString(read(path));
     }
 
+    /**
+     * Returns the package's writable session workspace.
+     *
+     * @return the package workspace
+     */
     @Api public ScriptResourceWorkspace workspace() {
         return workspaceSession().access().workspace("package");
     }
 
+    /**
+     * Mounts the package workspace in the shared virtual file system.
+     *
+     * @param callback callback receiving the mount path
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void mountWorkspace(ScriptFunction callback) throws ScriptException {
         ResourceAccess.Workspace files = workspaceSession().files();
         game.call(callback, () -> {
@@ -91,6 +126,12 @@ public final class ScriptResources implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Unmounts the package workspace when it is currently mounted.
+     *
+     * @param callback callback receiving whether a mount was closed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void unmountWorkspace(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             if (mounted == null || mounted.isClosed()) return false;

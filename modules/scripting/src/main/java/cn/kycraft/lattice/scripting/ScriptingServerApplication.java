@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/** Connects dedicated-server resource reloads to script-engine validation. */
 @Context()
 @BeanOnlyIn.DedicatedServer()
 public class ScriptingServerApplication implements Configurable {
@@ -37,6 +38,11 @@ public class ScriptingServerApplication implements Configurable {
 
     private ModConfigSpec.BooleanValue IGNORE_ERRORS;
 
+    /** Creates the dedicated-server scripting application bean. */
+    public ScriptingServerApplication() {
+    }
+
+    /** Declares the dedicated-server scripting configuration. */
     @Override
     public void configureServer(ModConfigSpec.Builder builder) {
         IGNORE_ERRORS = builder
@@ -44,6 +50,7 @@ public class ScriptingServerApplication implements Configurable {
                 .define("ignore_scripting_errors" , false);
     }
 
+    /** Registers the dedicated-server resource reload listener. */
     @PostConstruct()
     public void init() {
         eventBus.addListener(this::onResourceReloadFinished);

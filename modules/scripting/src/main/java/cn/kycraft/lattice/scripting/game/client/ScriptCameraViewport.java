@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+/** Client renderer for script camera viewports. */
 @EventBusSubscriber(modid = Lattice.MODID, value = Dist.CLIENT)
 public final class ScriptCameraViewport implements ScriptViewport.Display {
     private static final List<ScriptCameraViewport> ACTIVE = new ArrayList<>();
@@ -34,6 +35,13 @@ public final class ScriptCameraViewport implements ScriptViewport.Display {
         ACTIVE.add(this);
     }
 
+    /**
+     * Opens a viewport for an offscreen camera.
+     *
+     * @param camera camera identifier
+     * @param layout viewport layout
+     * @return viewport display
+     */
     public static ScriptViewport.Display open(String camera, ScriptViewport.Layout layout) {
         if (MinecraftFrameOutputs.MAIN_VIEW.equals(camera)) throw new IllegalArgumentException("Expected an offscreen camera");
         if (ACTIVE.size() >= 16) throw new IllegalStateException("Too many script viewports");
@@ -49,6 +57,11 @@ public final class ScriptCameraViewport implements ScriptViewport.Display {
         catch (Exception failure) { throw new IllegalStateException("Could not close script viewport", failure); }
     }
 
+    /**
+     * Draws active script viewports into the main framebuffer.
+     *
+     * @param event render-frame event
+     */
     @SubscribeEvent public static void draw(RenderFrameEvent.Post event) {
         Minecraft client = Minecraft.getInstance();
         if (ACTIVE.isEmpty() || client.level == null || client.screen != null || client.getOverlay() != null

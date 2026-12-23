@@ -31,6 +31,7 @@ public final class ScriptWorkflow implements ReusableScriptHandle {
      * Reads the active or retained completed workflow without creating one.
      *
      * @param done completion receiving id, revision, stage, due and state, or null if absent
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api public void get(ScriptFunction done) throws ScriptException {
         game.call(done, () -> {
@@ -48,6 +49,7 @@ public final class ScriptWorkflow implements ReusableScriptHandle {
      * @param delay delay in game ticks, from 1 to 72,000
      * @param state serializable state saved with the stage
      * @param done completion receiving false on revision mismatch
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api
     public void transition(Number expected, String stage, int delay, ScriptValue state, ScriptFunction done)
@@ -70,6 +72,7 @@ public final class ScriptWorkflow implements ReusableScriptHandle {
      *
      * @param expected expected active revision
      * @param done completion receiving false if inactive or the revision differs
+     * @throws ScriptException if the completion cannot be invoked
      */
     @Api public void finish(Number expected, ScriptFunction done) throws ScriptException {
         long revision = revision(expected);
@@ -80,6 +83,7 @@ public final class ScriptWorkflow implements ReusableScriptHandle {
      * Replaces the listener for due revisions of this workflow.
      *
      * @param listener listener receiving a due snapshot
+     * @throws ScriptException if the listener cannot be registered
      */
     @Api public void onDue(ScriptFunction listener) throws ScriptException {
         game.tasks().watch(this, listener);

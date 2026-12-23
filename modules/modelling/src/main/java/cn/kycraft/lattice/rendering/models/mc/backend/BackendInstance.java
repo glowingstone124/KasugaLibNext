@@ -34,9 +34,12 @@ import java.util.concurrent.ExecutorService;
 /** GPU resources for one model, split into independently stateful alpha passes. */
 public class BackendInstance implements AutoCloseable {
 
+    /** Vertex format used by the vanilla rendering path. */
     public static final VertexFormat VANILLA_FORMAT = RenderState.UML_VERTEX_FORMAT;
+    /** Vertex format used by the Iris rendering path. */
     public static final VertexFormat IRIS_FORMAT = DefaultVertexFormat.NEW_ENTITY;
 
+    /** Resource location of the transform-feedback skinning program. */
     public static final ResourceLocation SKINNING_PROGRAM_LOCATION =
             ResourceLocation.parse("lattice:shaders/ksg_skinning.transform.glsl");
 
@@ -92,6 +95,13 @@ public class BackendInstance implements AutoCloseable {
         refreshRenderParts();
     }
 
+    /**
+     * Creates GPU resources for a model instance.
+     *
+     * @param instance model instance whose geometry is rendered
+     * @param executor executor used by asynchronous vertex-buffer uploads
+     * @param cpuSkinning whether skinning should be evaluated on the CPU
+     */
     public BackendInstance(ModelInstance instance, ExecutorService executor, boolean cpuSkinning) {
         this(instance, executor, cpuSkinning, false);
     }
@@ -173,6 +183,12 @@ public class BackendInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Reports whether the model has geometry for a render pass.
+     *
+     * @param pass render pass to inspect
+     * @return {@code true} when the pass has render data
+     */
     public boolean hasPass(ModelRenderPass pass) {
         refreshRenderParts();
         return parts.containsKey(pass);
@@ -224,13 +240,23 @@ public class BackendInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Returns the flattened vertex data for a render pass.
+     *
+     * @param pass render pass to inspect
+     * @return flattened data, or {@code null} when the pass has no geometry
+     */
     @Nullable
     public FlatModelData getData(ModelRenderPass pass) {
         RenderPart part = parts.get(pass);
         return part == null ? null : part.data;
     }
 
-    /** Compatibility accessor for callers that only need any model payload. */
+    /**
+     * Returns the first available flattened model payload.
+     *
+     * @return first available pass data, or {@code null} when the model has no geometry
+     */
     @Nullable
     public FlatModelData getData() {
         for (ModelRenderPass pass : ModelRenderPass.values()) {
@@ -240,17 +266,34 @@ public class BackendInstance implements AutoCloseable {
         return null;
     }
 
+    /**
+     * Returns the Minecraft mesh mode for a render pass.
+     *
+     * @param pass render pass to inspect
+     * @return mesh mode, defaulting to quads when the pass has no geometry
+     */
     public VertexFormat.Mode getMeshMode(ModelRenderPass pass) {
         FlatModelData data = getData(pass);
         return data == null ? VertexFormat.Mode.QUADS : data.getMcMeshMode();
     }
 
-    /** Compatibility accessor for the first available pass. */
+    /**
+     * Returns the mesh mode for the first available pass.
+     *
+     * @return first available mesh mode, defaulting to quads when the model has no geometry
+     */
     public VertexFormat.Mode getMeshMode() {
         FlatModelData data = getData();
         return data == null ? VertexFormat.Mode.QUADS : data.getMcMeshMode();
     }
 
+    /**
+     * Updates packed light, overlay, and brightness values used by all render passes.
+     *
+     * @param light packed block and sky light value
+     * @param overlay packed overlay texture value
+     * @param brightness model brightness multiplier
+     */
     public void updateLightData(int light, int overlay, float brightness) {
         this.light = light;
         this.overlay = overlay;
@@ -287,6 +330,17 @@ public class BackendInstance implements AutoCloseable {
         if (data != null) data.getDirtyVertices().clear();
     }
 
+    /**
+     * Prepares and draws a render pass with the default transparency mode.
+     *
+     * @param pass render pass to draw
+     * @param pose current pose-stack pose
+     * @param renderType Minecraft render type
+     * @param modelViewMatrix model-view matrix
+     * @param projectionMatrix projection matrix
+     * @param emissiveStrength emissive strength passed to the shader
+     * @param ambientLightEnhancement ambient-light enhancement passed to the shader
+     */
     protected void drawBuffer(ModelRenderPass pass, PoseStack.Pose pose, RenderType renderType,
                               Matrix4f modelViewMatrix, Matrix4f projectionMatrix,
                               float emissiveStrength, float ambientLightEnhancement) {
@@ -294,6 +348,18 @@ public class BackendInstance implements AutoCloseable {
                 emissiveStrength, ambientLightEnhancement, 0);
     }
 
+    /**
+     * Prepares and draws a render pass with an explicit transparency mode.
+     *
+     * @param pass render pass to draw
+     * @param pose current pose-stack pose
+     * @param renderType Minecraft render type
+     * @param modelViewMatrix model-view matrix
+     * @param projectionMatrix projection matrix
+     * @param emissiveStrength emissive strength passed to the shader
+     * @param ambientLightEnhancement ambient-light enhancement passed to the shader
+     * @param oitMode order-independent transparency mode
+     */
     protected void drawBuffer(ModelRenderPass pass, PoseStack.Pose pose, RenderType renderType,
                               Matrix4f modelViewMatrix, Matrix4f projectionMatrix,
                               float emissiveStrength, float ambientLightEnhancement,
@@ -365,38 +431,93 @@ public class BackendInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Reports whether Iris is present on the current runtime class path.
+     *
+     * @return {@code true} when Iris compatibility is available
+     */
     public static boolean isIrisInstalled() {
         return IrisCompat.isIrisPresent();
     }
 
+    /**
+     * Reports whether Iris model rendering is active.
+     *
+     * @return {@code true} when an Iris shader pack and model-rendering support are active
+     */
     public static boolean isIrisEnabled() {
         return IrisCompat.isUsingShaderPack() && IrisCompat.supportsModelRendering();
     }
 
+    /**
+     * Returns the vertex format for the currently active rendering path.
+     *
+     * @return active vanilla or Iris vertex format
+     */
     public static VertexFormat getFormat() {
         return getFormat(isIrisEnabled());
     }
 
+    /**
+     * Returns the vertex format for a requested rendering path.
+     *
+     * @param iris whether to use the Iris-compatible format
+     * @return selected vertex format
+     */
     public static VertexFormat getFormat(boolean iris) {
         return iris ? IrisCompat.getIrisFormat(IRIS_FORMAT, iris) : VANILLA_FORMAT;
     }
 
+    /**
+     * Sets model uniforms for an opaque pass using the model's ambient-light setting.
+     *
+     * @param shader shader receiving the model uniforms
+     * @param pose current pose-stack pose
+     * @param emissiveStrength emissive strength passed to the shader
+     */
     public void setupShader(ShaderInstance shader, PoseStack.Pose pose, float emissiveStrength) {
         setupShader(shader, pose, emissiveStrength, model.getAmbientLightEnhancement(),
                 ModelRenderPass.OPAQUE);
     }
 
+    /**
+     * Sets model uniforms for an opaque pass.
+     *
+     * @param shader shader receiving the model uniforms
+     * @param pose current pose-stack pose
+     * @param emissiveStrength emissive strength passed to the shader
+     * @param ambientLightEnhancement ambient-light enhancement passed to the shader
+     */
     public void setupShader(ShaderInstance shader, PoseStack.Pose pose, float emissiveStrength,
                             float ambientLightEnhancement) {
         setupShader(shader, pose, emissiveStrength, ambientLightEnhancement,
                 ModelRenderPass.OPAQUE);
     }
 
+    /**
+     * Sets model uniforms for a render pass.
+     *
+     * @param shader shader receiving the model uniforms
+     * @param pose current pose-stack pose
+     * @param emissiveStrength emissive strength passed to the shader
+     * @param ambientLightEnhancement ambient-light enhancement passed to the shader
+     * @param pass render pass whose data and alpha mode are used
+     */
     public void setupShader(ShaderInstance shader, PoseStack.Pose pose, float emissiveStrength,
                             float ambientLightEnhancement, ModelRenderPass pass) {
         setupShader(shader, pose, emissiveStrength, ambientLightEnhancement, pass, 0);
     }
 
+    /**
+     * Sets model uniforms for a render pass and order-independent transparency mode.
+     *
+     * @param shader shader receiving the model uniforms
+     * @param pose current pose-stack pose
+     * @param emissiveStrength emissive strength passed to the shader
+     * @param ambientLightEnhancement ambient-light enhancement passed to the shader
+     * @param pass render pass whose data and alpha mode are used
+     * @param oitMode order-independent transparency mode
+     */
     public void setupShader(ShaderInstance shader, PoseStack.Pose pose, float emissiveStrength,
                             float ambientLightEnhancement, ModelRenderPass pass, int oitMode) {
         if (!(shader instanceof LatticeShaderInstance latticeShader)) return;
@@ -412,6 +533,11 @@ public class BackendInstance implements AutoCloseable {
         latticeShader.setGpuSkinningState(!cpuSkinning, tbo != null ? tbo.getTextureId() : 0);
     }
 
+    /**
+     * Releases all GPU resources owned by this instance.
+     *
+     * @throws Exception when a resource cannot be released
+     */
     @Override
     public void close() throws Exception {
         if (closed) return;

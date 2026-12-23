@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 
+/** Provides operations for one live slot in a resolved script inventory. */
 public final class ScriptItemSlot implements ReusableScriptHandle {
     private final ScriptInventory inventory;
     private final int index;
@@ -27,15 +28,44 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         this.index = index;
     }
 
+    /**
+     * Returns the owning player UUID for a player inventory slot.
+     *
+     * @return the player UUID, or {@code null} for another inventory kind
+     */
     @Api public @Nullable String player() { return inventory.player(); }
+    /**
+     * Returns the zero-based slot index.
+     *
+     * @return the slot index
+     */
     @Api public int index() { return index; }
+    /**
+     * Returns the inventory containing this slot.
+     *
+     * @return the owning inventory handle
+     */
     @Api public ScriptInventory inventory() { return inventory; }
 
+    /**
+     * Reports the current item snapshot.
+     *
+     * @param callback the callback receiving the item snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         inventory.game.call(callback, () -> ScriptItem.snapshot(access().handler().getStackInSlot(index)));
     }
 
+    /**
+     * Replaces the slot with a new item stack.
+     *
+     * @param id the item resource location
+     * @param count the stack count
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void set(String id, int count, ScriptFunction callback) throws ScriptException {
         ResourceLocation item = GameData.id(id);
@@ -50,6 +80,12 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Clears the slot.
+     *
+     * @param callback the callback receiving whether the slot was cleared
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void clear(ScriptFunction callback) throws ScriptException {
         inventory.game.call(callback, () -> {
@@ -58,6 +94,13 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Changes the count of the item currently in the slot.
+     *
+     * @param count the new stack count, or zero to clear the slot
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setCount(int count, ScriptFunction callback) throws ScriptException {
         if (count == 0) {
@@ -76,6 +119,13 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Changes the damage value of the item currently in the slot.
+     *
+     * @param damage the new damage value
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setDamage(int damage, ScriptFunction callback) throws ScriptException {
         if (damage < 0) throw new IllegalArgumentException("Item damage cannot be negative");
@@ -90,6 +140,12 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads package-scoped custom item data.
+     *
+     * @param callback the callback receiving the decoded custom data
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void getData(ScriptFunction callback) throws ScriptException {
         inventory.game.call(callback, () -> {
@@ -99,6 +155,13 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Replaces package-scoped custom item data.
+     *
+     * @param data the custom data value
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the data or callback is invalid
+     */
     @Api
     public void setData(ScriptValue data, ScriptFunction callback) throws ScriptException {
         String value = GameData.encode(data, ScriptWorldData.MAX_VALUE_LENGTH);
@@ -112,6 +175,12 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Lists non-transient native component IDs on the item stack.
+     *
+     * @param callback the callback receiving component IDs
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void componentIds(ScriptFunction callback) throws ScriptException {
         inventory.game.call(callback, () -> access().handler().getStackInSlot(index).getComponents().keySet().stream()
@@ -119,6 +188,13 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
                 .map(BuiltInRegistries.DATA_COMPONENT_TYPE::getKey).sorted().map(ResourceLocation::toString).toList());
     }
 
+    /**
+     * Reads one native item component.
+     *
+     * @param componentId the component resource location
+     * @param callback the callback receiving the decoded component value
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void component(String componentId, ScriptFunction callback) throws ScriptException {
         ResourceLocation id = GameData.id(componentId);
@@ -126,6 +202,14 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
                 ScriptItemComponents.resolve(id), inventory.game.runtime.server().registryAccess()));
     }
 
+    /**
+     * Sets one native item component.
+     *
+     * @param componentId the component resource location
+     * @param value the component value
+     * @param callback the callback receiving whether the update was applied
+     * @throws ScriptException if the value or callback is invalid
+     */
     @Api
     public void setComponent(String componentId, ScriptValue value, ScriptFunction callback) throws ScriptException {
         ResourceLocation id = GameData.id(componentId);
@@ -139,6 +223,13 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Removes one native item component.
+     *
+     * @param componentId the component resource location
+     * @param callback the callback receiving whether the component was removed
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void removeComponent(String componentId, ScriptFunction callback) throws ScriptException {
         ResourceLocation id = GameData.id(componentId);
@@ -160,6 +251,15 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         return true;
     }
 
+    /**
+     * Inserts an item stack through the inventory capability.
+     *
+     * @param id the item resource location
+     * @param count the requested stack count
+     * @param simulate whether to leave the inventory unchanged
+     * @param callback the callback receiving the inserted count
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void insert(String id, int count, boolean simulate, ScriptFunction callback) throws ScriptException {
         ResourceLocation item = GameData.id(id);
@@ -171,12 +271,28 @@ public final class ScriptItemSlot implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Extracts items through the inventory capability.
+     *
+     * @param count the requested item count
+     * @param simulate whether to leave the inventory unchanged
+     * @param callback the callback receiving the extracted item snapshot
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void extract(int count, boolean simulate, ScriptFunction callback) throws ScriptException {
         ScriptItem.checkCount(count);
         inventory.game.call(callback, () -> ScriptItem.snapshot(access().handler().extractItem(index, count, simulate)));
     }
 
+    /**
+     * Transfers items to another slot in the same script session.
+     *
+     * @param target the destination slot
+     * @param count the requested item count
+     * @param callback the callback receiving the transferred count
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void transferTo(ScriptItemSlot target, int count, ScriptFunction callback) throws ScriptException {
         if (target.inventory.game != inventory.game) throw new IllegalArgumentException("Target belongs to another script session");

@@ -21,6 +21,13 @@ public final class ClientBlockModelLifetime {
 
     private ClientBlockModelLifetime() {}
 
+    /**
+     * Reports whether a block entity is still loaded in its client level.
+     *
+     * @param host block entity to test
+     * @param level client level containing the host
+     * @return {@code true} when the host remains loaded at its position
+     */
     public static boolean isLoadedHost(BlockEntity host, Level level) {
         return !host.isRemoved() && level.getChunkSource().hasChunk(
                 SectionPos.blockToSectionCoord(host.getBlockPos().getX()),
@@ -28,16 +35,34 @@ public final class ClientBlockModelLifetime {
                 && level.getBlockEntity(host.getBlockPos()) == host;
     }
 
+    /**
+     * Registers a block entity for unload eviction tracking.
+     *
+     * @param host block entity to track
+     * @param level level containing the host
+     * @param release callback invoked after the host is evicted
+     */
     public static void watch(BlockEntity host, Level level, Consumer<Level> release) {
         if (level.isClientSide()) HOSTS.computeIfAbsent(level, ignored -> new IdentityHashMap<>()).putIfAbsent(host, release);
     }
 
+    /**
+     * Stops tracking a block entity.
+     *
+     * @param host tracked block entity
+     * @param level level containing the host
+     */
     public static void forget(BlockEntity host, Level level) {
         if (level == null || !level.isClientSide()) return;
         Map<BlockEntity, Consumer<Level>> hosts = HOSTS.get(level);
         if (hosts != null) hosts.remove(host);
     }
 
+    /**
+     * Releases tracked hosts that are no longer loaded.
+     *
+     * @param event client level tick event
+     */
     @SubscribeEvent
     public static void tick(LevelTickEvent.Post event) {
         Level level = event.getLevel();
@@ -51,6 +76,11 @@ public final class ClientBlockModelLifetime {
         }
     }
 
+    /**
+     * Releases all hosts when a client level unloads.
+     *
+     * @param event level unload event
+     */
     @SubscribeEvent
     public static void unloaded(LevelEvent.Unload event) {
         if (!(event.getLevel() instanceof Level level) || !level.isClientSide()) return;

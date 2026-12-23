@@ -44,36 +44,49 @@ public interface TypeHandler<T> {
     /** Construction-phase handler applied after its parent blocks: embedded entities (block entities). */
     int PHASE_EMBEDDED = 2;
 
-    /** Top-level JSON field this handler consumes, e.g. {@code "blocks"} or {@code "items"}. */
+    /**
+     * Returns the top-level JSON field this handler consumes.
+     *
+     * @return top-level field name such as {@code "blocks"} or {@code "items"}
+     */
     String getTypeName();
 
-    /** Parses one JSON object into an immutable or handler-private definition value. */
+    /**
+     * Parses one JSON object into an immutable or handler-private definition value.
+     *
+     * @param json parsed JSON object
+     * @return parsed definition
+     */
     T parse(JsonObject json);
 
     /**
-     * Lifecycle phase this handler is applied in. Handlers with a lower value are applied first
-     * within their phase; groups must be applied before blocks/items so that blocks can attach to
-     * already-created groups, and embedded entities after their parent blocks.
+     * Returns this handler's construction phase.
+     *
+     * @return phase ordering value
      */
     int getPhase();
 
-    /** Registers the parsed definition into the supplied build context. */
+    /**
+     * Registers the parsed definition into the supplied build context.
+     *
+     * @param definition parsed definition
+     * @param context build context receiving the registration
+     */
     void apply(T definition, BuildContext context);
 
     /**
-     * Capabilities declared to strict multi-source preparation. Existing handlers retain their
-     * historical behavior by declaring none; strict callers reject those handlers before apply.
+     * Returns capabilities declared to strict multi-source preparation.
+     *
+     * @return supported handler capabilities
      */
     default Set<HandlerCapability> capabilities() {
         return Set.of();
     }
 
     /**
-     * Whether this handler explicitly implements its strict preflight contract.
+     * Reports whether the handler implements strict preflight validation.
      *
-     * <p>Declaring {@link HandlerCapability#STRICT_PREFLIGHT} is not enough: strict callers require
-     * this separate opt-in so a handler cannot inherit the historical no-op validation default and
-     * accidentally pass a strict session. Legacy callers do not inspect this method.
+     * @return {@code true} when strict callers may invoke {@link #validate(Object, ValidationContext)}
      */
     default boolean strictValidationImplemented() {
         return false;
@@ -81,16 +94,19 @@ public interface TypeHandler<T> {
 
     /**
      * Performs side-effect-free validation against the complete prepared definition directory.
-     * Handlers that support strict preparation must implement this method.
+     *
+     * @param definition parsed definition
+     * @param context validation context for the definition
      */
     default void validate(T definition, ValidationContext context) {
     }
 
     /**
      * Compiles immutable domain artifacts once after all definitions have been selected and checked.
-     * The returned types become available through {@link cn.kycraft.lattice.registration.data_driven.pipeline.PreparedContent#artifacts()}
-     * and the apply {@link BuildContext}. Diagnostics must be reported through the per-definition
-     * validation contexts supplied by {@code context}.
+     *
+     * @param definitions selected definitions for this handler
+     * @param context artifact preparation context
+     * @return artifacts keyed by their runtime type
      */
     default Map<Class<?>, ?> prepareArtifacts(
             List<? extends LocatedDefinition<?>> definitions,
@@ -101,25 +117,29 @@ public interface TypeHandler<T> {
 
     /**
      * Declares every final Minecraft registry entry produced by this definition.
-     * The return value is empty for configuration handlers and may be empty for a registration
-     * handler whose factory creates no direct registry entry in this session.
+     *
+     * @param definition parsed definition
+     * @param context validation context used to create claims
+     * @return registry claims produced by the definition
      */
     default List<RegistryClaim> claims(T definition, ValidationContext context) {
         return List.of();
     }
 
     /**
-     * Returns the definition that must be applied before this one. This is used for stable parent
-     * ordering and cycle detection inside a handler phase.
+     * Returns the definition that must be applied before this one.
+     *
+     * @param definition parsed definition
+     * @return required parent key, or {@code null} when this definition has no parent
      */
     default DefinitionKey parentDefinition(T definition) {
         return null;
     }
 
     /**
-     * Top-level JSON field whose entries carry this handler's data as a nested object. An embedded
-     * type never occupies a top-level field of its own; it only ever arrives through
-     * {@link #extractEmbedded(JsonObject)}. {@code null} means "this is a top-level type".
+     * Returns the top-level type containing this embedded definition.
+     *
+     * @return parent type name, or {@code null} for a top-level handler
      */
     default String getParentTypeName() { return null; }
 
@@ -163,6 +183,14 @@ public interface TypeHandler<T> {
     /**
      * Policy-aware identity used by the strict multi-source pipeline. Legacy handlers keep their
      * previous behavior unless they opt into the distinction explicitly.
+     */
+    /**
+     * Resolves an identity under the selected duplicate policy.
+     *
+     * @param modId owning mod id
+     * @param definition parsed definition
+     * @param strict whether strict identity rules apply
+     * @return normalized identity, or {@code null} when duplicate detection is disabled
      */
     default String resolveIdentity(String modId, T definition, boolean strict) {
         return resolveIdentity(modId, definition);

@@ -15,7 +15,15 @@ import java.util.zip.GZIPInputStream;
 
 /** Content-detected, bounded blueprint import. Mods can register additional NBT formats without a UI dependency. */
 public final class BlueprintImporters {
+    /** Decoder for one recognized blueprint NBT format. */
     @FunctionalInterface public interface Decoder {
+        /**
+         * Decodes blueprint blocks from a root tag.
+         *
+         * @param root blueprint root tag
+         * @param blocks block registry lookup
+         * @return decoded structure blocks
+         */
         List<StructureBlockInfo> decode(CompoundTag root, HolderGetter<Block> blocks);
     }
     private record Format(ResourceLocation id, Predicate<CompoundTag> matches, Decoder decoder) {}
@@ -26,12 +34,27 @@ public final class BlueprintImporters {
         register(ResourceLocation.parse("lattice:sponge"),r->r.contains("Schematic",Tag.TAG_COMPOUND)||r.contains("Width",Tag.TAG_SHORT),SpongeSchematicData::decode);
     }
     private BlueprintImporters() {}
+    /**
+     * Registers a blueprint format decoder.
+     *
+     * @param id format identifier
+     * @param matches predicate recognizing the root tag
+     * @param decoder decoder for matching tags
+     * @throws IllegalArgumentException when the format identifier is already registered
+     */
     public static synchronized void register(ResourceLocation id, Predicate<CompoundTag> matches, Decoder decoder) {
         Objects.requireNonNull(id);Objects.requireNonNull(matches);Objects.requireNonNull(decoder);
         if(FORMATS.stream().anyMatch(f->f.id.equals(id)))throw new IllegalArgumentException("Duplicate blueprint format "+id);
         FORMATS.add(new Format(id,matches,decoder));
     }
-    /** Reads gzip or uncompressed NBT regardless of the filename extension. Never modifies the input file. */
+    /**
+     * Reads gzip or uncompressed NBT regardless of the filename extension.
+     *
+     * @param path blueprint file path
+     * @param blocks block registry lookup
+     * @return decoded structure blocks
+     * @throws IOException when the file cannot be read or exceeds the input limit
+     */
     public static List<StructureBlockInfo> read(Path path, HolderGetter<Block> blocks) throws IOException {
         if(Files.size(path)>SchematicModelData.MAX_NBT_BYTES)throw new IOException("Blueprint exceeds input byte limit");
         try(var raw=new BufferedInputStream(Files.newInputStream(path))) {
@@ -42,6 +65,14 @@ public final class BlueprintImporters {
             }
         }
     }
+    /**
+     * Decodes a blueprint root tag using the first matching registered format.
+     *
+     * @param root blueprint root tag
+     * @param blocks block registry lookup
+     * @return decoded structure blocks
+     * @throws IllegalArgumentException when no registered format matches
+     */
     public static List<StructureBlockInfo> decode(CompoundTag root, HolderGetter<Block> blocks) {
         List<Format> formats;
         synchronized(BlueprintImporters.class){formats=List.copyOf(FORMATS);}
@@ -52,6 +83,14 @@ public final class BlueprintImporters {
         }
         throw new IllegalArgumentException("Unknown blueprint format; install/register an importer for this format");
     }
+    /**
+     * Loads a blueprint directly into a block model source.
+     *
+     * @param host level supplying registries and rendering context
+     * @param path blueprint file path
+     * @return block model source for the decoded blueprint
+     * @throws IOException when the file cannot be read
+     */
     public static BlockModelSource load(Level host,Path path) throws IOException {
         return MinecraftModelSources.blocks(host,read(path,host.holderLookup(Registries.BLOCK)));
     }

@@ -33,6 +33,7 @@ import java.util.function.Supplier;
 @Getter
 public class LatticeTextureManager extends SourceManager<InputStream> implements PreparableReloadListener, AutoCloseable {
 
+    /** Atlas receiving the primary texture sprites. */
     @NotNull
     protected final LatticeTextureAtlas textureAtlas;
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -42,6 +43,15 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
     private final Function<ResourceLocation, SpriteContents> missingImage;
 
 
+    /**
+     * Creates a texture manager backed by one Lattice atlas.
+     *
+     * @param type source type accepted by this manager
+     * @param name manager name
+     * @param textureManager Minecraft texture manager receiving the atlas
+     * @param textureAtlasLocation atlas resource location
+     * @param missingImage supplier for the missing sprite, or {@code null} for the default
+     */
     public LatticeTextureManager(SourceType type, String name,
                                 TextureManager textureManager,
                                 ResourceLocation textureAtlasLocation,
@@ -88,6 +98,12 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
                 .thenAcceptAsync(any -> this.caches.clear(), gameExecutor);
     }
 
+    /**
+     * Uploads prepared sprites to the primary atlas.
+     *
+     * @param preparations prepared primary atlas data
+     * @param profiler profiler receiving upload timing information
+     */
     protected void apply(SpriteLoader.Preparations preparations, ProfilerFiller profiler) {
         profiler.startTick();
         profiler.push("upload");
@@ -96,12 +112,25 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
         profiler.endTick();
     }
 
+    /**
+     * Loads source sprites and stitches them into atlas preparations.
+     *
+     * @param loader sprite loader for the primary atlas
+     * @param mipLevel mipmap level used during stitching
+     * @param executor executor used for loading and stitching
+     * @return future containing the prepared atlas data
+     */
     protected CompletableFuture<SpriteLoader.Preparations> loadAndStitch(SpriteLoader loader, int mipLevel, Executor executor) {
         return CompletableFuture.supplyAsync(this::list, executor)
                 .thenCompose(list -> runSpriteSuppliers(list, executor))
                 .thenApply((param) -> loader.stitch(param, mipLevel, executor));
     }
 
+    /**
+     * Returns suppliers for the missing sprite and registered source sprites.
+     *
+     * @return sprite suppliers used to build the primary atlas
+     */
     protected List<Supplier<Pair<Object, SpriteContents>>> list() {
         ResourceLocation missingNo = MissingTextureAtlasSprite.getLocation();
         List<Supplier<Pair<Object, SpriteContents>>> suppliers = new ArrayList<>();
@@ -115,6 +144,13 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
         return suppliers;
     }
 
+    /**
+     * Evaluates sprite suppliers on the supplied executor.
+     *
+     * @param factories sprite suppliers
+     * @param executor executor used to evaluate suppliers
+     * @return future containing non-null sprite contents
+     */
     public CompletableFuture<List<SpriteContents>> runSpriteSuppliers(List<Supplier<Pair<Object, SpriteContents>>> factories,  Executor executor) {
         List<CompletableFuture<SpriteContents>> list = factories.stream().map((element) -> CompletableFuture.supplyAsync(() -> {
             Pair<Object, SpriteContents> pair = element.get();
@@ -145,10 +181,21 @@ public class LatticeTextureManager extends SourceManager<InputStream> implements
         throw new IllegalArgumentException("No source found for identifier: " + sourceIdentifier);
     }
 
+    /**
+     * Returns the uploaded sprite for an identifier.
+     *
+     * @param identifier source identifier
+     * @return uploaded sprite, or {@code null} when it has not been uploaded
+     */
     public TextureAtlasSprite get(Object identifier) {
         return loadedSprites.get(identifier);
     }
 
+    /**
+     * Returns the primary texture atlas.
+     *
+     * @return primary texture atlas
+     */
     public @NonNull TextureAtlas getTextureAtlas() {
         return this.textureAtlas;
     }

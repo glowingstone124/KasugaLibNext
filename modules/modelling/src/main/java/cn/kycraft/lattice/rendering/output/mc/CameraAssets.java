@@ -27,19 +27,34 @@ public final class CameraAssets implements AutoCloseable {
     private static final Map<Key, CameraAssets> CACHE = new HashMap<>();
     private static final ThreadLocal<CameraAssets> ACTIVE = new ThreadLocal<>();
     private final Key key;
+    /** Resource manager isolated for this camera asset set. */
     public final ReloadableResourceManager resources = new ReloadableResourceManager(PackType.CLIENT_RESOURCES);
+    /** Texture manager backed by the isolated resource manager. */
     public final TextureManager textures;
+    /** Block model manager backed by the isolated resource manager. */
     public final ModelManager models;
+    /** Entity model set used by isolated renderers. */
     public final EntityModelSet entityModels = new EntityModelSet();
+    /** Block-entity renderer dispatcher for isolated rendering. */
     public final BlockEntityRenderDispatcher blockEntities;
+    /** Built-in item and block-entity renderer for isolated rendering. */
     public final BlockEntityWithoutLevelRenderer builtinEntities;
+    /** Block renderer for isolated rendering. */
     public final BlockRenderDispatcher blocks;
+    /** Item renderer for isolated rendering. */
     public final ItemRenderer items;
+    /** Entity renderer dispatcher for isolated rendering. */
     public final EntityRenderDispatcher entities;
     private CompletableFuture<Void> loaded;
     private int owners;
     private boolean closed;
 
+    /**
+     * Acquires a shared camera asset set for the requested pack stack.
+     *
+     * @param settings camera resource-pack settings
+     * @return acquired camera assets
+     */
     public static CameraAssets acquire(CameraRenderSettings settings) {
         RenderSystem.assertOnRenderThread();
         Key key = new Key(settings.resourcePacks(), settings.mipmapLevels());
@@ -48,15 +63,32 @@ public final class CameraAssets implements AutoCloseable {
         assets.owners++;
         return assets;
     }
+    /**
+     * Returns the asset set active on the current thread.
+     *
+     * @return active assets, or {@code null} when no camera asset scope is active
+     */
     public static CameraAssets current() { return ACTIVE.get(); }
-    /** A queued vanilla rebuild owns a lease until cancellation or its CPU build completes. */
+    /** Retains one additional lease for a queued rebuild or other asynchronous owner. */
     public void retain() {
         RenderSystem.assertOnRenderThread();
         if (owners <= 0 || closed) throw new IllegalStateException("Camera assets retired");
         owners++;
     }
+    /**
+     * Returns a scope that activates this asset set on the current thread.
+     *
+     * @return activation scope
+     */
     public Scope enter() { return use(this); }
+    /**
+     * Activates an asset set for the current thread.
+     *
+     * @param assets assets to activate, or {@code null} to clear the active set
+     * @return scope restoring the previous active set when closed
+     */
     public static Scope use(CameraAssets assets) { return new Scope(assets); }
+    /** Thread-local activation scope for camera assets. */
     public static final class Scope implements AutoCloseable {
         private final CameraAssets previous = ACTIVE.get();
         private Scope(CameraAssets assets) { if (assets == null) ACTIVE.remove(); else ACTIVE.set(assets); }

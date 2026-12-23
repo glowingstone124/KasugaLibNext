@@ -36,6 +36,7 @@ public final class FsmAutoTickModule implements ScriptModule {
     /** Per-engine registry so {@link AnimatorApi} can reach its own engine's hub. */
     private static final Map<ScriptEngine, FsmAutoTickModule> BY_ENGINE = new ConcurrentHashMap<>();
 
+    /** Factory for the per-engine FSM auto-tick module. */
     public static final ScriptModuleFactory<FsmAutoTickModule> FACTORY = new ScriptModuleFactory<>() {
         @Override
         public String name() {
@@ -59,12 +60,22 @@ public final class FsmAutoTickModule implements ScriptModule {
         BY_ENGINE.put(engine, this);
     }
 
-    /** The hub bound to {@code engine} (or {@code null} if the engine has none — e.g. a mock/unit-test engine). */
+    /**
+     * Returns the hub bound to an engine.
+     *
+     * @param engine script engine
+     * @return the engine's hub, or {@code null} when none is registered
+     */
     public static FsmAutoTickModule forEngine(ScriptEngine engine) {
         return BY_ENGINE.get(engine);
     }
 
-    /** Register ({@code on=true}) or unregister a handle for per-tick advancement with no callbacks. */
+    /**
+     * Registers or unregisters a handle for per-tick advancement without callbacks.
+     *
+     * @param handle scripting machine handle
+     * @param on whether the handle should be advanced automatically
+     */
     public void setAutoTick(int handle, boolean on) {
         if (closed) {
             return;
@@ -76,7 +87,12 @@ public final class FsmAutoTickModule implements ScriptModule {
         }
     }
 
-    /** Attach a no-arg {@code onTick} callback (runs after each advance). Enables auto-tick for the handle. */
+    /**
+     * Attaches a no-argument callback that runs after each advance and enables auto-tick.
+     *
+     * @param handle scripting machine handle
+     * @param callback callback invoked after each advance
+     */
     public void setOnTick(int handle, ScriptFunction callback) {
         if (closed) {
             return;
@@ -90,6 +106,9 @@ public final class FsmAutoTickModule implements ScriptModule {
     /**
      * Attach a no-arg {@code onStateChanged} callback (runs after an advance that bumped the machine's
      * version — an active-state or cross-fade change). Enables auto-tick for the handle.
+     *
+     * @param handle scripting machine handle
+     * @param callback callback invoked after an active-state change
      */
     public void setOnStateChanged(int handle, ScriptFunction callback) {
         if (closed) {
@@ -101,7 +120,11 @@ public final class FsmAutoTickModule implements ScriptModule {
         unpinAndClose(previous);
     }
 
-    /** Drop a handle's entry (releases its callbacks). Inert if not registered. */
+    /**
+     * Drops a handle's entry and releases its callbacks.
+     *
+     * @param handle scripting machine handle
+     */
     public void remove(int handle) {
         Entry removed = entries.remove(handle);
         if (removed != null) {

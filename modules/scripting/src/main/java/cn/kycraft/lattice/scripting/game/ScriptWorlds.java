@@ -24,6 +24,12 @@ public final class ScriptWorlds implements ReusableScriptHandle {
 
     ScriptWorlds(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns a reusable handle for a dimension.
+     *
+     * @param dimension the dimension identifier
+     * @return the world handle
+     */
     @Api
     public ScriptWorld get(String dimension) {
         game.requireOwner();
@@ -31,12 +37,25 @@ public final class ScriptWorlds implements ReusableScriptHandle {
         return handles.get(GameData.id(dimension), id -> new ScriptWorld(game, id));
     }
 
+    /**
+     * Lists loaded dimensions.
+     *
+     * @param callback callback receiving world snapshots
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void list(ScriptFunction callback) throws ScriptException {
         MinecraftServer server = game.runtime.server();
         game.call(callback, () -> snapshots(server));
     }
 
+    /**
+     * Loads a dimension.
+     *
+     * @param dimension the dimension identifier
+     * @param callback callback receiving the world handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void load(String dimension, ScriptFunction callback) throws ScriptException {
         ScriptWorld world = get(dimension);
@@ -47,6 +66,13 @@ public final class ScriptWorlds implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Unloads a dimension.
+     *
+     * @param dimension the dimension identifier
+     * @param callback callback receiving the unload result
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void unload(String dimension, ScriptFunction callback) throws ScriptException {
         ResourceKey<Level> key = key(dimension);

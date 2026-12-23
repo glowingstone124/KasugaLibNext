@@ -16,11 +16,22 @@ import java.lang.reflect.*;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
+/** Creates {@link Saved} handles from Micronaut injection points. */
 @Factory
 @Context
 public class SavedFactory {
+    /** Creates a saved-data factory. */
+    public SavedFactory() {}
+
     @Inject() @Named("forgeEventBus")
     IEventBus forgeEventBus;
+    /**
+     * Creates a saved-data handle for the injected saved-data type.
+     *
+     * @param ip injection point carrying the saved-data type
+     * @param <T> saved-data type
+     * @return lifecycle-bound saved-data handle
+     */
     @Bean
     public <T extends SavedData> Saved<T> createSaved(ArgumentInjectionPoint<?, ?> ip) {
         //noinspection unchecked

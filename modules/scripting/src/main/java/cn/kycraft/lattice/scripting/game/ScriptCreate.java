@@ -20,21 +20,48 @@ public final class ScriptCreate implements ReusableScriptHandle {
 
     ScriptCreate(ScriptGame game) { this.game = game; }
 
+    /**
+     * Tests whether the Create integration is available.
+     *
+     * @return whether the integration provider is installed
+     */
     @Api public boolean available() {
         game.requireOwner();
         return game.runtime.createProvider() != null;
     }
 
+    /**
+     * Lists trains known to the Create integration.
+     *
+     * @param limit maximum result count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void trains(int limit, ScriptFunction callback) throws ScriptException {
         checkLimit(limit);
         game.call(callback, () -> provider().trains(game.runtime.server(), limit));
     }
 
+    /**
+     * Reads one train by UUID.
+     *
+     * @param id train UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void train(String id, ScriptFunction callback) throws ScriptException {
         UUID train = UUID.fromString(id);
         game.call(callback, () -> provider().train(game.runtime.server(), train));
     }
 
+    /**
+     * Sets a train's target speed.
+     *
+     * @param id train UUID
+     * @param speed target speed
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void targetSpeed(String id, Number speed, ScriptFunction callback) throws ScriptException {
         UUID train = UUID.fromString(id);
         double value = GameData.coordinate(speed);
@@ -42,22 +69,53 @@ public final class ScriptCreate implements ReusableScriptHandle {
         game.call(callback, () -> provider().targetSpeed(game.runtime.server(), train, value));
     }
 
+    /**
+     * Cancels train navigation.
+     *
+     * @param id train UUID
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void cancelNavigation(String id, ScriptFunction callback) throws ScriptException {
         UUID train = UUID.fromString(id);
         game.call(callback, () -> provider().cancelNavigation(game.runtime.server(), train));
     }
 
+    /**
+     * Lists Create track networks.
+     *
+     * @param limit maximum result count
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void trackNetworks(int limit, ScriptFunction callback) throws ScriptException {
         checkLimit(limit);
         game.call(callback, () -> provider().trackNetworks(game.runtime.server(), limit));
     }
 
+    /**
+     * Lists stations in a track network.
+     *
+     * @param network network UUID
+     * @param limit maximum result count
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void stations(String network, int limit, ScriptFunction done) throws ScriptException {
         UUID graph = UUID.fromString(network);
         checkLimit(limit);
         game.call(done, () -> provider().stations(game.runtime.server(), graph, limit));
     }
 
+    /**
+     * Requests navigation for a train to a station.
+     *
+     * @param id train UUID
+     * @param station station UUID
+     * @param maxCost maximum route cost
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void navigate(String id, String station, Number maxCost, ScriptFunction done) throws ScriptException {
         UUID train = UUID.fromString(id);
         UUID destination = UUID.fromString(station);
@@ -66,6 +124,13 @@ public final class ScriptCreate implements ReusableScriptHandle {
         game.call(done, () -> provider().navigate(game.runtime.server(), train, destination, cost));
     }
 
+    /**
+     * Returns a handle for a train device.
+     *
+     * @param train train UUID
+     * @param type device type id
+     * @return train device handle
+     */
     @Api public ScriptTrainDevice device(String train, String type) {
         game.requireOwner();
         game.runtime.server();
@@ -73,6 +138,15 @@ public final class ScriptCreate implements ReusableScriptHandle {
         return devices.get(address, key -> new ScriptTrainDevice(game, key.train(), key.type()));
     }
 
+    /**
+     * Returns a track handle at a block position.
+     *
+     * @param dimension dimension resource id
+     * @param x block X coordinate
+     * @param y block Y coordinate
+     * @param z block Z coordinate
+     * @return track handle
+     */
     @Api public ScriptCreateTrack trackAt(String dimension, int x, int y, int z) {
         game.requireOwner();
         game.runtime.server();
@@ -80,6 +154,15 @@ public final class ScriptCreate implements ReusableScriptHandle {
         return tracks.get(address, key -> new ScriptCreateTrack(game, key.dimension(), key.pos()));
     }
 
+    /**
+     * Returns a station handle at a block position.
+     *
+     * @param dimension dimension resource id
+     * @param x block X coordinate
+     * @param y block Y coordinate
+     * @param z block Z coordinate
+     * @return station handle
+     */
     @Api public ScriptCreateStation stationAt(String dimension, int x, int y, int z) {
         game.requireOwner();
         game.runtime.server();

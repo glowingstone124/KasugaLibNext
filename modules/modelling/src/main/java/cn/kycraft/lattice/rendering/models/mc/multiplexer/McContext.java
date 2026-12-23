@@ -13,6 +13,13 @@ import java.util.Set;
  *
  * <p>It carries the property map and the most common Minecraft channels (neighbor block ids, redstone
  * power, time-of-day, tags) plus an open {@link Blackboard} for custom sensors.
+ *
+ * @param properties named block properties
+ * @param neighbors neighboring block ids
+ * @param redstonePower redstone power level
+ * @param dayTime world day time
+ * @param tags visible resource tags
+ * @param data custom sensor data
  */
 public record McContext(
         Map<String, String> properties,

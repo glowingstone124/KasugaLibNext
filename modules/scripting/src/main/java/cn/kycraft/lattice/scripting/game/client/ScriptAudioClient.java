@@ -14,9 +14,16 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
+/** Client-thread helpers for script audio playback. */
 public final class ScriptAudioClient {
     private ScriptAudioClient() {}
 
+    /**
+     * Reads metadata for a scene track.
+     *
+     * @param id track resource id
+     * @return track metadata snapshot
+     */
     public static Map<String, Object> track(ResourceLocation id) {
         SceneTrack track = SceneTrack.load(id);
         return Map.of("id", id.toString(), "title", track.title(), "artist", track.artist(), "album", track.album(),
@@ -24,11 +31,32 @@ public final class ScriptAudioClient {
                 "audioFile", track.audioFile().toString(), "available", track.available());
     }
 
+    /**
+     * Starts a spatial sound playback.
+     *
+     * @param event sound event
+     * @param category sound category
+     * @param position initial world position
+     * @param volume initial volume
+     * @param pitch initial pitch
+     * @param loop whether playback repeats
+     * @return playback handle
+     */
     public static ScriptSoundVoice.Playback play(SoundEvent event, SoundSource category, Vec3 position, float volume,
                                                   float pitch, boolean loop) {
         return new Playback(SpatialAudio.play(event, category, position, volume, pitch, loop));
     }
 
+    /**
+     * Starts a scene track at a world position.
+     *
+     * @param track track resource id
+     * @param position initial world position
+     * @param volume initial volume
+     * @param pitch initial pitch
+     * @param loop whether playback repeats
+     * @return playback handle
+     */
     public static ScriptSoundVoice.Playback playTrack(ResourceLocation track, Vec3 position, float volume, float pitch,
                                                        boolean loop) {
         return new Playback(SceneTrack.load(track).playAt(position, volume, pitch, loop));

@@ -34,8 +34,11 @@ public final class SourceAccessException extends IOException {
         IO_ERROR
     }
 
+    /** Failure category. */
     private final Reason reason;
+    /** Source identity associated with the failure. */
     private final String sourceId;
+    /** Affected logical path, when the failure concerns one entry. */
     private final LogicalPath logicalPath;
 
     /**

@@ -22,6 +22,9 @@ import java.util.Set;
  * immutable catalog through the build context.
  */
 public final class ShapeTypeHandler implements TypeHandler<ShapeDefinition> {
+
+    /** Creates the shape definition handler. */
+    public ShapeTypeHandler() {}
     @Override
     public String getTypeName() {
         return ShapeDomainCompiler.TYPE_NAME;

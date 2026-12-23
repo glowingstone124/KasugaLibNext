@@ -22,6 +22,7 @@ import java.io.InputStreamReader;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+/** Discovers script packages from scoped resources and resolves their engines. */
 @Context()
 public class PackageSystem {
 
@@ -33,40 +34,71 @@ public class PackageSystem {
     @Inject()
     PackageRegistry packageRegistry;
 
+    /** Package discovery errors collected during the current scan. */
     protected final List<PackageLoadingError> loadingErrors = new ArrayList<>();
 
+    /** Engine loading errors grouped by engine name. */
     @Getter
     protected final Map<String, List<Throwable>> engineErrors = new ConcurrentHashMap<>();
 
+    /** Parser for package metadata files. */
     protected final TomlParser scriptInfoParser = new TomlParser();
 
+    /** Names of engines requested by packages but unavailable at scan time. */
     protected final Set<String> engineMissing = new HashSet<>();
 
+    /** Creates a package discovery service. */
+    public PackageSystem() {
+    }
 
+    /** Clears scan errors and missing-engine state before a new scan. */
     public void init() {
         synchronized (loadingErrors) { loadingErrors.clear(); }
         engineErrors.clear();
         synchronized (engineMissing) { engineMissing.clear(); }
     }
 
+    /**
+     * Returns whether the current scan has loading errors.
+     *
+     * @return whether at least one package-loading error has been collected
+     */
     public boolean hasLoadingErrors() {
         synchronized (loadingErrors) {
             return !loadingErrors.isEmpty();
         }
     }
 
+    /**
+     * Returns an immutable snapshot of current loading errors.
+     *
+     * @return the current loading errors
+     */
     public List<PackageLoadingError> getLoadingErrors() {
         synchronized (loadingErrors) {
             return List.copyOf(loadingErrors);
         }
     }
 
+    /**
+     * Adds a package loading error to the current scan.
+     *
+     * @param error package loading error
+     */
     public void addLoadingError(PackageLoadingError error) {
         synchronized (loadingErrors) {
             loadingErrors.add(error);
         }
     }
 
+    /**
+     * Reads package metadata from a scoped resource root.
+     *
+     * @param spr scoped resources to inspect
+     * @param packRelativeRoot package root relative to the resource pack
+     * @return package metadata, or {@code null} when no package descriptor exists
+     * @throws PackageLoadingError when the descriptor cannot be read
+     */
     @Nullable
     public PackageInfo readPackageInfo(ScopedPackResources spr, String packRelativeRoot) {
         if (!spr.exists(packRelativeRoot, "package.toml"))
@@ -96,10 +128,23 @@ public class PackageSystem {
         );
     }
 
+    /**
+     * Scans the default package registry for packages in a resource pack.
+     *
+     * @param packResource resource pack to scan
+     * @return resolved packages
+     */
     public List<ResolvedPackage> scan(ScopedPackResources packResource) {
         return scan(packResource, packageRegistry);
     }
 
+    /**
+     * Scans a resource pack and registers packages in the supplied registry.
+     *
+     * @param packResource resource pack to scan
+     * @param packages registry receiving discovered packages
+     * @return resolved packages
+     */
     public List<ResolvedPackage> scan(ScopedPackResources packResource, PackageRegistry packages) {
         List<ResolvedPackage> result = new ArrayList<>();
 
@@ -194,12 +239,23 @@ public class PackageSystem {
         return type;
     }
 
+    /**
+     * Returns names of engines requested by packages but unavailable during scanning.
+     *
+     * @return immutable missing-engine names
+     */
     public Set<String> getMissingEngines() {
         synchronized (engineMissing) {
             return Set.copyOf(engineMissing);
         }
     }
 
+    /**
+     * Normalizes a metadata value into a list of engine names.
+     *
+     * @param origin metadata value
+     * @return normalized engine names
+     */
     protected static List<String> formatEngineObj(Object origin) {
         if(origin == null)
             return List.of();

@@ -28,13 +28,19 @@ import java.util.function.Predicate;
  */
 public class JsonPropertyParser {
 
+    /** Shared parser instance used by built-in block handlers. */
     public static final JsonPropertyParser INSTANCE = new JsonPropertyParser();
     private static final Logger LOGGER = LogUtils.getLogger();
     private final Map<String, SoundType> soundTypes;
     private final List<PropertyCompiler> compilers;
     private final Map<String, Predicate<JsonElement>> strictExtensions;
 
-    /** Parses recognized block properties into modifiers; unknown or invalid legacy values are skipped. */
+    /**
+     * Parses recognized block properties into modifiers; unknown or invalid legacy values are skipped.
+     *
+     * @param json block property object, or {@code null}
+     * @return property modifiers in JSON entry order
+     */
     public List<Function<BlockBehaviour.Properties, BlockBehaviour.Properties>> parseBlockProperties(JsonObject json) {
         if (json == null) return List.of();
         List<Function<BlockBehaviour.Properties, BlockBehaviour.Properties>> result = new ArrayList<>();
@@ -256,6 +262,11 @@ public class JsonPropertyParser {
         return map;
     }
 
+    /**
+     * Builds the compiler list for the built-in block property keys.
+     *
+     * @return a new list of built-in property compilers
+     */
     public List<PropertyCompiler> buildCompilers() {
         List<PropertyCompiler> compilers = new ArrayList<>();
         addCompiler(compilers, "no_occlusion", constructFunction(JsonPropertyParser::bool, props -> { props.noOcclusion(); return props; }, null));
@@ -284,6 +295,14 @@ public class JsonPropertyParser {
         return compilers;
     }
 
+    /**
+     * Creates a property compiler supplier controlled by a value predicate.
+     *
+     * @param predicate accepts values supported by {@code prop}
+     * @param prop modifier returned for accepted values
+     * @param defaultProp modifier returned for rejected values, possibly {@code null}
+     * @return a compiler supplier for the predicate and modifiers
+     */
     public static @NotNull BiFunction<String, JsonElement, Function<BlockBehaviour.Properties, BlockBehaviour.Properties>> constructFunction(
             @NotNull Predicate<JsonElement> predicate,
             @NotNull Function<BlockBehaviour.Properties, BlockBehaviour.Properties> prop,
@@ -347,21 +366,34 @@ public class JsonPropertyParser {
         );
     }
 
+    /** Removes every legacy property compiler from this parser. */
     protected void clearCompilers() {
         compilers.clear();
     }
 
-    /** Removes the supplied compiler instance if it is registered. */
+    /**
+     * Removes the supplied compiler instance if it is registered.
+     *
+     * @param compiler compiler instance to remove
+     */
     public void removeCompiler(PropertyCompiler compiler) {
         compilers.remove(compiler);
     }
 
-    /** Returns the number of registered legacy property compilers. */
+    /**
+     * Returns the number of registered legacy property compilers.
+     *
+     * @return compiler count
+     */
     public int compilerSize() {
         return compilers.size();
     }
 
-    /** Returns the shared parser instance used by built-in registration handlers. */
+    /**
+     * Returns the shared parser instance used by built-in registration handlers.
+     *
+     * @return shared parser instance
+     */
     public static JsonPropertyParser getInstance() {
         return INSTANCE;
     }

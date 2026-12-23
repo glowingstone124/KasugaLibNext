@@ -10,6 +10,15 @@ import java.util.Objects;
 public final class ArgbRows {
     private ArgbRows() {}
 
+    /**
+     * Reads one unpremultiplied ARGB row from an image.
+     *
+     * @param image source image
+     * @param x first source pixel x-coordinate
+     * @param y source row y-coordinate
+     * @param length number of pixels to read
+     * @param row destination array receiving packed ARGB values
+     */
     public static void read(BufferedImage image, int x, int y, int length, int[] row) {
         Objects.checkFromIndexSize(x, length, image.getWidth());
         Objects.checkIndex(y, image.getHeight());

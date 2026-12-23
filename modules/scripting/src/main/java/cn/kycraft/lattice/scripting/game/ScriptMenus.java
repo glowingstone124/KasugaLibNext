@@ -16,10 +16,21 @@ public final class ScriptMenus implements ReusableScriptHandle {
 
     ScriptMenus(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns whether the default LDLib menu backend is available.
+     *
+     * @return whether the default backend can open menus
+     */
     @Api public boolean available() {
         return available("ldlib");
     }
 
+    /**
+     * Returns whether a menu backend is available on the current side.
+     *
+     * @param backend the backend name
+     * @return whether the backend can open menus
+     */
     @Api public boolean available(String backend) {
         game.requireOwner();
         ScriptMenuProvider current = provider();
@@ -32,6 +43,12 @@ public final class ScriptMenus implements ReusableScriptHandle {
         return game.runtime.isServer() && supported;
     }
 
+    /**
+     * Returns a handle for a registered script menu.
+     *
+     * @param name the menu path relative to the package namespace
+     * @return the menu handle
+     */
     @Api public ScriptMenu type(String name) {
         game.requireOwner();
         game.runtime.server();
@@ -42,7 +59,11 @@ public final class ScriptMenus implements ReusableScriptHandle {
         return handles.get(id, key -> new ScriptMenu(game, key, definition));
     }
 
-    /** Installs the native menu adapter during mod construction. */
+    /**
+     * Installs the native menu adapter during mod construction.
+     *
+     * @param menuProvider the provider implementation
+     */
     public static synchronized void installProvider(ScriptMenuProvider menuProvider) {
         if (provider != null) throw new IllegalStateException("A script menu provider is already installed");
         provider = Objects.requireNonNull(menuProvider);

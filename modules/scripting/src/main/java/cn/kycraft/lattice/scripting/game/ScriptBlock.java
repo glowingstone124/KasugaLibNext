@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/** Script handle for a block position in a loaded server dimension. */
 public final class ScriptBlock implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation dimension;
@@ -41,14 +42,35 @@ public final class ScriptBlock implements ReusableScriptHandle {
         this.position = position;
     }
 
+    /**
+     * Reads the animation state of this block.
+     *
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void animation(ScriptFunction done) throws ScriptException {
         game.call(done, () -> ScriptContentAnimation.snapshot(animationModel()));
     }
 
+    /**
+     * Sets an animation parameter on this block.
+     *
+     * @param id parameter id
+     * @param value parameter value
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void setAnimationParameter(String id, ScriptValue value, ScriptFunction done) throws ScriptException {
         ScriptContentAnimation.set(game, this::animationModel, id, value, done);
     }
 
+    /**
+     * Reads an animation parameter from this block.
+     *
+     * @param id parameter id
+     * @param done completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void animationParameter(String id, ScriptFunction done) throws ScriptException {
         ScriptContentAnimation.get(game, this::animationModel, id, done);
     }
@@ -59,29 +81,79 @@ public final class ScriptBlock implements ReusableScriptHandle {
         return null;
     }
 
+    /**
+     * Returns the dimension containing this block.
+     *
+     * @return dimension resource id
+     */
     @Api public String dimension() { return dimension.toString(); }
+    /**
+     * Returns the block's X coordinate.
+     *
+     * @return block X coordinate
+     */
     @Api public int x() { return position.getX(); }
+    /**
+     * Returns the block's Y coordinate.
+     *
+     * @return block Y coordinate
+     */
     @Api public int y() { return position.getY(); }
+    /**
+     * Returns the block's Z coordinate.
+     *
+     * @return block Z coordinate
+     */
     @Api public int z() { return position.getZ(); }
 
+    /**
+     * Returns the inventory attached to this block.
+     *
+     * @return block inventory handle
+     */
     @Api
     public ScriptInventory inventory() { return game.items().blockInventory(dimension, position, null); }
 
+    /**
+     * Returns the block inventory from one side.
+     *
+     * @param side side name, or {@code null} for the unrestricted inventory
+     * @return block inventory handle
+     */
     @Api
     public ScriptInventory inventory(String side) {
         return game.items().blockInventory(dimension, position, ScriptItems.side(side));
     }
 
+    /**
+     * Reads the block state snapshot.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> snapshot(dimension, position, level().getBlockState(position)));
     }
 
+    /**
+     * Reads the strongest neighboring redstone signal.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void getRedstone(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> level().getBestNeighborSignal(position));
     }
 
+    /**
+     * Reads one of the block's geometric shapes.
+     *
+     * @param slot shape slot name
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void shape(String slot, ScriptFunction callback) throws ScriptException {
         ShapeSlot kind = ScriptBlockShapes.slot(slot);
@@ -101,6 +173,12 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads the fluid state at this position.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void fluid(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -111,6 +189,13 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Places a fluid when the block supports fluid placement.
+     *
+     * @param id fluid resource id
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void placeFluid(String id, ScriptFunction callback) throws ScriptException {
         ResourceLocation key = GameData.id(id);
@@ -125,6 +210,12 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Picks up fluid from this position when supported by the block.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void pickUpFluid(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -136,11 +227,26 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Sets the block state without additional properties.
+     *
+     * @param blockId block resource id
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void set(String blockId, ScriptFunction callback) throws ScriptException {
         setBlock(GameData.id(blockId), new JsonObject(), callback);
     }
 
+    /**
+     * Sets the block state with JSON-like properties.
+     *
+     * @param blockId block resource id
+     * @param properties block state properties
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void set(String blockId, ScriptValue properties, ScriptFunction callback) throws ScriptException {
         setBlock(GameData.id(blockId), GameData.object(properties), callback);
@@ -153,6 +259,14 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Changes one block state property.
+     *
+     * @param name property name
+     * @param value property value
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setProperty(String name, String value, ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -161,6 +275,13 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Changes multiple block state properties.
+     *
+     * @param values property object
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setProperties(ScriptValue values, ScriptFunction callback) throws ScriptException {
         JsonObject properties = GameData.object(values);
@@ -170,11 +291,25 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Destroys the block at this position.
+     *
+     * @param drop whether the block should drop items
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void destroy(boolean drop, ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> level().destroyBlock(position, drop));
     }
 
+    /**
+     * Schedules a future block tick.
+     *
+     * @param delay delay in ticks, at least one
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void scheduleTick(int delay, ScriptFunction callback) throws ScriptException {
         if (delay < 1) throw new IllegalArgumentException("Block tick delay must be positive");
@@ -185,11 +320,24 @@ public final class ScriptBlock implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Reads package-scoped persistent block data.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void getData(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> ScriptWorldData.read(blockEntity().getPersistentData(), game.packageName));
     }
 
+    /**
+     * Writes package-scoped persistent block data.
+     *
+     * @param data data to encode
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void setData(ScriptValue data, ScriptFunction callback) throws ScriptException {
         String value = GameData.encode(data, ScriptWorldData.MAX_VALUE_LENGTH);

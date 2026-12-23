@@ -10,7 +10,12 @@ import org.joml.Vector3f;
 import java.io.IOException;
 import java.util.Objects;
 
-/** Optional {@code <model>.gltf.json} sidecar for glTF resource metadata. */
+/**
+ * Optional {@code <model>.gltf.json} sidecar for glTF resource metadata.
+ *
+ * @param modelScale model scale vector
+ * @param ragdollConfig optional ragdoll configuration id
+ */
 public record GltfModelManifest(Vector3f modelScale, ResourceLocation ragdollConfig) {
     public static final Vector3f DEFAULT_MODEL_SCALE = new Vector3f(1f);
 

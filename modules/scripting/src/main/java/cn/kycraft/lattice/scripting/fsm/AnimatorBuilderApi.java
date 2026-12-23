@@ -81,19 +81,35 @@ public final class AnimatorBuilderApi {
      */
     private final Map<Id, ScriptFunction> pinnedCallbacks = new ConcurrentHashMap<>();
 
+    /** Creates a builder backed by the global registries without an engine callback bridge. */
     public AnimatorBuilderApi() {
         this(FsmRegistries.GLOBAL, null);
     }
 
+    /**
+     * Creates a builder backed by the supplied registries without an engine callback bridge.
+     *
+     * @param registries FSM registries
+     */
     public AnimatorBuilderApi(FsmRegistries registries) {
         this(registries, null);
     }
 
-    /** Engine-aware ctor used by {@code FsmApiRegistration} (the supplier receives the engine). */
+    /**
+     * Creates an engine-aware builder backed by the global registries.
+     *
+     * @param engine owning script engine
+     */
     public AnimatorBuilderApi(ScriptEngine engine) {
         this(FsmRegistries.GLOBAL, engine);
     }
 
+    /**
+     * Creates a builder with explicit registry and engine ownership.
+     *
+     * @param registries FSM registries, or {@code null} to use global registries
+     * @param engine owning script engine, or {@code null} for Java-host callbacks
+     */
     public AnimatorBuilderApi(@Nullable FsmRegistries registries, @Nullable ScriptEngine engine) {
         this.library = registries.functions();
         this.definitions = registries.definitions();
@@ -106,6 +122,10 @@ public final class AnimatorBuilderApi {
      * Register a guard predicate from a Java host. JS authors must use the {@link #registerCondition(String,
      * String, ScriptFunction)} overload instead — the Javet bridge cannot synthesize a Java {@code Predicate}
      * from a JS function, so this overload is unreachable from JS ("Illegal invocation").
+     *
+     * @param namespace callback namespace
+     * @param path callback path
+     * @param predicate Java guard predicate
      */
     @Api
     public void registerCondition(String namespace, String path, Predicate<StateContext<?>> predicate) {
@@ -116,6 +136,10 @@ public final class AnimatorBuilderApi {
     /**
      * Register an action from a Java host. JS authors must use the {@link #registerAction(String, String,
      * ScriptFunction)} overload — see {@link #registerCondition(String, String, Predicate)}.
+     *
+     * @param namespace callback namespace
+     * @param path callback path
+     * @param action Java action callback
      */
     @Api
     public void registerAction(String namespace, String path, Consumer<StateContext<?>> action) {
@@ -131,6 +155,9 @@ public final class AnimatorBuilderApi {
      * pinned so it survives across ticks; the clone is freed when the owning engine closes.
      *
      * @throws IllegalArgumentException if no engine is bound (Java-host callers must use the {@code Predicate} overload)
+     * @param namespace callback namespace
+     * @param path callback path
+     * @param guard JavaScript guard callback
      */
     @Api
     public void registerCondition(String namespace, String path, ScriptFunction guard) {
@@ -152,6 +179,9 @@ public final class AnimatorBuilderApi {
      * See {@link #registerCondition(String, String, ScriptFunction)} for the bridge rationale and lifecycle.
      *
      * @throws IllegalArgumentException if no engine is bound (Java-host callers must use the {@code Consumer} overload)
+     * @param namespace callback namespace
+     * @param path callback path
+     * @param action JavaScript action callback
      */
     @Api
     public void registerAction(String namespace, String path, ScriptFunction action) {
@@ -169,6 +199,10 @@ public final class AnimatorBuilderApi {
     /**
      * Clone + pin a JS callback so it stays alive across ticks, remembering it by {@code id} so a
      * re-registration replaces the prior clone (the old clone is released when the engine closes).
+     *
+     * @param id callback id
+     * @param callback callback to clone and pin
+     * @return pinned callback clone
      */
     private ScriptFunction pinForCallback(Id id, ScriptFunction callback) {
         if (engine == null) {
@@ -194,6 +228,13 @@ public final class AnimatorBuilderApi {
      * null or uncoerceable. {@code ephemeral=true} marks a tick-scoped trigger var (cleared at the end of every
      * tick). Returns the registered id ({@code "namespace:path"}), or {@code ""} on an unknown type. Idempotent:
      * re-registering an existing id is a no-op that returns the same id.
+     *
+     * @param namespace variable namespace
+     * @param path variable path
+     * @param type built-in variable type token
+     * @param defaultValue default value, or {@code null} for the type zero value
+     * @param ephemeral whether the variable is cleared each tick
+     * @return registered id, or an empty string for an unknown type
      */
     @Api
     public String registerStateVar(String namespace, String path, String type, Object defaultValue, boolean ephemeral) {
@@ -218,19 +259,38 @@ public final class AnimatorBuilderApi {
         return id.toString();
     }
 
-    /** Shortcut: non-ephemeral var with an explicit default value. */
+    /**
+     * Registers a non-ephemeral variable with an explicit default value.
+     *
+     * @param namespace variable namespace
+     * @param path variable path
+     * @param type built-in variable type token
+     * @param defaultValue default value
+     * @return registered id, or an empty string for an unknown type
+     */
     @Api
     public String registerStateVar(String namespace, String path, String type, Object defaultValue) {
         return registerStateVar(namespace, path, type, defaultValue, false);
     }
 
-    /** Shortcut: non-ephemeral var with the type's zero default. */
+    /**
+     * Registers a non-ephemeral variable with the type's zero default.
+     *
+     * @param namespace variable namespace
+     * @param path variable path
+     * @param type built-in variable type token
+     * @return registered id, or an empty string for an unknown type
+     */
     @Api
     public String registerStateVar(String namespace, String path, String type) {
         return registerStateVar(namespace, path, type, null, false);
     }
 
-    /** The built-in {@link StateVarType} tokens scripts may pass to {@link #registerStateVar}. */
+    /**
+     * Returns the built-in {@link StateVarType} tokens accepted by {@link #registerStateVar}.
+     *
+     * @return supported type tokens
+     */
     @Api
     public String[] varTypes() {
         return StateVarType.all().stream()
@@ -255,6 +315,12 @@ public final class AnimatorBuilderApi {
 
     //endregion
 
+    /**
+     * Registers a state-machine definition from JSON text.
+     *
+     * @param json state-machine definition JSON
+     * @return registered definition id
+     */
     @Api
     public String registerDefinition(String json) {
         JsonElement element = JsonParser.parseString(json);
@@ -269,6 +335,9 @@ public final class AnimatorBuilderApi {
      * object is walked into a {@link JsonElement} on the Java side; a string is parsed. Throws
      * {@link IllegalArgumentException} on an invalid definition (same two-tier error philosophy as the
      * string overload, which remains for Java hosts).
+     *
+     * @param definition JavaScript object, array, primitive, or JSON string
+     * @return registered definition id
      */
     @Api
     public String registerDefinition(ScriptValue definition) {
@@ -372,6 +441,9 @@ public final class AnimatorBuilderApi {
      * scripting API.
      *
      * @throws IllegalArgumentException if no definition is registered under {@code id}
+     * @param id registered definition id
+     * @param owner machine owner object
+     * @return scripting machine handle
      */
     @Api
     public int instantiate(String id, Object owner) {
@@ -386,6 +458,10 @@ public final class AnimatorBuilderApi {
      * ticked through the scripting API.
      *
      * @throws IllegalArgumentException if no definition is registered under {@code id}
+     * @param id registered definition id
+     * @param owner machine owner object
+     * @param model optional model instance receiving pose output
+     * @return scripting machine handle
      */
     @Api
     public int instantiate(String id, Object owner, Object model) {

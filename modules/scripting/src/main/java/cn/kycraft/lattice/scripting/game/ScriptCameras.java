@@ -24,6 +24,12 @@ public final class ScriptCameras implements ReusableScriptHandle {
 
     ScriptCameras(ScriptGame game) { this.game = game; }
 
+    /**
+     * Returns the player's camera.
+     *
+     * @param callback completion callback receiving the camera handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void player(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             game.runtime.requireClient();
@@ -32,6 +38,13 @@ public final class ScriptCameras implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Creates a free camera from a position and render definition.
+     *
+     * @param definition camera definition
+     * @param callback completion callback receiving the camera handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void free(ScriptValue definition, ScriptFunction callback) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         double x = options.numberInRange("x", 0, -30_000_000, 30_000_000);
@@ -49,6 +62,14 @@ public final class ScriptCameras implements ReusableScriptHandle {
         create(callback, () -> ScriptCameraClient.free(view, settings), filter);
     }
 
+    /**
+     * Creates a camera that follows an entity.
+     *
+     * @param entity entity UUID
+     * @param definition camera definition
+     * @param callback completion callback receiving the camera handle
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void follow(String entity, ScriptValue definition, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(entity);
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));

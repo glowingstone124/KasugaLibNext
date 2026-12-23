@@ -77,7 +77,13 @@ public final class ScriptGameRegistry {
         this.commandRoots = commandRoots;
     }
 
-    /** Declares a native NeoForge configuration scope and its defaults. */
+    /**
+     * Declares a native NeoForge configuration scope and its defaults.
+     *
+     * @param scope the NeoForge configuration scope name
+     * @param definition the configuration field definition
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public void config(String scope, ScriptValue definition) throws ScriptException {
         requireOwner();
         ModConfig.Type type = ScriptNativeConfig.type(scope);
@@ -87,7 +93,14 @@ public final class ScriptGameRegistry {
 
     String namespace() { return namespace; }
 
-    /** Registers a block and, when requested by its options, its matching item. */
+    /**
+     * Registers a block and, when requested by its options, its matching item.
+     *
+     * @param path the block path relative to the package namespace
+     * @param options the block definition
+     * @return the fully qualified block ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api
     public String block(String path, ScriptValue options) throws ScriptException {
         ScriptContentDefinitions.Block definition = ScriptContentDefinitions.Block.parse(GameData.object(options));
@@ -102,7 +115,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a living or otherwise configured Minecraft entity type. */
+    /**
+     * Registers a living or otherwise configured Minecraft entity type.
+     *
+     * @param path the entity path relative to the package namespace
+     * @param options the entity definition
+     * @return the fully qualified entity ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api
     public String entity(String path, ScriptValue options) throws ScriptException {
         ScriptContentDefinitions.Entity definition = ScriptContentDefinitions.Entity.parse(GameData.object(options), this::renderer);
@@ -112,7 +132,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a projectile entity from its script options. */
+    /**
+     * Registers a projectile entity from its script options.
+     *
+     * @param path the projectile path relative to the package namespace
+     * @param options the projectile definition
+     * @return the fully qualified projectile ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String projectile(String path, ScriptValue options) throws ScriptException {
         ResourceLocation id = check(ScriptContentKind.ENTITY, path);
         ScriptContentProjectile.Definition definition = ScriptContentProjectile.Definition.parse(GameData.object(options), this::renderer);
@@ -121,7 +148,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a simple prop entity. */
+    /**
+     * Registers a simple prop entity.
+     *
+     * @param path the prop path relative to the package namespace
+     * @param options the prop definition
+     * @return the fully qualified prop ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String prop(String path, ScriptValue options) throws ScriptException {
         ResourceLocation id = check(ScriptContentKind.ENTITY, path);
         ScriptContentProp.Definition definition = ScriptContentProp.Definition.parse(GameData.object(options), this::renderer);
@@ -130,7 +164,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Declares a client entity renderer referenced by entity, projectile, or prop definitions. */
+    /**
+     * Declares a client entity renderer referenced by entity, projectile, or prop definitions.
+     *
+     * @param path the renderer path relative to the package namespace
+     * @param definition the renderer definition
+     * @return the fully qualified renderer ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String entityRenderer(String path, ScriptValue definition) throws ScriptException {
         requireOwner();
         if (entityRenderers.size() >= 128) throw new IllegalStateException("Too many script entity renderers");
@@ -149,7 +190,14 @@ public final class ScriptGameRegistry {
         return visual;
     }
 
-    /** Registers an item from its script options. */
+    /**
+     * Registers an item from its script options.
+     *
+     * @param path the item path relative to the package namespace
+     * @param options the item definition
+     * @return the fully qualified item ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api
     public String item(String path, ScriptValue options) throws ScriptException {
         ScriptContentDefinitions.ItemType definition = ScriptContentDefinitions.ItemType.parse(GameData.object(options));
@@ -159,7 +207,12 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Declares an item data component with the package namespace. */
+    /**
+     * Declares an item data component with the package namespace.
+     *
+     * @param path the component path relative to the package namespace
+     * @return the fully qualified component ID
+     */
     @Api public String component(String path) {
         ResourceLocation id = check(ScriptContentKind.ITEM_COMPONENT, path);
         components.add(id);
@@ -167,7 +220,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a fluid family and the associated fluid type, block, and optional bucket. */
+    /**
+     * Registers a fluid family and the associated fluid type, block, and optional bucket.
+     *
+     * @param path the fluid path relative to the package namespace
+     * @param options the fluid definition
+     * @return the fully qualified fluid ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String fluid(String path, ScriptValue options) throws ScriptException {
         ScriptFluidDefinition definition = ScriptFluidDefinition.parse(namespace, GameData.object(options));
         ResourceLocation id = check(ScriptContentKind.FLUID, path);
@@ -184,7 +244,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a creative tab and its display configuration. */
+    /**
+     * Registers a creative tab and its display configuration.
+     *
+     * @param path the creative-tab path relative to the package namespace
+     * @param options the creative-tab definition
+     * @return the fully qualified creative-tab ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String creativeTab(String path, ScriptValue options) throws ScriptException {
         ScriptCreativeTabDefinition definition = ScriptCreativeTabDefinition.parse(GameData.object(options));
         ResourceLocation id = check(ScriptContentKind.CREATIVE_TAB, path);
@@ -193,7 +260,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a custom status effect. */
+    /**
+     * Registers a custom status effect.
+     *
+     * @param path the effect path relative to the package namespace
+     * @param options the effect definition
+     * @return the fully qualified effect ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api
     public String effect(String path, ScriptValue options) throws ScriptException {
         ScriptContentDefinitions.Effect definition = ScriptContentDefinitions.Effect.parse(GameData.object(options));
@@ -205,7 +279,14 @@ public final class ScriptGameRegistry {
 
     void seal() { open = false; }
 
-    /** Registers a sound event and its playback range. */
+    /**
+     * Registers a sound event and its playback range.
+     *
+     * @param path the sound path relative to the package namespace
+     * @param options the sound options, including its playback range
+     * @return the fully qualified sound ID
+     * @throws ScriptException if the options are not a valid script object
+     */
     @Api
     public String sound(String path, ScriptValue options) throws ScriptException {
         ScriptContentDefinitions.Options fields = new ScriptContentDefinitions.Options(GameData.object(options));
@@ -217,7 +298,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a document component used by Lattice document content. */
+    /**
+     * Registers a document component used by Lattice document content.
+     *
+     * @param path the component path relative to the package namespace
+     * @param options the document-component definition
+     * @return the fully qualified component ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String documentComponent(String path, ScriptValue options) throws ScriptException {
         ScriptDocumentText definition = ScriptDocumentText.parse(GameData.object(options));
         ResourceLocation id = check(ScriptContentKind.DOCUMENT_COMPONENT, path);
@@ -226,7 +314,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a script menu definition for player interfaces. */
+    /**
+     * Registers a script menu definition for player interfaces.
+     *
+     * @param path the menu path relative to the package namespace
+     * @param options the menu definition
+     * @return the fully qualified menu ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String menu(String path, ScriptValue options) throws ScriptException {
         requireOwner();
         if (menus.size() >= 128) throw new IllegalStateException("Too many script menu types");
@@ -236,24 +331,49 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Writes a recipe JSON resource under the package namespace. */
+    /**
+     * Writes a recipe JSON resource under the package namespace.
+     *
+     * @param path the recipe path relative to the package namespace
+     * @param definition the recipe JSON definition
+     * @return the fully qualified recipe ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String recipe(String path, ScriptValue definition) throws ScriptException {
         return dataFile(Registries.elementsDirPath(Registries.RECIPE), path, definition);
     }
 
-    /** Reads a package resource as UTF-8 text. */
+    /**
+     * Reads a package resource as UTF-8 text.
+     *
+     * @param path the package-relative resource path
+     * @return the resource contents decoded as UTF-8
+     */
     @Api public String readText(String path) {
         requireOwner();
         return new String(ScriptResources.read(source, path), StandardCharsets.UTF_8);
     }
 
-    /** Reads a package resource and returns its bytes as Base64 text. */
+    /**
+     * Reads a package resource and returns its bytes as Base64 text.
+     *
+     * @param path the package-relative resource path
+     * @return the resource bytes encoded as Base64
+     */
     @Api public String readBase64(String path) {
         requireOwner();
         return Base64.getEncoder().encodeToString(ScriptResources.read(source, path));
     }
 
-    /** Adds a bounded virtual resource pack assembled from package files. */
+    /**
+     * Adds a bounded virtual resource pack assembled from package files.
+     *
+     * @param path the resource-pack path relative to the package namespace
+     * @param type the virtual resource-pack type
+     * @param files the package files included in the pack
+     * @return the fully qualified resource-pack ID
+     * @throws ScriptException if the file definition cannot be encoded
+     */
     @Api public String resourcePack(String path, String type, ScriptValue files) throws ScriptException {
         requireOwner();
         if (resourcePacks.size() >= 16) throw new IllegalStateException("Too many virtual resource packs");
@@ -266,7 +386,12 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Allows a portable model asset under {@code models/} to be resolved by the runtime. */
+    /**
+     * Allows a portable model asset under {@code models/} to be resolved by the runtime.
+     *
+     * @param path the model resource path
+     * @return the fully qualified model resource ID
+     */
     @Api public String modelResource(String path) {
         requireOwner();
         ResourceLocation id = GameData.id(path.contains(":") ? path : namespace + ":" + path);
@@ -278,7 +403,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Writes a crafting recipe using the built-in script crafting recipe type. */
+    /**
+     * Writes a crafting recipe using the built-in script crafting recipe type.
+     *
+     * @param path the recipe path relative to the package namespace
+     * @param definition the script crafting definition
+     * @return the fully qualified recipe ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String crafting(String path, ScriptValue definition) throws ScriptException {
         JsonObject recipe = GameData.object(definition);
         if (recipe.has("type")) throw new IllegalArgumentException("Script crafting definitions supply their own recipe type");
@@ -286,18 +418,41 @@ public final class ScriptGameRegistry {
         return dataFile(Registries.elementsDirPath(Registries.RECIPE), path, recipe);
     }
 
-    /** Writes a loot-table JSON resource. */
+    /**
+     * Writes a loot-table JSON resource.
+     *
+     * @param path the loot-table path relative to the package namespace
+     * @param definition the loot-table JSON definition
+     * @return the fully qualified loot-table ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String lootTable(String path, ScriptValue definition) throws ScriptException {
         return dataFile(Registries.elementsDirPath(Registries.LOOT_TABLE), path, definition);
     }
 
-    /** Writes a tag for the selected registry. */
+    /**
+     * Writes a tag for the selected registry.
+     *
+     * @param registry the registry resource location
+     * @param path the tag path relative to the package namespace
+     * @param definition the tag JSON definition
+     * @return the fully qualified tag ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String tag(String registry, String path, ScriptValue definition) throws ScriptException {
         return dataFile(Registries.tagsDirPath(net.minecraft.resources.ResourceKey.createRegistryKey(GameData.id(registry))),
                 path, definition);
     }
 
-    /** Writes an entry for a vanilla world-generation registry. */
+    /**
+     * Writes an entry for a vanilla world-generation registry.
+     *
+     * @param registry the vanilla world-generation registry ID
+     * @param path the entry path relative to the package namespace
+     * @param definition the entry JSON definition
+     * @return the fully qualified entry ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String worldgen(String registry, String path, ScriptValue definition) throws ScriptException {
         ResourceLocation key = GameData.id(registry);
         if (!key.getNamespace().equals("minecraft") || !key.getPath().startsWith("worldgen/")) {
@@ -306,7 +461,14 @@ public final class ScriptGameRegistry {
         return dataFile(Registries.elementsDirPath(net.minecraft.resources.ResourceKey.createRegistryKey(key)), path, definition);
     }
 
-    /** Writes a configured feature using the built-in script block-feature type. */
+    /**
+     * Writes a configured feature using the built-in script block-feature type.
+     *
+     * @param path the feature path relative to the package namespace
+     * @param configuration the feature placement configuration
+     * @return the fully qualified configured-feature ID
+     * @throws ScriptException if the configuration cannot be encoded
+     */
     @Api public String blockFeature(String path, ScriptValue configuration) throws ScriptException {
         JsonObject wrapper = new JsonObject();
         wrapper.addProperty("type", ScriptBlockFeature.ID.toString());
@@ -314,17 +476,38 @@ public final class ScriptGameRegistry {
         return dataFile(Registries.elementsDirPath(Registries.CONFIGURED_FEATURE), path, wrapper);
     }
 
-    /** Writes a NeoForge biome modifier resource. */
+    /**
+     * Writes a NeoForge biome modifier resource.
+     *
+     * @param path the modifier path relative to the package namespace
+     * @param definition the biome modifier JSON definition
+     * @return the fully qualified modifier ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String biomeModifier(String path, ScriptValue definition) throws ScriptException {
         return dataFile("neoforge/biome_modifier", path, definition);
     }
 
-    /** Writes a level-stem dimension resource. */
+    /**
+     * Writes a level-stem dimension resource.
+     *
+     * @param path the dimension path relative to the package namespace
+     * @param definition the level-stem JSON definition
+     * @return the fully qualified dimension ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String dimension(String path, ScriptValue definition) throws ScriptException {
         return dataFile(Registries.elementsDirPath(Registries.LEVEL_STEM), path, definition);
     }
 
-    /** Writes a flat terrain dimension using the Lattice terrain generator. */
+    /**
+     * Writes a flat terrain dimension using the Lattice terrain generator.
+     *
+     * @param path the dimension path relative to the package namespace
+     * @param definition the terrain dimension definition
+     * @return the fully qualified dimension ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String terrainDimension(String path, ScriptValue definition) throws ScriptException {
         ScriptContentDefinitions.Options options = new ScriptContentDefinitions.Options(GameData.object(definition));
         ResourceLocation type = GameData.id(options.string("type", ""));
@@ -344,12 +527,26 @@ public final class ScriptGameRegistry {
         return dataFile(Registries.elementsDirPath(Registries.LEVEL_STEM), path, level);
     }
 
-    /** Writes a dimension-type resource. */
+    /**
+     * Writes a dimension-type resource.
+     *
+     * @param path the dimension-type path relative to the package namespace
+     * @param definition the dimension-type JSON definition
+     * @return the fully qualified dimension-type ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String dimensionType(String path, ScriptValue definition) throws ScriptException {
         return dataFile(Registries.elementsDirPath(Registries.DIMENSION_TYPE), path, definition);
     }
 
-    /** Registers a shared typed animation parameter for script-driven models. */
+    /**
+     * Registers a shared typed animation parameter for script-driven models.
+     *
+     * @param path the parameter path relative to the package namespace
+     * @param definition the parameter definition
+     * @return the fully qualified animation parameter ID
+     * @throws ScriptException if the definition cannot be encoded
+     */
     @Api public String animationParameter(String path, ScriptValue definition) throws ScriptException {
         requireOwner();
         if (animationParameters.size() >= 256) throw new IllegalStateException("Too many shared animation parameters");
@@ -359,7 +556,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Declares a custom synchronized or local script registry. */
+    /**
+     * Declares a custom synchronized or local script registry.
+     *
+     * @param path the registry path relative to the package namespace
+     * @param definition the registry options
+     * @return the fully qualified registry ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String registry(String path, ScriptValue definition) throws ScriptException {
         requireOwner();
         if (nativeRegistries.size() >= 32) throw new IllegalStateException("Too many script registries");
@@ -374,7 +578,15 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Adds one serialized value to a registry declared by this package. */
+    /**
+     * Adds one serialized value to a registry declared by this package.
+     *
+     * @param registry the package-relative registry path
+     * @param path the entry path relative to the package namespace
+     * @param value the value to serialize
+     * @return the fully qualified registry-entry ID
+     * @throws ScriptException if the value cannot be encoded
+     */
     @Api public String registryEntry(String registry, String path, ScriptValue value) throws ScriptException {
         requireOwner();
         ResourceLocation registryId = ScriptContentKind.BLOCK.id(namespace, registry);
@@ -387,7 +599,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Declares a custom argument parser for a script command. */
+    /**
+     * Declares a custom argument parser for a script command.
+     *
+     * @param path the argument parser path relative to the package namespace
+     * @param options the argument parser definition
+     * @return the fully qualified argument parser ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String commandArgument(String path, ScriptValue options) throws ScriptException {
         requireOwner();
         if (commandArguments.size() >= 128) throw new IllegalStateException("Too many custom command arguments");
@@ -397,7 +616,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Declares a server command, including its argument tree and callback bindings. */
+    /**
+     * Declares a server command, including its argument tree and callback bindings.
+     *
+     * @param path the command path relative to the package namespace
+     * @param options the command definition
+     * @return the fully qualified command ID
+     * @throws ScriptException if the definition is not a valid script object
+     */
     @Api public String command(String path, ScriptValue options) throws ScriptException {
         requireOwner();
         ResourceLocation id = ScriptContentKind.BLOCK.id(namespace, path);
@@ -412,7 +638,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a Lattice device type with its initial data. */
+    /**
+     * Registers a Lattice device type with its initial data.
+     *
+     * @param path the device path relative to the package namespace
+     * @param initialData the initial device data
+     * @return the fully qualified device ID
+     * @throws ScriptException if the initial data cannot be encoded
+     */
     @Api public String device(String path, ScriptValue initialData) throws ScriptException {
         String data = GameData.encode(initialData, ScriptWorldData.MAX_VALUE_LENGTH);
         ResourceLocation id = check(ScriptContentKind.DEVICE, path);
@@ -421,7 +654,15 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Registers a Create train device and its update interval in ticks. */
+    /**
+     * Registers a Create train device and its update interval in ticks.
+     *
+     * @param path the train-device path relative to the package namespace
+     * @param initialData the initial device data
+     * @param interval the update interval in ticks
+     * @return the fully qualified train-device ID
+     * @throws ScriptException if the initial data cannot be encoded
+     */
     @Api public String trainDevice(String path, ScriptValue initialData, int interval) throws ScriptException {
         requireOwner();
         if (interval < 0 || interval > 72_000) throw new IllegalArgumentException("Train device interval must be 0–72000 ticks");
@@ -432,7 +673,14 @@ public final class ScriptGameRegistry {
         return id.toString();
     }
 
-    /** Declares persistence, uniqueness, and indexing behavior for a device attribute. */
+    /**
+     * Declares persistence, uniqueness, and indexing behavior for a device attribute.
+     *
+     * @param path the attribute path relative to the package namespace
+     * @param options the attribute options
+     * @return the fully qualified attribute ID
+     * @throws ScriptException if the options are not a valid script object
+     */
     @Api public String deviceAttribute(String path, ScriptValue options) throws ScriptException {
         ScriptContentDefinitions.Options fields = new ScriptContentDefinitions.Options(GameData.object(options));
         boolean unique = fields.flag("unique", false);

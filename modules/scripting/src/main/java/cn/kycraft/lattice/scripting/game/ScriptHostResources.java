@@ -15,6 +15,12 @@ final class ScriptHostResources {
 
     interface Resource extends AutoCloseable {
         boolean isClosed();
+        /**
+         * Tests whether this resource belongs to a level.
+         *
+         * @param level level being unloaded
+         * @return whether this resource belongs to the level
+         */
         default boolean isIn(ServerLevel level) { return false; }
         @Override void close();
     }

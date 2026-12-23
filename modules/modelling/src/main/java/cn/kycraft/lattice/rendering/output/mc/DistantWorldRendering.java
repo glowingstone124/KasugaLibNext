@@ -14,6 +14,12 @@ public final class DistantWorldRendering {
 
     private DistantWorldRendering() {}
 
+    /**
+     * Sets the distant rendering range for one owner.
+     *
+     * @param owner owner identifier
+     * @param blocks range in blocks, or zero to remove the owner range
+     */
     public static void setRange(ResourceLocation owner, float blocks) {
         RenderSystem.assertOnRenderThread();
         if (!Float.isFinite(blocks) || blocks < 0) throw new IllegalArgumentException("Invalid distant render range");
@@ -21,6 +27,12 @@ public final class DistantWorldRendering {
         else RANGES.put(owner, blocks);
     }
 
+    /**
+     * Returns the far-plane distance expanded by registered distant ranges.
+     *
+     * @param vanilla vanilla far-plane distance
+     * @return effective far-plane distance
+     */
     public static float farPlane(float vanilla) {
         if (RANGES.isEmpty() || Minecraft.getInstance().level == null || MinecraftWorldViews.currentView() != null) return vanilla;
         float farPlane = vanilla;

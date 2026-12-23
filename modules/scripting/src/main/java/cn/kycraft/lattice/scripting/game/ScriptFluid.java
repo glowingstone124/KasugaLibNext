@@ -18,6 +18,7 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/** Script handle for a registered fluid type. */
 public final class ScriptFluid implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -27,8 +28,19 @@ public final class ScriptFluid implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the fluid resource id.
+     *
+     * @return fluid id
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Reads fluid metadata.
+     *
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
@@ -50,6 +62,16 @@ public final class ScriptFluid implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Places this fluid at a block position.
+     *
+     * @param dimension dimension resource id
+     * @param x block X coordinate
+     * @param y block Y coordinate
+     * @param z block Z coordinate
+     * @param callback completion callback
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void place(String dimension, int x, int y, int z, ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);

@@ -29,6 +29,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
+/** Displays script-engine construction failures and lets the user inspect their causes. */
 public class ScriptEngineErrorScreen extends ErrorScreen {
 
     private final Map<String, List<Throwable>> errors;
@@ -36,6 +37,12 @@ public class ScriptEngineErrorScreen extends ErrorScreen {
     private EngineMissingList entryList;
     private Component errorTitle;
 
+    /**
+     * Creates an error screen for the failed engines.
+     *
+     * @param errors failures grouped by script-engine name
+     * @param nextScreen the screen used when the user chooses to continue
+     */
     public ScriptEngineErrorScreen(Map<String, List<Throwable>> errors, Screen nextScreen) {
         super(Component.literal("Failed to Construct Script Engine"), (Component) null);
         this.nextScreen = nextScreen;
@@ -92,13 +99,24 @@ public class ScriptEngineErrorScreen extends ErrorScreen {
         }
     }
 
+    /** Represents one engine failure in the error list. */
     @Getter
     protected static class ScriptEngineErrorEntry extends ObjectSelectionList.Entry<ScriptEngineErrorEntry> {
+        /** The exception reported by the engine. */
         public final Throwable throwable;
+        /** The wrapped stack trace lines prepared for display. */
         public List<FormattedCharSequence> stackTrace;
         String engineName;
         FormattedText message;
 
+        /**
+         * Creates an error-list entry.
+         *
+         * @param engineName the failed engine name
+         * @param message the short failure message
+         * @param throwable the underlying exception
+         * @param stackTrace the formatted stack trace lines
+         */
         public ScriptEngineErrorEntry(String engineName, FormattedText message, Throwable throwable, List<FormattedCharSequence> stackTrace) {
             this.engineName = engineName;
             this.message = message;
@@ -132,8 +150,19 @@ public class ScriptEngineErrorScreen extends ErrorScreen {
         }
     }
 
+    /** Lists the script-engine failures shown by the error screen. */
     public static class EngineMissingList extends ObjectSelectionList<ScriptEngineErrorEntry> {
 
+        /**
+         * Creates the failure list and formats its entries for the current client font.
+         *
+         * @param p_94442_ the active Minecraft client
+         * @param p_94443_ the list width
+         * @param p_94444_ the list height
+         * @param p_94445_ the list top coordinate
+         * @param p_94446_ the row height
+         * @param errors failures grouped by script-engine name
+         */
         public EngineMissingList(Minecraft p_94442_, int p_94443_, int p_94444_, int p_94445_, int p_94446_, Map<String, List<Throwable>> errors) {
             super(p_94442_, p_94443_, p_94444_, p_94445_, errors.values().stream().flatMap(Collection::stream).mapToInt((error) -> {
                 return Minecraft.getInstance().font.split(Component.literal(error.toString()), p_94443_  - 110 - 10 - 32 - 15).size();

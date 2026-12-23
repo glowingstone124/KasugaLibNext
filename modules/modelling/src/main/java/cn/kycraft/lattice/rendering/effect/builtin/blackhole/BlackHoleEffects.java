@@ -32,6 +32,7 @@ import java.util.Objects;
 /** Built-in batched black-hole post-processing effect. */
 @EventBusSubscriber(value = Dist.CLIENT)
 public final class BlackHoleEffects {
+    /** Maximum number of black-hole effects sent to the composite shader per frame. */
     public static final int MAX_VISIBLE_BLACK_HOLES = 8;
     private static final int FLOATS_PER_HOLE = 16;
 
@@ -61,6 +62,11 @@ public final class BlackHoleEffects {
 
     private BlackHoleEffects() {}
 
+    /**
+     * Registers the black-hole shader and post-processing graph.
+     *
+     * @param registrar render pipeline registrar
+     */
     public static void initialize(RenderPipelineRegistrar registrar) {
         Objects.requireNonNull(registrar, "registrar");
         synchronized (LOCK) {
@@ -74,7 +80,11 @@ public final class BlackHoleEffects {
         }
     }
 
-    /** Adds or replaces an effect by ResourceLocation ID. */
+    /**
+     * Adds or replaces an effect by resource location ID.
+     *
+     * @param effect effect definition to register
+     */
     public static void put(BlackHoleEffect effect) {
         Objects.requireNonNull(effect, "effect");
         requireInitialized();
@@ -84,7 +94,12 @@ public final class BlackHoleEffects {
         }
     }
 
-    /** Registers an owned effect whose close token cannot remove a later replacement. */
+    /**
+     * Registers an owned effect whose close token cannot remove a later replacement.
+     *
+     * @param effect effect definition to register
+     * @return registration token for updating or removing the effect
+     */
     public static Registration register(BlackHoleEffect effect) {
         Objects.requireNonNull(effect, "effect");
         requireInitialized();
@@ -96,6 +111,12 @@ public final class BlackHoleEffects {
         return new Registration(entry);
     }
 
+    /**
+     * Removes an effect by id.
+     *
+     * @param id effect id
+     * @return {@code true} when an effect was removed
+     */
     public static boolean remove(ResourceLocation id) {
         Objects.requireNonNull(id, "id");
         synchronized (LOCK) {
@@ -105,6 +126,7 @@ public final class BlackHoleEffects {
         }
     }
 
+    /** Removes all registered black-hole effects. */
     public static void clear() {
         synchronized (LOCK) {
             EFFECTS.clear();
@@ -112,16 +134,32 @@ public final class BlackHoleEffects {
         }
     }
 
+    /**
+     * Returns the number of registered effects.
+     *
+     * @return registered effect count
+     */
     public static int size() {
         synchronized (LOCK) {
             return EFFECTS.size();
         }
     }
 
+    /**
+     * Returns the stable sorted effect snapshot used by rendering.
+     *
+     * @return immutable effect snapshot
+     */
     public static List<BlackHoleEffect> snapshot() {
         return effectSnapshot;
     }
 
+    /**
+     * Returns the registered black-hole shader handle.
+     *
+     * @return shader handle
+     * @throws IllegalStateException when the render pipelines are not initialized
+     */
     public static RenderShaderHandle shader() {
         RenderShaderHandle current = shaderHandle;
         if (current == null) throw new IllegalStateException("Black-hole render pipelines have not been registered");
@@ -167,6 +205,11 @@ public final class BlackHoleEffects {
                 .build();
     }
 
+    /**
+     * Clears registered effects when the client changes levels.
+     *
+     * @param event client tick event
+     */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         ClientLevel level = Minecraft.getInstance().level;
@@ -310,6 +353,7 @@ public final class BlackHoleEffects {
             float depth
     ) {}
 
+    /** Owned handle for one registered black-hole effect. */
     public static final class Registration implements AutoCloseable {
         private EffectEntry entry;
         private boolean closed;
@@ -318,18 +362,36 @@ public final class BlackHoleEffects {
             this.entry = entry;
         }
 
+        /**
+         * Returns the current effect id.
+         *
+         * @return effect id
+         */
         public ResourceLocation id() {
             return entry.effect.id();
         }
 
+        /**
+         * Returns the current effect definition.
+         *
+         * @return effect definition
+         */
         public BlackHoleEffect effect() {
             return entry.effect;
         }
 
+        /**
+         * Replaces the registered effect while retaining this registration token.
+         *
+         * @param effect replacement effect with the same id
+         */
         public void update(BlackHoleEffect effect) {
             BlackHoleEffects.update(this, effect);
         }
 
+        /**
+         * Closes this registration and removes its current effect.
+         */
         @Override
         public void close() {
             BlackHoleEffects.close(this);

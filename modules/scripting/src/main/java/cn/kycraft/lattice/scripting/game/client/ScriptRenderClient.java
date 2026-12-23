@@ -20,9 +20,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+/** Client-thread helpers for creating script render effects and particles. */
 public final class ScriptRenderClient {
     private ScriptRenderClient() {}
 
+    /**
+     * Creates a black-hole render effect.
+     *
+     * @param position effect position
+     * @param radius event-horizon radius
+     * @param influence influence radius
+     * @param distortion distortion strength
+     * @param glow glow strength
+     * @param depthTest whether depth testing is enabled
+     * @return the created effect handle
+     */
     public static ScriptRenderEffect.Effect blackHole(Vec3 position, float radius, float influence, float distortion,
                                                        float glow, boolean depthTest) {
         ClientLevel level = ScriptGameClient.level();
@@ -33,6 +45,13 @@ public final class ScriptRenderClient {
         return new BlackHole(level, BlackHoleEffects.register(effect));
     }
 
+    /**
+     * Registers a billboard effect and returns its script handle.
+     *
+     * @param blend billboard blend mode
+     * @param effect configured billboard effect
+     * @return the created effect handle
+     */
     public static ScriptRenderEffect.Effect billboard(BillboardBlendMode blend, BillboardEffect effect) {
         ClientLevel level = ScriptGameClient.level();
         EffectHandle<BillboardEffect> handle = BillboardEffects.spawnManaged(blend, effect);
@@ -53,6 +72,17 @@ public final class ScriptRenderClient {
         };
     }
 
+    /**
+     * Spawns particles in the current client dimension.
+     *
+     * @param dimension expected client dimension
+     * @param pos particle origin
+     * @param definition particle definition
+     * @param count particle count
+     * @param spread Gaussian position spread
+     * @param speed Gaussian velocity spread
+     * @return the number of particles requested
+     */
     public static int particles(ResourceLocation dimension, Vec3 pos, JsonObject definition, int count,
                                 double spread, double speed) {
         ClientLevel level = ScriptGameClient.level();

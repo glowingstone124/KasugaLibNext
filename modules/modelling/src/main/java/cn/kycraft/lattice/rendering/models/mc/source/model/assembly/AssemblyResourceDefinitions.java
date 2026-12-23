@@ -18,9 +18,17 @@ public final class AssemblyResourceDefinitions {
             .registerTypeAdapter(Boolean.class, new GsonBindings.BooleanAdapter())
             .registerTypeAdapter(int.class, new GsonBindings.IntegerAdapter())
             .create();
+    /** Resource-pack directory containing model assembly definitions. */
     public static final String DIRECTORY = "model_assemblies";
     private AssemblyResourceDefinitions() {}
 
+    /**
+     * Loads all model assembly definitions from a resource manager.
+     *
+     * @param manager resource manager containing the assembly directory
+     * @return parsed assembly definitions keyed by resource id
+     * @throws IllegalArgumentException when an assembly resource cannot be parsed
+     */
     public static Map<ResourceLocation, ModelAssemblyDefinition<McModelAssemblies.Reference>> load(ResourceManager manager) {
         Map<ResourceLocation, ModelAssemblyDefinition<McModelAssemblies.Reference>> output = new LinkedHashMap<>();
         var resources = manager.listResources(DIRECTORY, id -> id.getPath().endsWith(".json"));
@@ -37,6 +45,14 @@ public final class AssemblyResourceDefinitions {
         return Map.copyOf(output);
     }
 
+    /**
+     * Parses one model assembly definition from JSON.
+     *
+     * @param json assembly definition JSON object
+     * @return parsed model assembly definition
+     * @throws NullPointerException when {@code json} is {@code null}
+     * @throws IllegalArgumentException when the assembly body or model reference is invalid
+     */
     public static ModelAssemblyDefinition<McModelAssemblies.Reference> parse(JsonObject json) {
         return build(GSON.fromJson(Objects.requireNonNull(json), Definition.class));
     }

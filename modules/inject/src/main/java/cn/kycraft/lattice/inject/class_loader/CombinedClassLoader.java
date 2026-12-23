@@ -5,9 +5,15 @@ import java.net.URL;
 import java.util.Enumeration;
 import java.util.Vector;
 
+/** Class loader that searches a fixed sequence of delegate loaders. */
 public class CombinedClassLoader extends ClassLoader {
     private final ClassLoader[] delegates;
 
+    /**
+     * Creates a class loader backed by the supplied delegates.
+     *
+     * @param delegates loaders searched in order
+     */
     public CombinedClassLoader(ClassLoader... delegates) {
         super(null);
         this.delegates = delegates;

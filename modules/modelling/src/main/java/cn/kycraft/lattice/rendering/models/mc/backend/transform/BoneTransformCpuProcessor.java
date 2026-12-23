@@ -15,6 +15,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
+/**
+ * Deprecated CPU skinning processor retained for compatibility with older backend callers.
+ */
 @Deprecated
 public class BoneTransformCpuProcessor {
 
@@ -26,6 +29,19 @@ public class BoneTransformCpuProcessor {
     private long skeletonVersion;
     private final Consumer<Mesh> tangentCalculator;
 
+    /**
+     * Creates a CPU skinning processor for a model instance.
+     *
+     * @param buffer vertex buffer to update
+     * @param vertexSize byte size of one vertex
+     * @param model model instance supplying the skeleton
+     * @param vertices model vertices
+     * @param meshes model meshes
+     * @param tangentMeshes meshes whose tangents may be recalculated
+     * @param executor executor for large skinning ranges
+     * @param bufOffsets vertex format offsets
+     * @param tangentCalculator tangent recalculation callback
+     */
     public BoneTransformCpuProcessor(ByteBuffer buffer,
                                      int vertexSize,
                                      ModelInstance model,
@@ -49,6 +65,7 @@ public class BoneTransformCpuProcessor {
         this.tangentMeshes = tangentMeshes;
     }
 
+    /** Updates CPU skinning when the skeleton version changes. */
     public void updateForVersion() {
         long currentVersion = skeleton.getVersion();
         if (currentVersion == skeletonVersion) return;
@@ -134,6 +151,15 @@ public class BoneTransformCpuProcessor {
         }
     }
 
+    /**
+     * Updates a range of skinned vertices.
+     *
+     * @param startInclusive first vertex index, inclusive
+     * @param endExclusive last vertex index, exclusive
+     * @param multiThreadedThreshold range size that enables parallel processing
+     * @param updateTangent whether tangent data should be updated
+     * @param isRecursive whether this invocation is a worker range
+     */
     public void updateSkinningRange(int startInclusive, int endExclusive, int multiThreadedThreshold,
                                     boolean updateTangent, boolean isRecursive) {
         int len = endExclusive - startInclusive;
@@ -170,6 +196,7 @@ public class BoneTransformCpuProcessor {
         }
     }
 
+    /** Captures the current base tangents used by dynamic tangent recalculation. */
     public void captureBaseTangents() {
         cpuSkinning.captureBaseTangents();
     }

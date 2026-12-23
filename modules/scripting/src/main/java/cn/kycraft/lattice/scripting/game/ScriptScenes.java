@@ -15,6 +15,15 @@ public final class ScriptScenes implements ReusableScriptHandle {
 
     ScriptScenes(ScriptGame game) { this.game = game; }
 
+    /**
+     * Opens a scene at a fixed world position.
+     *
+     * @param x the x coordinate
+     * @param y the y coordinate
+     * @param z the z coordinate
+     * @param callback callback receiving the scene node
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void open(Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vec3 position = GameData.vector(x, y, z);
@@ -24,6 +33,16 @@ public final class ScriptScenes implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Opens a scene that follows an entity.
+     *
+     * @param entity the entity UUID as a string
+     * @param x the x offset
+     * @param y the y offset
+     * @param z the z offset
+     * @param callback callback receiving the scene node
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void followEntity(String entity, Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         UUID id = UUID.fromString(entity);
@@ -34,6 +53,16 @@ public final class ScriptScenes implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Opens a scene that follows a Create contraption.
+     *
+     * @param entity the contraption entity UUID as a string
+     * @param x the x offset
+     * @param y the y offset
+     * @param z the z offset
+     * @param done callback receiving the scene node
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void followContraption(String entity, Number x, Number y, Number z, ScriptFunction done) throws ScriptException {
         UUID id = UUID.fromString(entity);
@@ -44,6 +73,16 @@ public final class ScriptScenes implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Opens a scene that follows a script rigid body.
+     *
+     * @param body the rigid body to follow
+     * @param x the x offset
+     * @param y the y offset
+     * @param z the z offset
+     * @param callback callback receiving the scene node
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api
     public void followBody(ScriptRigidBody body, Number x, Number y, Number z, ScriptFunction callback) throws ScriptException {
         Vec3 offset = GameData.vector(x, y, z);

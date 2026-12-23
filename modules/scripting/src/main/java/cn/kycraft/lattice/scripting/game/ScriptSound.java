@@ -20,6 +20,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.Map;
 import java.util.UUID;
 
+/** A script handle for a registered sound event. */
 public final class ScriptSound implements ReusableScriptHandle {
     private final ScriptGame game;
     private final ResourceLocation id;
@@ -29,8 +30,19 @@ public final class ScriptSound implements ReusableScriptHandle {
         this.id = id;
     }
 
+    /**
+     * Returns the sound event identifier.
+     *
+     * @return the resource identifier
+     */
     @Api public String id() { return id.toString(); }
 
+    /**
+     * Reports sound event metadata.
+     *
+     * @param callback callback receiving sound metadata
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void get(ScriptFunction callback) throws ScriptException {
         game.call(callback, () -> {
             SoundEvent event = resolve().value();
@@ -38,6 +50,17 @@ public final class ScriptSound implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Broadcasts the sound at a position in a dimension.
+     *
+     * @param dimension the dimension identifier
+     * @param x the x coordinate
+     * @param y the y coordinate
+     * @param z the z coordinate
+     * @param options playback options
+     * @param callback callback receiving whether the sound was sent
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void broadcast(String dimension, Number x, Number y, Number z, ScriptValue options,
                                ScriptFunction callback) throws ScriptException {
         ResourceLocation world = GameData.id(dimension);
@@ -50,6 +73,17 @@ public final class ScriptSound implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Plays the sound for one player.
+     *
+     * @param player the player UUID as a string
+     * @param x the x coordinate
+     * @param y the y coordinate
+     * @param z the z coordinate
+     * @param options playback options
+     * @param callback callback receiving whether the sound was sent
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void playFor(String player, Number x, Number y, Number z, ScriptValue options,
                              ScriptFunction callback) throws ScriptException {
         UUID target = UUID.fromString(player);
@@ -63,6 +97,14 @@ public final class ScriptSound implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Stops this sound for one player and category.
+     *
+     * @param player the player UUID as a string
+     * @param category the sound category name
+     * @param callback callback receiving whether the stop packet was sent
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void stopFor(String player, String category, ScriptFunction callback) throws ScriptException {
         UUID target = UUID.fromString(player);
         SoundSource source = category(category);
@@ -72,6 +114,16 @@ public final class ScriptSound implements ReusableScriptHandle {
         });
     }
 
+    /**
+     * Plays the sound in the local client.
+     *
+     * @param x the x coordinate
+     * @param y the y coordinate
+     * @param z the z coordinate
+     * @param options playback options
+     * @param callback callback receiving the sound voice
+     * @throws ScriptException if the callback cannot be invoked
+     */
     @Api public void playLocal(Number x, Number y, Number z, ScriptValue options, ScriptFunction callback)
             throws ScriptException {
         Vec3 pos = position(x, y, z);

@@ -37,6 +37,9 @@ public class TimerModule implements ScriptModule {
     private final Map<Integer, Runnable> cleanupActions = new HashMap<>();
     private volatile boolean closed = false;
 
+    /** Creates an empty timer module. */
+    public TimerModule() {}
+
     @Override
     public void init() throws ScriptException {}
 
@@ -98,6 +101,7 @@ public class TimerModule implements ScriptModule {
      * Cancels a timeout or interval and releases its retained callback.
      *
      * @param id timer identifier returned by {@link #setInterval} or {@link #setTimeout}; null is ignored
+     * @throws ScriptException if a retained callback cannot be released
      */
     @Api
     public void clearInterval(@Nullable Integer id) throws ScriptException {
@@ -111,6 +115,7 @@ public class TimerModule implements ScriptModule {
      * Cancels a timeout and releases its retained callback.
      *
      * @param id timer identifier returned by {@link #setTimeout}; null is ignored
+     * @throws ScriptException if a retained callback cannot be released
      */
     @Api
     public void clearTimeout(@Nullable Integer id) throws ScriptException {

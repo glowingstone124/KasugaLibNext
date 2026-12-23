@@ -5,12 +5,30 @@ import cn.kycraft.lattice.resource.model.SourceResource;
 
 import java.util.Set;
 
+/** Transforms a group of resources that share one compiled target path. */
 public interface Transformer extends Comparable<Transformer> {
 
+    /**
+     * Returns the ascending order in which this transformer runs.
+     *
+     * @return transformer priority
+     */
     int getPriority();
 
+    /**
+     * Reports whether this transformer applies to the current source group.
+     *
+     * @param resources source resources sharing one target path
+     * @return {@code true} when this transformer should run
+     */
     boolean shouldTransform(Set<SourceResource> resources);
 
+    /**
+     * Transforms the currently loaded resources.
+     *
+     * @param loadedResources resources to transform
+     * @return transformed resources
+     */
     Set<LoadedResource> transform(Set<LoadedResource> loadedResources);
 
     @Override

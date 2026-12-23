@@ -20,6 +20,13 @@ public class MapScriptModuleHandle implements ScriptModuleHandle {
     private final String sourcePath;
     private final ScriptEngineType<?> engine;
 
+    /**
+     * Creates a module handle backed by an export map.
+     *
+     * @param exports module exports
+     * @param sourcePath module source path
+     * @param engine engine type that loaded the module
+     */
     public MapScriptModuleHandle(Map<String, ScriptValue> exports, String sourcePath, ScriptEngineType<?> engine) {
         this.exports = new HashMap<>(exports);
         this.sourcePath = sourcePath;
