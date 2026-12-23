@@ -1,14 +1,28 @@
 name: Setup Lattice build tools
-description: JDK 21, Python and the repository Gradle wrapper cache
+description: JDK 21, Python and the repository Gradle wrapper cache with audited cache-write policy
 inputs:
   gradle:
     description: Configure JDK 21, the Gradle cache and Maven Central mirror. Set false for Python-only nodes.
     required: false
     default: 'true'
   gradle-cache-read-only:
-    description: Set true to restore Gradle state without saving new cache entries. Pull requests are always read-only.
+    description: Rollback switch. Set true to force read-only Gradle caches regardless of any write grant or policy.
     required: false
     default: 'false'
+  gradle-cache-write:
+    description: Explicit job-level permission to save Gradle caches. Effective only on the upstream repository default branch during an authorized schedule or cache-warmup event, never for ordinary push, pull_request or dispatch runs.
+    required: false
+    default: 'false'
+outputs:
+  gradle-cache-decision:
+    description: Audited cache decision, writer or read-only.
+    value: ${{ steps.cache-policy.outputs.gradle_cache_decision }}
+  gradle-cache-reason:
+    description: Policy reason explaining the cache decision.
+    value: ${{ steps.cache-policy.outputs.gradle_cache_reason }}
+  gradle-cache-read-only:
+    description: Effective read-only flag passed to setup-gradle.
+    value: ${{ steps.cache-policy.outputs.gradle_cache_read_only }}
 runs:
   using: composite
   steps:
@@ -20,10 +34,37 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
+    - id: cache-policy
+      name: Compute audited Gradle cache write policy
+      if: ${{ inputs.gradle == 'true' }}
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.repository }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        WRITE_GRANTED: ${{ inputs.gradle-cache-write }}
+        READ_ONLY_OVERRIDE: ${{ inputs.gradle-cache-read-only }}
+      run: >-
+        python .github/ci/pipeline.py cache-policy --repository "$REPOSITORY"
+        --event "$EVENT_NAME" --ref "$REF" --default-branch "$DEFAULT_BRANCH"
+        --write-granted "$WRITE_GRANTED" --read-only-override "$READ_ONLY_OVERRIDE"
+        --destination build/ci-gradle-cache-policy.json
     - uses: gradle/actions/setup-gradle@v4
       if: ${{ inputs.gradle == 'true' }}
       with:
-        cache-read-only: ${{ inputs.gradle-cache-read-only == 'true' || github.event_name == 'pull_request' }}
+        cache-read-only: ${{ steps.cache-policy.outputs.gradle_cache_read_only }}
+    - name: Summarize restored Gradle cache volume
+      if: ${{ always() && inputs.gradle == 'true' }}
+      shell: bash
+      run: |
+        cache_dir="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        size="$(du -sk "$cache_dir/caches" "$cache_dir/wrapper" 2>/dev/null | awk '{s+=$1} END {print s+0}')"
+        policy="$(cat build/ci-gradle-cache-policy.json 2>/dev/null || echo unavailable)"
+        echo "Gradle restored cache KiB: ${size}; policy: ${policy}"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          echo "- Gradle restored cache KiB: ${size}; policy: ${policy}" >> "$GITHUB_STEP_SUMMARY"
+        fi
     - uses: gradle/actions/wrapper-validation@v4
       if: ${{ inputs.gradle != 'true' }}
     # CI-only Maven Central mirror. Written to the Gradle user home init.d so

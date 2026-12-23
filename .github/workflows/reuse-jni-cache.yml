@@ -29,6 +29,9 @@ jobs:
       GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g'
     outputs:
       missed-platforms: ${{ steps.collect.outputs.missed_platforms }}
+      cache-count: ${{ steps.collect.outputs.cache_count }}
+      artifact-count: ${{ steps.collect.outputs.artifact_count }}
+      rebuild-count: ${{ steps.collect.outputs.rebuild_count }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +78,7 @@ jobs:
         shell: bash
         env:
           TRUSTED: ${{ inputs.trusted && github.event_name != 'pull_request' && inputs.channel == 'nightly' || inputs.trusted && github.event_name != 'pull_request' && inputs.channel == 'internal' }}
+          GITHUB_TOKEN: ${{ github.token }}
           HIT_LINUX: ${{ steps.restore-linux.outputs.cache-hit }}
           HIT_WINDOWS: ${{ steps.restore-windows.outputs.cache-hit }}
           HIT_MACOS: ${{ steps.restore-macos.outputs.cache-hit }}
@@ -82,7 +86,8 @@ jobs:
           python .github/ci/pipeline.py evidence-restore --bundle build/ci-bundle
           --cache-root build/ci-evidence-cache
           --hits "linux-x86_64=${HIT_LINUX},windows-x86_64=${HIT_WINDOWS},macos-aarch64=${HIT_MACOS}"
-          --trusted "$TRUSTED" --destination build/ci-reused-evidence
+          --trusted "$TRUSTED" --default-branch "${{ github.event.repository.default_branch }}"
+          --destination build/ci-reused-evidence
       - name: Upload reused linux-x86_64 evidence
         # Keep the original verification timestamp, but stamp the current artifact attempt.
         if: ${{ steps.collect.outputs.hit_linux_x86_64 == 'true' }}
@@ -91,7 +96,7 @@ jobs:
           name: jni-evidence-${{ github.run_id }}-${{ github.run_attempt }}-linux-x86_64
           path: build/ci-reused-evidence/linux-x86_64
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 35
       - name: Upload reused windows-x86_64 evidence
         if: ${{ steps.collect.outputs.hit_windows_x86_64 == 'true' }}
         uses: actions/upload-artifact@v4
@@ -99,7 +104,7 @@ jobs:
           name: jni-evidence-${{ github.run_id }}-${{ github.run_attempt }}-windows-x86_64
           path: build/ci-reused-evidence/windows-x86_64
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 35
       - name: Upload reused macos-aarch64 evidence
         if: ${{ steps.collect.outputs.hit_macos_aarch64 == 'true' }}
         uses: actions/upload-artifact@v4
@@ -107,4 +112,4 @@ jobs:
           name: jni-evidence-${{ github.run_id }}-${{ github.run_attempt }}-macos-aarch64
           path: build/ci-reused-evidence/macos-aarch64
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 35

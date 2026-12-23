@@ -3,6 +3,7 @@ package cn.kycraft.lattice.rendering.models.mc.compat.iris;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
+import cn.kycraft.lattice.core.compat.CompatActivation;
 import cn.kycraft.lattice.core.compat.CompatCapability;
 import cn.kycraft.lattice.rendering.models.mc.backend.FlatModelData;
 import cn.kycraft.lattice.rendering.models.mc.backend.vbuffer.IVertexBuffer;
@@ -45,11 +46,12 @@ public class IrisCompat {
         if (!isIrisPresent()) return;
 
         CompatCapability.Result<IrisIntegration> result = ADAPTER.result();
-        adapter = result.value();
-        if (adapter == null) {
+        if (!CompatActivation.adapterActive(isIrisPresent(), result.available())) {
+            adapter = null;
             LOGGER.warn("Lattice Iris integration disabled ({}).", result.reason(), result.cause());
             return;
         }
+        adapter = result.value();
         adapter.registerPbrLoader();
     }
 

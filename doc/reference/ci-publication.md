@@ -20,7 +20,7 @@ flowchart LR
     N --> A
     A --> C[独立 Maven 消费者]
     A --> I[最终 JAR 三平台 JNI 校验]
-    A --> G[四种客户端启动组合]
+    A --> G[最终 JAR 基础客户端启动冒烟（none）]
     C --> V[校验全部证据]
     I --> V
     G --> V
@@ -37,14 +37,14 @@ flowchart LR
 | `reuse-consumer-check.yml` | 在独立 fixture 中解析 library、公开 inject 与插件 marker，编译资源与 shader |
 | `reuse-jni-cache.yml` | 在 assemble 之后于 ubuntu 上计算三平台 JNI 验证证据指纹，恢复并校验未过期且来源可信的证据，上传为正常命名的 `reused` 证据制品，输出需要新鲜验证的缺失平台动态矩阵 |
 | `reuse-native-check.yml` | 由 jni-cache 输出的动态矩阵展开；通过最终 JAR 内的生产加载器加载 JNI，然后创建、推进并销毁世界，成功后在可信的 nightly/internal 运行中保存精确键证据缓存 |
-| `reuse-client-startup-check.yml` | 由调用方矩阵展开为 none、create、iris、create-iris 四种 Linux Xvfb/Mesa 启动检查 |
+| `reuse-client-startup-check.yml` | 在主发行链中仅展开为 `none` 的 Linux Xvfb/Mesa 最终 JAR 基础启动冒烟；可选的 `client-compat-matrix.yml` 独立工作流复用同一机制覆盖 `none`、`create`、`iris`、`create-iris` 兼容组合，组合由覆盖阵列生成，不阻塞主发布门禁 |
 | `reuse-verification-gate.yml` | 要求消费者证据匹配同一清单摘要、提交与版本；fresh JNI 证据沿用原校验；`reused` 证据由 gate 从当前通用 JAR 重算指纹并校验库 sha256、来源可信与 30 天 TTL，同时执行不解码的静态二进制检查，写出逐平台 fresh/reused 回执 |
 | `reuse-publish-maven.yml` | 上传固定文件、校验重试、合并元数据并写出发布回执 |
 | `reuse-repository-check.yml` | 不使用写凭据，通过公开 HTTPS 比较字节并重新编译 Maven 消费者 |
 
 客户端探针是独立 fixture，不进入 library。到达标题界面后，它验证运行中的 Lattice 上下文与期望适配器，并通过进程退出状态报告成功。日志、崩溃报告与原始结果保留为诊断制品。超时、提前退出或缺失成功结果会使该矩阵分支失败。这不代表完整游戏玩法或全部硬件驱动。
 
-每个使用 Gradle 的可复用作业都有稳定且唯一的作业 ID（`plan`、`jvm_export`、`plugin_test`、`external_build`、`native_compile`、`jni_probe`、`local_consumer`、`public_consumer`），`setup-gradle` 缓存键不再因旧的共享 `node` ID 冲突。`prepare` 只读恢复缓存；四路客户端共享同一键，由 `create-iris` 作为唯一常规写入者（PR 上全部只读）；纯 Python 作业使用轻量 setup，仅保留同 SHA checkout、Python 3.12 与 Gradle wrapper 校验，不恢复或保存 Gradle 状态。Pull request 始终只读。CI 中测试与校验任务禁用任务结果复用（`doNotCacheIf` 与 `upToDateWhen { false }`），确保 `FROM-CACHE` 不会跳过任何检查，同时依赖、工具和编译中间件仍可缓存。
+每个使用 Gradle 的可复用作业都有稳定且唯一的作业 ID（`plan`、`jvm_export`、`plugin_test`、`external_build`、`native_compile`、`jni_probe`、`local_consumer`、`public_consumer`），`setup-gradle` 缓存键不再因旧的共享 `node` ID 冲突。Gradle 缓存默认只读：`setup-lattice` 与 Render（`render-harness.yml`）的所有步骤都只读，显式写入仅限上游仓库 `LatticeTeam/Lattice` 默认分支上经授权的 schedule / cache-warmup 流程，并且只授予 `jvm_export` 作业（`reuse-distribution.yml` 的独立 `gradle-cache-write` 输入，与 `trusted`、`publish` 分离；默认分支动态读取事件默认分支）。普通 push（含 master）、PR、普通 dispatch 以及 `prepare`、`plugin_test`、`external_build`、native/JNI 各作业、`local_consumer`、`public_consumer`、`client_probe` 全部只读；回滚可通过 `gradle-cache-read-only` 强制只读或撤销写入许可。每个作业输出可核查的缓存策略决定（writer/read-only、原因、仓库、事件、ref、默认分支）并记录恢复缓存量摘要。主发行链的客户端矩阵只保留 `none` 基础启动冒烟，四组兼容矩阵移至独立的 `client-compat-matrix.yml`（手动/周期/兼容路径触发，不阻塞发布门禁），兼容适配器在场/缺席的启停逻辑由不启动真实客户端的纯 Java 单测覆盖；未来更多兼容采用耦合对/覆盖阵列生成组合而非 2^n 全排列；按改动路径选择相关组合的纯逻辑（`compat_combinations_for_paths`）可单测，独立工作流按 `modules/create/**`、`modules/iris-compat/**` 等路径触发。纯 Python 作业使用轻量 setup，仅保留同 SHA checkout、Python 3.12 与 Gradle wrapper 校验，不恢复或保存 Gradle 状态。Pull request 始终只读。CI 中测试与校验任务禁用任务结果复用（`doNotCacheIf` 与 `upToDateWhen { false }`），确保 `FROM-CACHE` 不会跳过任何检查，同时依赖、工具和编译中间件仍可缓存。
 
 JVM 构建使用单个 Gradle worker 与 2 GiB 测试堆，测试进程 OOM 时直接退出，并将每个测试任务限制为 15 分钟。Create 的 JUnit 运行时排除 Loconautics：其持久化监听器需要一个真实世界，而 NeoForge 临时测试服务器不提供。开发运行保留该附属模组，所有测试用例保持启用。
 
@@ -77,10 +77,17 @@ nightly 入口显式将 `KUAYUE_MAVEN_USERNAME` 与 `KUAYUE_MAVEN_PASSWORD` 映�
 
 ### 信任边界与 TTL
 
-只有可信触发能读写缓存：`schedule` 的 nightly，以及受信任仓库分支上的 `workflow_dispatch`。`build.yml` 的 push/PR 路径显式传 `trusted: false`，`pull_request` 事件在可复用作业内也被拒绝。缓存复用仅对 `nightly`、`internal` 通道启用；`release` 及其它正式通道始终强制新鲜原生构建与新鲜 JNI 验证。
+缓存与制品复用的信任边界：`schedule` 的 nightly，以及受信任仓库分支上的 `workflow_dispatch` 才允许启用复用/回退；`build.yml` 的 push/PR 路径显式传 `trusted: false`，`pull_request` 事件在可复用作业内也被拒绝。缓存复用仅对 `nightly`、`internal` 通道启用；`release` 及其它正式通道始终强制新鲜原生构建与新鲜 JNI 验证。Gradle 缓存写入另有独立于 `trusted`/`publish` 的显式许可，默认只读，只有上游仓库默认分支上授权的 schedule / cache-warmup 流程的 `jvm_export` 可以写入。
 
 动态矩阵为空（全部平台缓存命中）时，`reuse-distribution.yml` 中 `assemble` 及下游 `consumer`、`jni-cache`、`client`、`jni`、`verification`、`publish`、`repository-check` 都使用基于 `needs.*.result` 的显式 `if` 条件（配合 `!cancelled()`），不会因被跳过的 `native` 祖先触发 GitHub 隐式 `success()` 而整片跳过造成假绿；真实失败或取消仍会阻断下游与发布。
 JNI 证据复用有 30 天 TTL（从最初新鲜验证的 `verified_at` 起算）。过期、schema/verification_version 不符、指纹不符、库 sha256 不符、来源不可信、缺少来源字段或缓存文件损坏都按未命中处理并回到新鲜平台校验。命中恢复的原生/证据都会重新校验 manifest、期望指纹与库 sha256；不合法则视为未命中。需要新鲜构建或校验却因 runner 排队失败或被取消时，流程失败而不会用旧证据顶替。
+
+
+### 跨运行 artifact 回退
+
+按现有逻辑先尝试精确键缓存与同 run 的正常 artifact 路径；精确缓存未命中或失效后，可信 nightly/internal 运行可从同仓 `LatticeTeam/Lattice` 默认分支上成功完成的 `build-nightly-lattice.yml` 运行的 artifact 按指纹恢复（`actions: read`）。实现通过 Actions API 做有界候选查询（最多最近 8 个成功 run、每个 run 的 artifact 列表），只按不可变 artifact ID 下载；核验工作流路径、event（schedule/workflow_dispatch）、head branch 与 head SHA、run/artifact attempt、`expired`/`expires_at`、大小上限、artifact 内的 manifest/evidence 指纹、库 sha256 与来源字段。任何来源不符、跨仓、未审 event、失败 run、产出但失败、过期、截断、429/5xx、网络异常、缺失平台或哈希/指纹不符都按未命中处理并回到重新构建或平台新鲜探测，不会阻断整个作业。禁止跨仓读取未审来源。
+
+原生 ZIP 三平台合计约 1.46 MB，首版沿用 14 天 artifact 保留；JNI 证据每平台约 1 KB，专用证据 artifact 保留 35 天以覆盖 30 天证据有效期。证据仍按原始 `verified_at` 的 30 天 TTL 失效，复用不重置原始验证时间；`restore-summary.json` 与步骤输出记录 `cache` / `artifact` / `rebuild` 计数及逐平台来源，并在 job summary 打印。现有 cache restore/save 与同 run artifact 选择、重复 attempt 选择规则保持不变。
 
 ### 命中恢复、动态矩阵与回执
 
@@ -93,6 +100,13 @@ JNI 证据复用有 30 天 TTL（从最初新鲜验证的 `verified_at` 起算�
 ### 已删除的重复流水线
 
 `build.yml` 现在只保留单一的 `distribution` 调用（`trusted: false`，覆盖 push 与 PR），旧的 `build` 三平台矩阵和 `package-universal` 作业已删除；原有通用 JAR 检查能力（聚合 JAR 结构、版本、渲染类、shader、三平台原生产物与平台模式）已移入可复用流水线的 `check_jar`。`render-harness.yml` 的 `portable-harness-build` 从 Windows/macOS 矩阵改为只在 ubuntu 运行（它只做编译入口与逻辑测试，不依赖宿主系统）；`mesa-regression` 保留。
+
+
+## 选择性验证影子模式
+
+`pipeline.py select` 读取 GitHub 事件、Git 对象与仓内规则，产出 `full` / `scoped` / `docs` 三种模式、选择的任务/矩阵与触发规则。PR 使用事件 `base.sha`/`head.sha` 与 `merge-base` 到 head 的 diff；push 使用 `before`/`after` 并校验祖先关系。rename/copy 两端与删除均纳入路径集合；零 SHA、创建/删除 ref、tag、强推（非祖先）、merge queue、release、普通 dispatch、空 diff、diff 失败、未知路径、跨子系统/多模块合并、选择器或规则/工作流/fixture 自身改动一律保守回退 `full`。首批 scoped 白名单仅覆盖文档、仅测试白名单（`.github/ci/test_pipeline.py` 与已审核叶模块 `src/test/**`）和可证明隔离的单 external 模块（含已知反向依赖）；生产 Java、资源、插件、native、跨模块合并继续全量。
+
+影子模式初期只由独立工作流 `ci-selection-shadow.yml` 在 PR 与功能分支 push 上运行并上传预测报告，不跳过任何真实作业，不改变现有 Build/Render 的实际执行范围与 required check；默认分支 push 保持全量。全量/scoped 选择结果中的矩阵字段始终显式列出（跳过项为空数组），避免空矩阵被误当作成功；选择器与门禁自身改动回退全量。未来启用 scoped 门禁时使用始终运行的稳定 gate 回报（docs-only 也有明确结论），scoped gate 不产出发布许可，发布仍只能通过现有完整 `reuse-verification-gate` 证据门禁。
 
 ## 手动执行与本地检查
 

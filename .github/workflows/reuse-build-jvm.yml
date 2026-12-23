@@ -8,6 +8,9 @@ on:
       plan-artifact-id:
         type: string
         required: true
+      gradle-cache-write:
+        type: boolean
+        default: false
     outputs:
       artifact-id:
         value: ${{ jobs.jvm_export.outputs.artifact-id }}
@@ -28,6 +31,8 @@ jobs:
         with:
           ref: ${{ inputs.source-sha }}
       - uses: ./.github/actions/setup-lattice
+        with:
+          gradle-cache-write: ${{ inputs.gradle-cache-write }}
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ inputs.plan-artifact-id }}

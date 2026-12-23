@@ -1,0 +1,46 @@
+name: CI selection shadow report
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    # Shadow mode only: computes and publishes the predicted scope without
+    # skipping any real jobs. Default-branch pushes stay on the full contract.
+    if: >-
+      ${{ github.event_name == 'pull_request' ||
+          (github.event_name == 'push' &&
+           github.ref != format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compute selective verification shadow prediction
+        env:
+          LATTICE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: >-
+          python .github/ci/pipeline.py select --event "${{ github.event_name }}"
+          --default-branch "${{ github.event.repository.default_branch }}"
+          --destination build/ci-selection.json
+      - name: Upload shadow selection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-selection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci-selection.json
+          if-no-files-found: error
+          retention-days: 14

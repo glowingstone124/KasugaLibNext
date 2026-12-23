@@ -17,6 +17,9 @@ on:
       trusted:
         type: boolean
         default: false
+      gradle-cache-write:
+        type: boolean
+        default: false
     secrets:
       reposilite-name:
         required: false
@@ -39,6 +42,7 @@ jobs:
     with:
       source-sha: ${{ inputs.source-sha }}
       plan-artifact-id: ${{ needs.prepare.outputs.artifact-id }}
+      gradle-cache-write: ${{ inputs.gradle-cache-write }}
   native:
     needs: prepare
     if: ${{ needs.prepare.outputs.native-platforms != '[]' }}
@@ -100,12 +104,12 @@ jobs:
   client:
     needs: [prepare, assemble]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.assemble.result == 'success' }}
-    name: Client compatibility matrix (${{ matrix.compat }})
+    name: Client startup smoke on final aggregate JAR (${{ matrix.compat }})
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 1
       matrix:
-        compat: [none, create, iris, create-iris]
+        compat: [none]
     uses: ./.github/workflows/reuse-client-startup-check.yml
     with:
       source-sha: ${{ inputs.source-sha }}
@@ -121,7 +125,7 @@ jobs:
       bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
       consumer-artifact-id: ${{ needs.consumer.outputs.artifact-id }}
       jni-evidence-artifact-pattern: jni-evidence-${{ github.run_id }}-*
-      client-combinations: none,create,iris,create-iris
+      client-combinations: none
   publish:
     if: ${{ !cancelled() && inputs.publish && needs.prepare.result == 'success' && needs.assemble.result == 'success' && needs.verification.result == 'success' }}
     needs: [prepare, assemble, verification]

@@ -38,6 +38,9 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       repository: ${{ steps.plan.outputs.repository }}
       native-platforms: ${{ steps.native-restore.outputs.missed_platforms }}
+      cache-count: ${{ steps.native-restore.outputs.cache_count }}
+      artifact-count: ${{ steps.native-restore.outputs.artifact_count }}
+      rebuild-count: ${{ steps.native-restore.outputs.rebuild_count }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,13 +88,15 @@ jobs:
         shell: bash
         env:
           TRUSTED: ${{ inputs.trusted && github.event_name != 'pull_request' && inputs.channel == 'nightly' || inputs.trusted && github.event_name != 'pull_request' && inputs.channel == 'internal' }}
+          GITHUB_TOKEN: ${{ github.token }}
           HIT_LINUX: ${{ steps.restore-linux.outputs.cache-hit }}
           HIT_WINDOWS: ${{ steps.restore-windows.outputs.cache-hit }}
           HIT_MACOS: ${{ steps.restore-macos.outputs.cache-hit }}
         run: >-
           python .github/ci/pipeline.py native-restore --cache-root build/ci-native-cache
           --hits "linux-x86_64=${HIT_LINUX},windows-x86_64=${HIT_WINDOWS},macos-aarch64=${HIT_MACOS}"
-          --trusted "$TRUSTED" --destination build/ci-native-restored
+          --trusted "$TRUSTED" --default-branch "${{ github.event.repository.default_branch }}"
+          --destination build/ci-native-restored
       - name: Upload reused linux-x86_64 native artifact
         # Metadata records this artifact's attempt separately from its cached source.
         if: ${{ steps.native-restore.outputs.hit_linux_x86_64 == 'true' }}
