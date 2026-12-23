@@ -1,6 +1,12 @@
 # CI 构建与 Maven 发布
 
-`build-nightly-lattice` 从同一提交构建发布族，按 nightly channel 验证并上传至 `https://maven.kycraft.cn/maven/nightly/`。入口支持手动触发，并在每天 20:17 UTC（中国时间 04:17）定时运行；定时执行要求入口工作流位于 GitHub 默认分支。
+`build-nightly-lattice` 从同一提交构建发布族，按 nightly channel 验证并上传至 `https://maven.kycraft.cn/maven/nightly/`。入口支持手动触发，并在每天 22:13 UTC（中国时间 06:13）定时运行；定时执行要求入口工作流位于 GitHub 默认分支。
+
+## Nightly 更新提醒
+
+公开发布的 nightly 在启动时异步读取一次 [Maven 元数据](https://maven.kycraft.cn/maven/nightly/cn/kycraft/lattice/lattice/maven-metadata.xml)。发布器按发布顺序追加版本。只有当前版本在列表中排在 `latest` 之前，才会收到更新提示，同日构建也按这个顺序判断。
+
+客户端和专用服务端都会将结果写入日志。客户端每次进入世界时复用本次启动的检查结果，有新版就向本地玩家显示版本号和下载链接。玩家可以点击链接下载 JAR，退出游戏后手动替换旧文件。要关闭检查，请在 `config/fml.toml` 中设置 `versionCheck = false` 并重启。
 
 ## 工作流与制品接口
 

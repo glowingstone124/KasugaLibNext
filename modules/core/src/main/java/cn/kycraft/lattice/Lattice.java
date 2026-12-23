@@ -38,6 +38,7 @@ public class Lattice {
     public Lattice(IEventBus modEventBus, ModContainer modContainer) {
         ModApplicationContext.init(context, modEventBus, modContainer);
         ModLoader.postEvent(new LatticeStartupEvent());
+        NightlyUpdates.start(modContainer.getModInfo().getVersion().toString());
     }
 
     /**

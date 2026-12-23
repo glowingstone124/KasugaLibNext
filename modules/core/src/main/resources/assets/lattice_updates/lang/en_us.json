@@ -1,0 +1,4 @@
+{
+  "lattice.update.nightly": "[Lattice] A new nightly is available (%1$s → %2$s). %3$s",
+  "lattice.update.download": "[Download]"
+}

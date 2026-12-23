@@ -1,0 +1,4 @@
+{
+  "lattice.update.nightly": "[Lattice] 发现新版 nightly（%1$s → %2$s）。%3$s",
+  "lattice.update.download": "[下载更新]"
+}
