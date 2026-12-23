@@ -472,7 +472,7 @@ public class BackendInstance implements AutoCloseable {
             }
             irisBuffer = IrisCompat.createVertexBuffer(data, getFormat(true), 10000, 64, executor);
             program = cpuSkinning ? null : new TransformFeedbackProgram(SKINNING_PROGRAM_LOCATION,
-                    data::getBuffer, bufOffsets, data.getVertexSize());
+                    data::getBuffer, bufOffsets, data.getVertexSize(), data::getSkinningSourceVersion);
             irisContext = cpuSkinning ? new CpuSkinningContext(irisBuffer::getVertexBuffer, null)
                     : new IrisGpuSkinningContext(getFormat(true), irisBuffer::getVertexBuffer, null, tbo, program);
         }

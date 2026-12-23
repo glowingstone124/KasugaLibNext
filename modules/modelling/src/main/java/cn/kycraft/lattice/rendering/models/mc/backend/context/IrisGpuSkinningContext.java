@@ -78,12 +78,23 @@ public class IrisGpuSkinningContext implements GLContext {
     }
 
     public void dispatchSkinning(int numVertices) {
-        if (program == null || !program.isValid()
-                || !program.needsDispatch(boneTransformTBO.getSkeletonVersion(), numVertices)) return;
+        if (program == null || !program.isValid()) return;
+        long sourceVersion = program.readSourceVersion();
+        long skeletonVersion = boneTransformTBO.getSkeletonVersion();
+        if (!program.needsDispatch(sourceVersion, skeletonVersion, numVertices)) return;
 
         RenderSystem.assertOnRenderThread();
+        // Reuse a valid prior output only when every input to the transform-feedback
+        // program is identical: same program/output/source/vertex count and a
+        // bit-identical CPU bone palette. No GL state is read or changed here.
+        var palette = boneTransformTBO.isValid() ? boneTransformTBO.getUploadCache() : null;
+        if (program.tryReuseSkinning(sourceVersion, skeletonVersion, numVertices, palette)) return;
+
+        // The old output can no longer be trusted (different inputs, output reset or
+        // a previous failed attempt). Only a successfully completed dispatch publishes.
+        program.invalidateResult();
         program.ensureSkinningObjects(numVertices);
-        program.uploadSkinningSourceIfNeeded();
+        program.uploadSkinningSourceIfNeeded(sourceVersion);
         int sourceVao = program.getSourceVaoId();
         if (sourceVao == 0 || program.getOutputBufferId() == 0) return;
         if (!program.isValid()) return;
@@ -98,6 +109,7 @@ public class IrisGpuSkinningContext implements GLContext {
         int previousFeedbackBuffer = GL30.glGetIntegeri(GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, 0);
         int previousGenericFeedback = GL11.glGetInteger(GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING);
 
+        boolean dispatched = false;
         try {
             program.bind(GL13.GL_TEXTURE7, getBoneTransformTextureId());
 
@@ -109,7 +121,7 @@ public class IrisGpuSkinningContext implements GLContext {
             boneTransformTBO.markSubmitted();
             GL11.glDrawArrays(GL11.GL_POINTS, 0, numVertices);
             GL30.glEndTransformFeedback();
-            program.dispatched(boneTransformTBO.getSkeletonVersion(), numVertices);
+            dispatched = true;
         } finally {
             GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER, 0, previousFeedbackBuffer);
             GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER, previousGenericFeedback);
@@ -124,6 +136,9 @@ public class IrisGpuSkinningContext implements GLContext {
             } else {
                 GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
             }
+        }
+        if (dispatched) {
+            program.publishSuccessfulDispatch(sourceVersion, skeletonVersion, numVertices, palette);
         }
     }
 

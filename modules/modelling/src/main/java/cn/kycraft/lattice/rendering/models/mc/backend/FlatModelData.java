@@ -440,17 +440,17 @@ public class FlatModelData implements AutoCloseable {
                 Vertex vertex = vertices[i];
                 Mesh mesh = meshes[vertexMeshes[i]];
                 model.getVertexPosition(vertex, pos);
-                setVertexPosition(i, pos);
+                putVertexPosition(i, pos);
                 model.getVertexNormal(vertex, mesh, normal);
-                setVertexNormal(i, normal);
+                putVertexNormal(i, normal);
                 model.getVertexUv(vertex, mesh, materials[vertexMaterials[i]], uv);
-                setVertexUv(i, uv);
+                putVertexUv(i, uv);
                 changedVertices.set(i);
             }
         }
         if (vertexChanged) skinningSourceVersion++;
         if (vertexChanged && tangOffset >= 0) {
-            calculateTangents();
+            recalculateTangents();
             changedVertices.set(0, vertexCount); // Triangle neighbours also receive new tangents.
         }
         for (int i = dirtyMaterials.nextSetBit(0); i >= 0; i = dirtyMaterials.nextSetBit(i + 1)) {
@@ -717,6 +717,7 @@ public class FlatModelData implements AutoCloseable {
         absTransforms[boneIndex] = absTransform;
         dirtyBones.set(boneIndex);
         allMorphedBones.clear(boneIndex);
+        skinningSourceVersion++;
     }
 
     protected void setupMaterial(int materialIndex, BiConsumer<Sprite, Vector4f> consumer) {
@@ -739,6 +740,7 @@ public class FlatModelData implements AutoCloseable {
             weights[weightIndex + j] = pair.getSecond();
         }
         if (init) return;
+        skinningSourceVersion++;
         dirtyWeights.set(vertexIndex);
         allMorphedWeights.clear(vertexIndex);
     }
@@ -761,6 +763,7 @@ public class FlatModelData implements AutoCloseable {
         }
         colorsChanged = false;
         advanceContentVersion();
+        skinningSourceVersion++;
     }
 
     public void fillVertexData(int vertex, Vector2f v2fCache, ArrayList<BoneContext> cacheList,
@@ -1261,6 +1264,11 @@ public class FlatModelData implements AutoCloseable {
     }
 
     public void setVertexUv(int index, Vector2f org) {
+        putVertexUv(index, org);
+        skinningSourceVersion++;
+    }
+
+    private void putVertexUv(int index, Vector2f org) {
         uv0s[index * 2] = org.x();
         uv0s[index * 2 + 1] = org.y();
     }
@@ -1273,6 +1281,11 @@ public class FlatModelData implements AutoCloseable {
     }
 
     public void setVertexPosition(int index, Vector3f org) {
+        putVertexPosition(index, org);
+        skinningSourceVersion++;
+    }
+
+    private void putVertexPosition(int index, Vector3f org) {
         positions[index * 3] = org.x();
         positions[index * 3 + 1] = org.y();
         positions[index * 3 + 2] = org.z();
@@ -1282,6 +1295,7 @@ public class FlatModelData implements AutoCloseable {
         basicOffsets[index * 3] = org.x();
         basicOffsets[index * 3 + 1] = org.y();
         basicOffsets[index * 3 + 2] = org.z();
+        skinningSourceVersion++;
     }
 
     public void fillVertexBasicOffset(int index, Vector3f dest) {
@@ -1305,6 +1319,11 @@ public class FlatModelData implements AutoCloseable {
     }
 
     public void setVertexNormal(int index, Vector3f org) {
+        putVertexNormal(index, org);
+        skinningSourceVersion++;
+    }
+
+    private void putVertexNormal(int index, Vector3f org) {
         normals[index * 3] = org.x();
         normals[index * 3 + 1] = org.y();
         normals[index * 3 + 2] = org.z();
@@ -1315,6 +1334,11 @@ public class FlatModelData implements AutoCloseable {
     }
 
     public void setVertexTangent(int index, Vector4f org) {
+        putVertexTangent(index, org);
+        skinningSourceVersion++;
+    }
+
+    private void putVertexTangent(int index, Vector4f org) {
         tangents[index * 4] = org.x();
         tangents[index * 4 + 1] = org.y();
         tangents[index * 4 + 2] = org.z();
@@ -1336,6 +1360,11 @@ public class FlatModelData implements AutoCloseable {
      */
     public void calculateTangents() {
         if (tangOffset < 0) return;
+        recalculateTangents();
+        skinningSourceVersion++;
+    }
+
+    private void recalculateTangents() {
         for (int m = 0; m < meshes.length; m++) {
             calculateMeshTangents(meshes[m], m);
         }
@@ -1429,7 +1458,7 @@ public class FlatModelData implements AutoCloseable {
         Integer[] indices = vertexByIndex.get(vertex);
         if (indices == null) return;
         for (int idx : indices) {
-            setVertexTangent(idx, new Vector4f(x, y, z, w));
+            putVertexTangent(idx, new Vector4f(x, y, z, w));
         }
     }
 
@@ -1439,6 +1468,7 @@ public class FlatModelData implements AutoCloseable {
         colors[position * 4 + 2] = org.z();
         colors[position * 4 + 3] = org.w();
         colorsChanged = true;
+        skinningSourceVersion++;
     }
 
     public void fillVertexColor(int position, Vector4f dest) {
@@ -1456,6 +1486,7 @@ public class FlatModelData implements AutoCloseable {
         meshColors[index * 4 + 2] = org.z();
         meshColors[index * 4 + 3] = org.w();
         colorsChanged = true;
+        skinningSourceVersion++;
     }
 
     public void fillMeshColors(int index, Vector4f dest) {
