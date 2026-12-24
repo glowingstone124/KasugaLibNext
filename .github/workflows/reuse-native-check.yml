@@ -70,4 +70,4 @@ jobs:
           name: jni-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.platform }}
           path: build/evidence-native-*.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 35

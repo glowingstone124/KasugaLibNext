@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '13 22 * * *'
   workflow_dispatch:
+    inputs:
+      cache-warmup:
+        description: Explicitly authorize Gradle cache writes for this manual run on the default branch
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -30,6 +35,7 @@ jobs:
       channel: nightly
       publish: true
       trusted: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      gradle-cache-write: ${{ github.event_name == 'schedule' || inputs.cache-warmup == true }}
     secrets:
       reposilite-name: ${{ secrets.KUAYUE_MAVEN_USERNAME }}
       reposilite-token: ${{ secrets.KUAYUE_MAVEN_PASSWORD }}

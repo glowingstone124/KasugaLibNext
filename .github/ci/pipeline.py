@@ -4,6 +4,8 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
+from http.client import HTTPException
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -12,10 +14,12 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -26,7 +30,8 @@ PLATFORMS = {
     'windows-x86_64': 'lattice_box3d.dll',
     'macos-aarch64': 'liblattice_box3d.dylib',
 }
-CLIENT_COMBINATIONS = ('none', 'create', 'iris', 'create-iris')
+CLIENT_COMBINATIONS = ('none',)
+CLIENT_PROBE_COMBINATIONS = ('none', 'create', 'iris', 'create-iris')
 LIB_LATTICE_ARTIFACTS = {
     'library': 'lattice',
     'inject': 'inject',
@@ -55,6 +60,10 @@ EVIDENCE_BINDING_CLASSES = (
 JNI_SYMBOL_PREFIX = 'Java_cn_kycraft_lattice_rendering_models_uml_dynamic_physics_box3d_NativeBox3D_'
 TRUSTED_EVIDENCE_EVENTS = ('schedule', 'workflow_dispatch')
 REUSABLE_CHANNELS = ('nightly', 'internal')
+UPSTREAM_REPOSITORY = 'LatticeTeam/Lattice'
+NIGHTLY_ENTRY_WORKFLOW = '.github/workflows/build-nightly-lattice.yml'
+ARTIFACT_FALLBACK_RUN_LIMIT = 8
+ARTIFACT_FALLBACK_MAX_BYTES = 16 * 1024 * 1024
 NIGHTLY_VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+-(?:nightly|internal)-([0-9]{8})-([0-9a-f]{12})$')
 
 
@@ -109,6 +118,424 @@ def env_flag(name, default=False):
 
 DEFAULT_SOURCE_REPOSITORY = 'LatticeTeam/Lattice'
 RETIRED_SOURCE_REPOSITORIES = frozenset({'kasugalibgroup/kasugalibnext'})
+
+
+def as_bool(value):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def gradle_cache_policy(repository, event_name, ref, default_branch,
+                        write_granted=False, read_only_override=False, cache_warmup=False):
+    """Decide whether the current job may write Gradle caches.
+
+    Writes require an explicit job grant, no rollback override, the exact
+    upstream repository, the dynamically supplied default branch and an
+    authorized schedule/cache-warmup event. Every other run is read-only.
+    """
+    repository = (repository or '').strip()
+    event_name = (event_name or '').strip()
+    ref = (ref or '').strip()
+    default_branch = (default_branch or '').strip()
+    granted = as_bool(write_granted)
+    rollback = as_bool(read_only_override)
+    if rollback:
+        reason = 'rollback-read-only'
+    elif not granted:
+        reason = 'write-not-granted'
+    elif repository.lower() != UPSTREAM_REPOSITORY.lower():
+        reason = 'repository-not-upstream'
+    elif event_name != 'schedule' and not (event_name == 'workflow_dispatch' and as_bool(cache_warmup)):
+        reason = 'event-not-authorized'
+    elif not default_branch or ref != f'refs/heads/{default_branch}':
+        reason = 'ref-not-default-branch'
+    else:
+        reason = 'authorized-write'
+    allowed = reason == 'authorized-write'
+    return {
+        'schema': 1,
+        'decision': 'writer' if allowed else 'read-only',
+        'write': allowed,
+        'read_only': not allowed,
+        'reason': reason,
+        'repository': repository,
+        'event': event_name,
+        'ref': ref,
+        'default_branch': default_branch,
+        'write_granted': granted,
+        'rollback': rollback,
+    }
+
+
+def cache_policy(args):
+    policy = gradle_cache_policy(
+        getattr(args, 'repository', ''), getattr(args, 'event', ''),
+        getattr(args, 'ref', ''), getattr(args, 'default_branch', ''),
+        args.write_granted, args.read_only_override, args.cache_warmup)
+    destination = getattr(args, 'destination', '')
+    if destination:
+        write_json(destination, policy)
+    output('gradle_cache_read_only', 'true' if policy['read_only'] else 'false')
+    output('gradle_cache_write', 'true' if policy['write'] else 'false')
+    output('gradle_cache_decision', policy['decision'])
+    output('gradle_cache_reason', policy['reason'])
+    line = (f"Gradle cache policy: {policy['decision']} ({policy['reason']}); "
+            f"repo={policy['repository']} event={policy['event']} ref={policy['ref']} "
+            f"default={policy['default_branch']}")
+    print(line)
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a', encoding='utf-8') as stream:
+            stream.write(f'- {line}\n')
+
+
+# ---- Selective verification rules (shadow mode by default) -----------------
+
+TEST_ONLY_MODULES = frozenset({
+    'geometry', 'formula', 'scripting', 'utils', 'shader', 'shader-v8',
+})
+SKIPPED_MATRICES = {'native': [], 'jni': [], 'client': [], 'render': []}
+EXTERNAL_REVERSE_DEPENDENCIES = {
+    'slp/graalpy': (), 'slp/javet': (), 'uip/ldlib': ('uip/ldlib-compose',),
+    'uip/ldlib-compose': (), 'uip/modernui': (),
+}
+SELECTOR_RULE_FILES = frozenset({
+    '.github/ci/pipeline.py', '.github/ci/maven-mirror.gradle',
+    'build.gradle', 'settings.gradle', 'gradle.properties', 'gradlew', 'gradlew.bat',
+})
+
+
+def full_verification_scope():
+    return {
+        'build': {
+            'jvm_export': ['ciBuildMain', 'renderingReleaseCheckMain', 'publishLatticeChannel'],
+            'plugin_test': [':gradle-plugin:test'],
+            'external_build': ['ciBuildExternal'],
+        },
+        'native': list(PLATFORMS),
+        'jni': list(PLATFORMS),
+        'client': list(CLIENT_COMBINATIONS),
+        'render': ['mesa-regression', 'portable-harness-build'],
+        'consumer': True,
+        'verification': True,
+    }
+
+
+def _selector_result(mode, triggers, reasons, changed_paths, scope=None):
+    return {
+        'schema': 1,
+        'mode': mode,
+        'shadow': True,
+        'triggers': list(triggers),
+        'reasons': list(reasons),
+        'changed_paths': list(changed_paths),
+        'full': full_verification_scope(),
+        'scoped': scope if scope is not None else {
+            'tasks': [], 'matrices': dict(SKIPPED_MATRICES), 'python_tests': False,
+        },
+        'docs': {'checks': ['docs-only'], 'paths': list(changed_paths)} if mode == 'docs' else {'checks': [], 'paths': []},
+    }
+
+
+def classify_changed_paths(changed_paths):
+    """Return a conservative full/scoped/docs selection for a path set."""
+    paths = list(changed_paths)
+    if not paths:
+        return _selector_result('full', ['fallback:empty-diff'], ['empty-diff'], paths)
+    for path in paths:
+        if not isinstance(path, str) or not path or '\x00' in path or path.startswith('/') or '\\' in path:
+            return _selector_result('full', ['fallback:invalid-path'], ['invalid-path'], paths)
+    docs = []
+    python_tests = []
+    module_tests = set()
+    external_modules = set()
+    for path in paths:
+        if path in SELECTOR_RULE_FILES or path.startswith(('gradle/', '.github/workflows/',
+                                                           '.github/actions/', '.github/ci/fixtures/')) \
+                or path.startswith('.github/') and path != '.github/ci/test_pipeline.py':
+            return _selector_result('full', ['fallback:selector-or-ci-config'],
+                                    ['selector-or-ci-config'], paths)
+        if path == '.github/ci/test_pipeline.py':
+            python_tests.append(path)
+            continue
+        if path.startswith('doc/') or path == 'README.md':
+            docs.append(path)
+            continue
+        match = re.fullmatch(r'modules/([^/]+)/src/test/.+', path)
+        if match:
+            module = match.group(1)
+            if module not in TEST_ONLY_MODULES:
+                return _selector_result('full', ['fallback:unmodeled-test-module'],
+                                        [f'unmodeled-test-module:{module}'], paths)
+            module_tests.add(module)
+            continue
+        match = re.fullmatch(r'external/(slp|uip)/([^/]+)/.+', path)
+        if match:
+            module = f'{match.group(1)}/{match.group(2)}'
+            if module in EXTERNAL_REVERSE_DEPENDENCIES and not path.endswith((
+                    '.gradle', '.gradle.kts', '/gradle.properties', '/gradle.lockfile', '.toml')):
+                external_modules.add(module)
+                continue
+        return _selector_result('full', ['fallback:unknown-path'],
+                                [f'unknown-path:{path}'], paths)
+    scoped_categories = []
+    if python_tests:
+        scoped_categories.append('python-tests')
+    if module_tests:
+        scoped_categories.append('module-tests')
+    if external_modules:
+        scoped_categories.append('external-modules')
+    if len(module_tests) > 1 or len(external_modules) > 1 or len(scoped_categories) > 1:
+        return _selector_result('full', ['fallback:cross-subsystem'], ['cross-subsystem'], paths)
+    if not scoped_categories:
+        return _selector_result('docs', ['docs_whitelist'], ['docs-only'], paths)
+    tasks = []
+    triggers = []
+    reasons = []
+    if python_tests:
+        tasks.append('python:unittest:.github/ci')
+        triggers.append('test_whitelist:python')
+        reasons.append('ci-python-regression-tests-only')
+    for module in sorted(module_tests):
+        tasks.append(f':modules:{module}:test')
+        triggers.append(f'test_whitelist:module:{module}')
+        reasons.append(f'test-only:{module}')
+    for module in sorted(external_modules):
+        targets = [module, *EXTERNAL_REVERSE_DEPENDENCIES.get(module, ())]
+        for target in targets:
+            family, name = target.split('/', 1)
+            tasks.append(f':external:{family}:{name}:build')
+        triggers.append(f'external_isolated:{module}')
+        reasons.append(f'single-external-module:{module}')
+    scope = {
+        'tasks': tasks,
+        'matrices': dict(SKIPPED_MATRICES),
+        'python_tests': bool(python_tests),
+    }
+    return _selector_result('scoped', triggers, reasons, paths, scope)
+
+
+def parse_name_status_z(data):
+    """Parse `git diff --name-status -z` output, including rename/copy pairs and deletions."""
+    if isinstance(data, str):
+        data = data.encode('utf-8')
+    tokens = data.split(b'\x00')
+    if tokens and tokens[-1] == b'':
+        tokens.pop()
+    if not tokens:
+        raise ValueError('Empty name-status output')
+    paths = []
+    index = 0
+    while index < len(tokens):
+        try:
+            status = tokens[index].decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise ValueError('Invalid diff status encoding') from error
+        index += 1
+        if not re.fullmatch(r'[AMDRCTUX](?:[0-9]{1,3})?', status):
+            raise ValueError(f'Unsupported diff status: {status!r}')
+        if index >= len(tokens):
+            raise ValueError('Truncated diff path list')
+        paths.append(tokens[index].decode('utf-8'))
+        index += 1
+        if status[0] in ('R', 'C'):
+            if index >= len(tokens):
+                raise ValueError('Truncated rename/copy path pair')
+            paths.append(tokens[index].decode('utf-8'))
+            index += 1
+    return paths
+
+
+def _git_command(args, cwd=ROOT):
+    process = subprocess.run(['git', *args], cwd=str(cwd), stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+    return process.returncode, process.stdout
+
+
+def _selector_fallback(reason, paths=None):
+    return _selector_result('full', [f'fallback:{reason}'], [reason], paths or [])
+
+
+
+def covering_compat_combinations(mods):
+    """Pairwise covering array over optional compat mods, never a 2^n full product."""
+    mods = list(mods)
+    if not mods:
+        return ['none']
+    for mod in mods:
+        if not isinstance(mod, str) or mod == 'none' or not re.fullmatch(r'[a-z][a-z0-9]*', mod):
+            raise ValueError('Invalid compatibility mod id')
+    if len(set(mods)) != len(mods):
+        raise ValueError('Duplicate compatibility mod id')
+    factor_count = len(mods)
+    if factor_count == 1:
+        return ['none', mods[0]]
+    if factor_count > 10:
+        raise ValueError('Too many compatibility mods for the bounded covering-array generator')
+    # Candidate rows are only evaluated internally for bounded factor counts; the
+    # published matrix is a pairwise covering array, so future mods grow roughly
+    # O(log n) rows instead of the 2^n Cartesian product.
+    all_rows = [tuple(bool(mask & (1 << index)) for index in range(factor_count))
+                for mask in range(1 << factor_count)]
+    uncovered = set()
+    for left in range(factor_count):
+        for right in range(left + 1, factor_count):
+            for left_value in (False, True):
+                for right_value in (False, True):
+                    uncovered.add((left, left_value, right, right_value))
+    def cover(row):
+        return sum((left, row[left], right, row[right]) in uncovered
+                   for left in range(factor_count) for right in range(left + 1, factor_count))
+
+    # Always retain the baseline none combination.
+    selected = [tuple(False for _ in mods)]
+    for left in range(factor_count):
+        for right in range(left + 1, factor_count):
+            uncovered.discard((left, False, right, False))
+    while uncovered:
+        best = max(all_rows, key=lambda row: (cover(row), -sum(row), row))
+        if cover(best) <= 0:
+            raise ValueError('Unable to construct a covering array')
+        selected.append(best)
+        for left in range(factor_count):
+            for right in range(left + 1, factor_count):
+                uncovered.discard((left, best[left], right, best[right]))
+    combinations = []
+    for row in selected:
+        active = [mod for mod, enabled in zip(mods, row) if enabled]
+        combinations.append('-'.join(active) if active else 'none')
+    # Keep all-off first and deterministic ordering.
+    return sorted(set(combinations), key=lambda value: (value != 'none', value))
+
+
+
+def compat_combinations_for_paths(changed_paths, mods=('create', 'iris')):
+    """Select only relevant compatibility combinations for path-scoped runs."""
+    mods = list(mods)
+    all_combinations = covering_compat_combinations(mods)
+    paths = list(changed_paths)
+    if not paths:
+        return all_combinations
+    create_paths = any(path.startswith('modules/create/') for path in paths)
+    iris_paths = any(
+        path.startswith('modules/iris-compat/')
+        or path.startswith('modules/modelling/src/main/java/cn/kycraft/lattice/rendering/models/mc/compat/iris/')
+        for path in paths)
+    if create_paths == iris_paths:
+        return all_combinations
+    required_mod = 'create' if create_paths else 'iris'
+    selected = []
+    for combination in all_combinations:
+        if combination == 'none':
+            selected.append(combination)
+            continue
+        if required_mod in combination.split('-'):
+            selected.append(combination)
+    return selected
+
+def compat_matrix(args):
+    mods = [item.strip() for item in (getattr(args, 'mods', '') or 'create,iris').split(',') if item.strip()]
+    paths = [item.strip() for item in (getattr(args, 'paths', '') or '').split(',') if item.strip()]
+    combinations = (compat_combinations_for_paths(paths, mods) if paths
+                    else covering_compat_combinations(mods))
+    payload = {
+        'schema': 1,
+        'strategy': 'pairwise-covering-array',
+        'mods': mods,
+        'combination_source': 'path-selection' if paths else 'full-matrix',
+        'paths': paths,
+        'combinations': combinations,
+        'matrix': json.dumps(combinations, separators=(',', ':')),
+    }
+    write_json(args.destination, payload)
+    output('combinations', payload['matrix'])
+    print(f'Client compatibility matrix: {combinations}')
+
+def select_verification(event, payload=None, default_branch='', cwd=ROOT, git_runner=None):
+    """Compute a conservative full/scoped/docs prediction for one event."""
+    payload = payload or {}
+    event = (event or payload.get('event_name') or '').strip()
+    git_runner = git_runner or (lambda arguments: _git_command(arguments, cwd=cwd))
+    default_branch = (default_branch or payload.get('default_branch') or '').strip()
+    if event == 'pull_request':
+        pull = payload.get('pull_request') or {}
+        base = (payload.get('base_sha') or (pull.get('base') or {}).get('sha') or '')
+        head = (payload.get('head_sha') or (pull.get('head') or {}).get('sha') or '')
+        if not re.fullmatch(r'[0-9a-f]{40}', base) or set(base) == {'0'} \
+                or not re.fullmatch(r'[0-9a-f]{40}', head) or set(head) == {'0'}:
+            return _selector_fallback('zero-sha')
+        code, merge_base = git_runner(['merge-base', base, head])
+        merge_base = merge_base.decode('utf-8', 'replace').strip()
+        if code != 0 or not re.fullmatch(r'[0-9a-f]{40}', merge_base) or set(merge_base) == {'0'}:
+            return _selector_fallback('merge-base-unavailable')
+        code, diff = git_runner(['diff', '--name-status', '-z', '--find-renames', merge_base, head])
+        if code != 0:
+            return _selector_fallback('diff-failed')
+        try:
+            paths = parse_name_status_z(diff)
+        except ValueError:
+            return _selector_fallback('diff-unparseable')
+        return classify_changed_paths(paths)
+    if event == 'push':
+        ref = str(payload.get('ref') or '')
+        before = str(payload.get('before') or '')
+        after = str(payload.get('after') or '')
+        if ref.startswith('refs/tags/'):
+            return _selector_fallback('tag-push')
+        if not ref.startswith('refs/heads/'):
+            return _selector_fallback('non-branch-ref')
+        if not re.fullmatch(r'[0-9a-f]{40}', before) or set(before) == {'0'} \
+                or not re.fullmatch(r'[0-9a-f]{40}', after) or set(after) == {'0'}:
+            return _selector_fallback('zero-sha-or-ref-create-delete')
+        if not default_branch:
+            return _selector_fallback('default-branch-unavailable')
+        if ref == f'refs/heads/{default_branch}':
+            return _selector_fallback('default-branch-push')
+        code, _ = git_runner(['merge-base', '--is-ancestor', before, after])
+        if code != 0:
+            return _selector_fallback('non-ancestor-history-or-force-push')
+        code, diff = git_runner(['diff', '--name-status', '-z', '--find-renames', before, after])
+        if code != 0:
+            return _selector_fallback('diff-failed')
+        try:
+            paths = parse_name_status_z(diff)
+        except ValueError:
+            return _selector_fallback('diff-unparseable')
+        return classify_changed_paths(paths)
+    return _selector_fallback(f'event:{event or "unknown"}')
+
+
+def select(args):
+    payload = {}
+    event_path = getattr(args, 'event_path', '') or os.environ.get('GITHUB_EVENT_PATH', '')
+    if event_path and Path(event_path).is_file():
+        try:
+            payload = json.loads(Path(event_path).read_text(encoding='utf-8'))
+            if not isinstance(payload, dict):
+                payload = {}
+        except (ValueError, OSError):
+            payload = {}
+    event = getattr(args, 'event', '') or os.environ.get('GITHUB_EVENT_NAME', '')
+    default_branch = getattr(args, 'default_branch', '') or os.environ.get('LATTICE_DEFAULT_BRANCH', '')
+    if getattr(args, 'base', ''):
+        payload['base_sha'] = args.base
+    if getattr(args, 'head', ''):
+        payload['head_sha'] = args.head
+    result = select_verification(event, payload, default_branch, ROOT)
+    result['shadow'] = True
+    write_json(args.destination, result)
+    summary = (f"Selective verification shadow: mode={result['mode']} "
+               f"triggers={','.join(result['triggers'])} "
+               f"tasks={len(result['scoped']['tasks'])}")
+    print(summary)
+    step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if step_summary:
+        with open(step_summary, 'a', encoding='utf-8') as stream:
+            stream.write(f'- {summary}\n')
+    return result
 
 
 def source_repository():
@@ -689,31 +1116,406 @@ def restore_native_platform(platform, folder, destination):
     return restored
 
 
+class GitHubApiUnavailable(Exception):
+    pass
+
+
+class _StripAuthOnCrossHostRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_request is not None:
+            source, target = urlsplit(req.full_url), urlsplit(newurl)
+            if (source.scheme, source.netloc) != (target.scheme, target.netloc):
+                new_request.remove_header('Authorization')
+        return new_request
+
+
+def _github_request(path, token):
+    base = os.environ.get('GITHUB_API_URL', 'https://api.github.com').rstrip('/')
+    headers = {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': f'Bearer {token}',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Lattice-CI',
+    }
+    return Request(base + path, headers=headers)
+
+
+def github_api_json(path, token, timeout=30):
+    opener = build_opener(_StripAuthOnCrossHostRedirect())
+    try:
+        with opener.open(_github_request(path, token), timeout=timeout) as response:
+            data = response.read()
+    except HTTPError as error:
+        if github_api_retryable(error):
+            raise GitHubApiUnavailable(f'GitHub API HTTP {error.code}') from error
+        raise ValueError(f'GitHub API HTTP {error.code}') from error
+    except (HTTPException, OSError) as error:
+        raise GitHubApiUnavailable(f'GitHub API unavailable: {error}') from error
+    try:
+        value = json.loads(data.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError('GitHub API returned invalid JSON') from error
+    if not isinstance(value, dict):
+        raise ValueError('GitHub API response is not an object')
+    return value
+
+
+def github_api_retryable(error):
+    return (error.code == 429 or 500 <= error.code <= 599 or
+            error.code == 403 and (error.headers.get('Retry-After') is not None or
+                                   error.headers.get('X-RateLimit-Remaining') == '0'))
+
+
+def github_download_artifact(artifact_id, token, max_bytes=ARTIFACT_FALLBACK_MAX_BYTES, timeout=60):
+    if not str(artifact_id).isdigit():
+        raise ValueError('Invalid artifact id')
+    artifact_id = int(artifact_id)
+    if artifact_id <= 0:
+        raise ValueError('Invalid artifact id')
+    path = f'/repos/{source_repository()}/actions/artifacts/{artifact_id}/zip'
+    opener = build_opener(_StripAuthOnCrossHostRedirect())
+    try:
+        with opener.open(_github_request(path, token), timeout=timeout) as response:
+            chunks = []
+            total = 0
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError('Artifact archive exceeds download bound')
+                chunks.append(chunk)
+            return b''.join(chunks)
+    except HTTPError as error:
+        if github_api_retryable(error):
+            raise GitHubApiUnavailable(f'GitHub artifact download HTTP {error.code}') from error
+        raise ValueError(f'GitHub artifact download HTTP {error.code}') from error
+    except (HTTPException, OSError) as error:
+        raise GitHubApiUnavailable(f'GitHub artifact download unavailable: {error}') from error
+
+
+def validate_trusted_nightly_run(run, repository, default_branch):
+    if not isinstance(run, dict):
+        raise ValueError('Workflow run is not an object')
+    path = str(run.get('path') or '').split('@', 1)[0]
+    if path != NIGHTLY_ENTRY_WORKFLOW:
+        raise ValueError('Workflow run path is not the trusted nightly entry')
+    if run.get('event') not in TRUSTED_EVIDENCE_EVENTS:
+        raise ValueError('Workflow run event is not trusted')
+    if run.get('status') != 'completed' or run.get('conclusion') != 'success':
+        raise ValueError('Workflow run did not complete successfully')
+    if run.get('head_branch') != default_branch:
+        raise ValueError('Workflow run is not on the default branch')
+    head_sha = run.get('head_sha')
+    if not isinstance(head_sha, str) or not re.fullmatch(r'[0-9a-f]{40}', head_sha):
+        raise ValueError('Workflow run head SHA is invalid')
+    repository_ids = []
+    for field in ('repository', 'head_repository'):
+        value = run.get(field)
+        name = value.get('full_name') if isinstance(value, dict) else None
+        if not isinstance(name, str) or name.lower() != repository.lower():
+            raise ValueError(f'Workflow run {field} differs from current repository')
+        repository_id = value.get('id')
+        if type(repository_id) is not int or repository_id <= 0:
+            raise ValueError(f'Workflow run {field} id is invalid')
+        repository_ids.append(repository_id)
+    if repository_ids[0] != repository_ids[1]:
+        raise ValueError('Workflow run head and base repositories differ')
+    run_id = run.get('id')
+    if type(run_id) is not int or run_id <= 0:
+        raise ValueError('Workflow run id is invalid')
+    attempt = run.get('run_attempt')
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError('Workflow run attempt is invalid')
+    return run_id, attempt, head_sha, repository_ids[0]
+
+
+def github_api_list(path, key, token):
+    # The workflows normally have fewer than 30 jobs and artifacts per attempt.
+    # Read a second page for runs with many attempts, while bounding API work.
+    result = []
+    for page in (1, 2):
+        listing = github_api_json(f'{path}?per_page=100&page={page}', token)
+        entries = listing.get(key)
+        if not isinstance(entries, list):
+            raise ValueError(f'Workflow run {key} listing is malformed')
+        result.extend(entries[:100])
+        if len(entries) < 100 or listing.get('total_count') == len(result):
+            break
+    return result
+
+
+def artifact_candidates(kind, platform, repository, default_branch, token, now=None):
+    prefix = 'native' if kind == 'native' else 'jni-evidence'
+    now = utc_now() if now is None else now
+    runs_path = (f'/repos/{repository}/actions/workflows/build-nightly-lattice.yml/runs'
+                 f'?branch={quote(default_branch, safe="")}&status=success&per_page={ARTIFACT_FALLBACK_RUN_LIMIT}')
+    try:
+        listing = github_api_json(runs_path, token)
+    except (GitHubApiUnavailable, ValueError) as error:
+        print(f'Artifact fallback run listing unavailable: {error}')
+        return []
+    runs = listing.get('workflow_runs')
+    if not isinstance(runs, list):
+        print('Artifact fallback run listing is malformed')
+        return []
+    candidates = []
+    pattern = re.compile(re.escape(prefix) + r'-([0-9]+)-([1-9][0-9]*)-' + re.escape(platform))
+    for run in runs[:ARTIFACT_FALLBACK_RUN_LIMIT]:
+        try:
+            run_id, run_attempt, head_sha, repository_id = validate_trusted_nightly_run(
+                run, repository, default_branch)
+            artifacts = github_api_list(f'/repos/{repository}/actions/runs/{run_id}/artifacts',
+                                        'artifacts', token)
+        except GitHubApiUnavailable as error:
+            print(f'Artifact fallback API unavailable: {error}')
+            return []
+        except ValueError as error:
+            print(f'Skipping untrusted workflow run candidate: {error}')
+            continue
+        for artifact in artifacts:
+            try:
+                if not isinstance(artifact, dict):
+                    raise ValueError('Artifact entry is not an object')
+                name = artifact.get('name')
+                if not isinstance(name, str):
+                    raise ValueError('Artifact name is missing')
+                match = pattern.fullmatch(name)
+                if match is None:
+                    continue
+                name_run, name_attempt = int(match.group(1)), int(match.group(2))
+                if name_run != run_id:
+                    raise ValueError('Artifact name run id differs from workflow run')
+                if name_attempt > run_attempt:
+                    raise ValueError('Artifact attempt is ahead of workflow run attempt')
+                artifact_id = artifact.get('id')
+                if type(artifact_id) is not int or artifact_id <= 0:
+                    raise ValueError('Artifact id is invalid')
+                if artifact.get('expired') is not False:
+                    raise ValueError('Artifact is expired or expiry is unknown')
+                expires_at = parse_timestamp(artifact.get('expires_at'))
+                if expires_at <= now:
+                    raise ValueError('Artifact expires_at has passed')
+                size = artifact.get('size_in_bytes')
+                if type(size) is not int or not 0 < size <= ARTIFACT_FALLBACK_MAX_BYTES:
+                    raise ValueError('Artifact size is outside the accepted bound')
+                provenance = artifact.get('workflow_run')
+                if not isinstance(provenance, dict):
+                    raise ValueError('Artifact workflow run provenance is missing')
+                if provenance.get('id') != run_id:
+                    raise ValueError('Artifact workflow run id mismatch')
+                if provenance.get('head_sha') != head_sha:
+                    raise ValueError('Artifact workflow head SHA mismatch')
+                if provenance.get('head_branch') != default_branch:
+                    raise ValueError('Artifact workflow head branch mismatch')
+                if (provenance.get('repository_id') != repository_id or
+                        provenance.get('head_repository_id') != repository_id):
+                    raise ValueError('Artifact workflow repositories do not match the run')
+                candidates.append((run_id, name_attempt, artifact_id, head_sha, run['event']))
+            except (ValueError, TypeError, OverflowError) as error:
+                print(f'Skipping invalid artifact candidate: {error}')
+                continue
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return candidates
+
+
+def validate_artifact_record(record, run_id, attempt, head_sha, event, reused):
+    if (not isinstance(record, dict) or str(record.get('artifact_run_id')) != str(run_id) or
+            type(record.get('artifact_run_attempt')) is not int or record['artifact_run_attempt'] != attempt):
+        raise ValueError('Artifact record does not match the named run and attempt')
+    if not reused and (record.get('source_sha') != head_sha or record.get('source_commit') != head_sha or
+                       record.get('source_event') != event or
+                       not str(record.get('source_run_url')).endswith(f'/actions/runs/{run_id}')):
+        raise ValueError('Fresh artifact source does not match the producing workflow run')
+
+
+def validate_artifact_producer(kind, platform, run_id, attempt, head_sha, token, reused):
+    if kind == 'native':
+        job = ('prepare / Prepare publication plan and restore cached natives (nightly, serial 1)' if reused else
+               f'Build native Box3D matrix ({platform}) / Build native Box3D ({platform})')
+    else:
+        job = ('jni-cache / Restore cached JNI verification evidence and choose dynamic check matrix' if reused else
+               f'Verify final JAR JNI matrix ({platform}) / Verify final JAR JNI ({platform})')
+    path = f'/repos/{source_repository()}/actions/runs/{run_id}/attempts/{attempt}/jobs'
+    for entry in github_api_list(path, 'jobs', token):
+        if not isinstance(entry, dict):
+            continue
+        if (entry.get('name') == f'nightly / {job}' and entry.get('run_id') == run_id and
+                entry.get('head_sha') == head_sha and
+                entry.get('run_attempt') == attempt and entry.get('conclusion') == 'success'):
+            return
+    raise ValueError('Artifact producer job did not succeed in the named attempt')
+
+
+def extract_artifact_zip(data, target):
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        with ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+            if not infos or len(infos) > 50:
+                raise ValueError('Artifact archive has an unexpected member count')
+            total = 0
+            files = set()
+            for info in infos:
+                if info.is_dir():
+                    continue
+                name = info.filename
+                if not name or '\\' in name or name.startswith('/'):
+                    raise ValueError('Artifact archive contains an unsafe path')
+                relative = PurePosixPath(name)
+                if '..' in relative.parts:
+                    raise ValueError('Artifact archive contains a traversal path')
+                if relative in files:
+                    raise ValueError('Artifact archive contains a duplicate file')
+                files.add(relative)
+                total += info.file_size
+                if total > ARTIFACT_FALLBACK_MAX_BYTES:
+                    raise ValueError('Artifact extracted size exceeds the accepted bound')
+                destination = target.joinpath(*relative.parts)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(archive.read(info))
+    except Exception as error:
+        if isinstance(error, ValueError):
+            raise
+        raise ValueError(f'Artifact archive is corrupt or truncated: {error}') from error
+
+
+def restore_native_from_artifact(platform, destination, token, default_branch, now=None):
+    if not token or source_repository() != UPSTREAM_REPOSITORY.lower() or not default_branch:
+        return None
+    now = utc_now() if now is None else now
+    try:
+        candidates = artifact_candidates('native', platform, source_repository(),
+                                         default_branch, token, now)
+    except GitHubApiUnavailable as error:
+        print(f'skip source native artifact lookup unavailable: {error}')
+        return None
+    for run_id, attempt, artifact_id, head_sha, event in candidates:
+        try:
+            data = github_download_artifact(artifact_id, token)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                extract_artifact_zip(data, root)
+                record = json.loads((root / 'native-manifest.json').read_text(encoding='utf-8'))
+                reused = isinstance(record, dict) and record.get('reused') is True
+                validate_artifact_record(record, run_id, attempt, head_sha, event, reused)
+                validate_artifact_producer('native', platform, run_id, attempt, head_sha, token, reused)
+                restored = restore_native_platform(platform, root, destination)
+            print(f'Restored native library from artifact {artifact_id} '
+                  f'(run {run_id} attempt {attempt})')
+            return restored
+        except GitHubApiUnavailable as error:
+            print(f'skip source native artifact lookup unavailable: {error}')
+            return None
+        except Exception as error:
+            print(f'Ignoring invalid native artifact {artifact_id}: {error}')
+            continue
+    return None
+
+
+def restore_evidence_from_artifact(platform, bundle_jar, token, default_branch, now=None):
+    if not token or source_repository() != UPSTREAM_REPOSITORY.lower() or not default_branch:
+        return None
+    now = utc_now() if now is None else now
+    try:
+        candidates = artifact_candidates('evidence', platform, source_repository(),
+                                         default_branch, token, now)
+    except GitHubApiUnavailable as error:
+        print(f'skip source evidence artifact lookup unavailable: {error}')
+        return None
+    for run_id, attempt, artifact_id, head_sha, event in candidates:
+        try:
+            data = github_download_artifact(artifact_id, token)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                extract_artifact_zip(data, root)
+                generated = None
+                for file in sorted(root.rglob('*.json')):
+                    try:
+                        cached = json.loads(file.read_text(encoding='utf-8'))
+                        if not isinstance(cached, dict):
+                            continue
+                        if cached.get('check') != f'native:{platform}':
+                            continue
+                        reused = cached.get('mode') == 'reused'
+                        validate_artifact_record(cached, run_id, attempt, head_sha, event, reused)
+                        report = build_reused_evidence(platform, cached, bundle_jar, now)
+                        validate_artifact_producer('evidence', platform, run_id, attempt, head_sha, token, reused)
+                        generated = report
+                        break
+                    except (ValueError, OSError, KeyError) as error:
+                        print(f'Ignoring invalid evidence member {file.name}: {error}')
+                        continue
+                if generated is None:
+                    raise ValueError('Artifact does not contain valid evidence for platform')
+            print(f'Restored evidence from artifact {artifact_id} '
+                  f'(run {run_id} attempt {attempt})')
+            return generated
+        except GitHubApiUnavailable as error:
+            print(f'skip source evidence artifact lookup unavailable: {error}')
+            return None
+        except Exception as error:
+            print(f'Ignoring invalid evidence artifact {artifact_id}: {error}')
+            continue
+    return None
+
+
 def native_restore(args):
     destination = Path(args.destination).resolve()
     destination.mkdir(parents=True, exist_ok=True)
     hits = parse_hits(args.hits)
     trusted = trusted_workflow_enabled(args.trusted)
     cache_root = Path(args.cache_root).resolve() if args.cache_root else None
+    token = os.environ.get('GITHUB_TOKEN', '')
+    default_branch = getattr(args, 'default_branch', '') or os.environ.get('LATTICE_DEFAULT_BRANCH', '')
+    fallback_enabled = as_bool(getattr(args, 'artifact_fallback', True))
     missed = []
+    counts = {'cache': 0, 'artifact': 0, 'rebuild': 0}
+    sources = {}
     for platform in PLATFORMS:
         tag = platform.replace('-', '_')
         restored = None
+        source = 'rebuild'
         if trusted and hits.get(platform):
             try:
                 if cache_root is None:
                     raise ValueError('Native cache root is not configured')
                 restored = restore_native_platform(platform, cache_root / platform, destination)
+                source = 'cache'
             except Exception as error:
                 print(f'Native cache miss for {platform}: {error}')
+        if restored is None and trusted and fallback_enabled:
+            restored = restore_native_from_artifact(platform, destination, token, default_branch)
+            if restored is not None:
+                source = 'artifact'
         if restored is not None:
+            counts[source] += 1
+            sources[platform] = source
             output(f'hit_{tag}', 'true')
         else:
+            counts['rebuild'] += 1
+            sources[platform] = 'rebuild'
             missed.append(platform)
             output(f'hit_{tag}', 'false')
     output('missed_platforms', json.dumps(missed))
+    output('cache_count', str(counts['cache']))
+    output('artifact_count', str(counts['artifact']))
+    output('rebuild_count', str(counts['rebuild']))
     write_json(destination / 'missed-platforms.json', missed)
-    print(f'Native cache misses: {missed}')
+    write_json(destination / 'restore-summary.json', {
+        'schema': 1, 'kind': 'native', 'counts': counts, 'sources': sources,
+        'cache': counts['cache'], 'artifact': counts['artifact'], 'rebuild': counts['rebuild'],
+        'missed_platforms': missed,
+    })
+    summary = (f"Native restore: cache={counts['cache']} artifact={counts['artifact']} "
+               f"rebuild={counts['rebuild']} missed={missed}")
+    print(summary)
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+            stream.write(f'- {summary}\n')
 
 
 def coordinate_path(group, artifact, version):
@@ -938,7 +1740,8 @@ def build_reused_evidence(platform, cached, bundle_jar, now=None):
         'source_run_url': cached['source_run_url'], 'source_commit': cached['source_commit'],
         'source_repository': cached['source_repository'], 'source_event': cached['source_event'],
         'source_trusted': True, 'verified_at': cached['verified_at'],
-        'source_bundle_sha256': cached.get('bundle_sha256'),
+        'source_bundle_sha256': cached.get('source_bundle_sha256') if cached.get('mode') == 'reused'
+        else cached.get('bundle_sha256'),
         **artifact_provenance(),
     }
 
@@ -952,11 +1755,17 @@ def evidence_restore(args):
     hits = parse_hits(args.hits)
     trusted = trusted_workflow_enabled(args.trusted)
     cache_root = Path(args.cache_root).resolve() if args.cache_root else None
+    token = os.environ.get('GITHUB_TOKEN', '')
+    default_branch = getattr(args, 'default_branch', '') or os.environ.get('LATTICE_DEFAULT_BRANCH', '')
+    fallback_enabled = as_bool(getattr(args, 'artifact_fallback', True))
     now = utc_now()
     missed = []
+    counts = {'cache': 0, 'artifact': 0, 'rebuild': 0}
+    sources = {}
     for platform in PLATFORMS:
         tag = platform.replace('-', '_')
         generated = None
+        source = 'rebuild'
         if trusted and hits.get(platform):
             try:
                 if cache_root is None:
@@ -966,19 +1775,42 @@ def evidence_restore(args):
                     raise ValueError('Cached evidence file is missing')
                 cached = json.loads(cached_path.read_text())
                 generated = build_reused_evidence(platform, cached, bundle_jar, now)
+                source = 'cache'
             except Exception as error:
                 print(f'Evidence cache miss for {platform}: {error}')
+        if generated is None and trusted and fallback_enabled:
+            generated = restore_evidence_from_artifact(platform, bundle_jar, token,
+                                                       default_branch, now)
+            if generated is not None:
+                source = 'artifact'
         if generated is not None:
+            counts[source] += 1
+            sources[platform] = source
             folder = destination / platform
             folder.mkdir(parents=True, exist_ok=True)
             write_json(folder / f'jni-evidence-{platform}.json', generated)
             output(f'hit_{tag}', 'true')
         else:
+            counts['rebuild'] += 1
+            sources[platform] = 'rebuild'
             missed.append(platform)
             output(f'hit_{tag}', 'false')
     output('missed_platforms', json.dumps(missed))
+    output('cache_count', str(counts['cache']))
+    output('artifact_count', str(counts['artifact']))
+    output('rebuild_count', str(counts['rebuild']))
     write_json(destination / 'missed-platforms.json', missed)
-    print(f'Evidence cache misses: {missed}')
+    write_json(destination / 'restore-summary.json', {
+        'schema': 1, 'kind': 'evidence', 'counts': counts, 'sources': sources,
+        'cache': counts['cache'], 'artifact': counts['artifact'], 'rebuild': counts['rebuild'],
+        'missed_platforms': missed,
+    })
+    summary = (f"Evidence restore: cache={counts['cache']} artifact={counts['artifact']} "
+               f"rebuild={counts['rebuild']} missed={missed}")
+    print(summary)
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+            stream.write(f'- {summary}\n')
 
 
 def consumer(args):
@@ -1021,7 +1853,7 @@ def native_check(args):
 def client_prepare(args):
     """Validate the frozen bundle and warm the fixture's Minecraft/asset artifacts offline of X11."""
     plan, manifest = verify_bundle(args.bundle)
-    if args.compat not in CLIENT_COMBINATIONS:
+    if args.compat not in CLIENT_PROBE_COMBINATIONS:
         raise ValueError('Unknown client combination')
     fixture = ROOT / '.github/ci/fixtures/client'
     gradle(['-p', fixture, 'createMinecraftArtifacts', 'downloadAssets',
@@ -1032,7 +1864,7 @@ def client_prepare(args):
 
 def client_check(args):
     plan, manifest = verify_bundle(args.bundle)
-    if args.compat not in CLIENT_COMBINATIONS:
+    if args.compat not in CLIENT_PROBE_COMBINATIONS:
         raise ValueError('Unknown client combination')
     fixture = ROOT / '.github/ci/fixtures/client'
     result = fixture / 'run/result.json'
@@ -1358,7 +2190,8 @@ def main():
     parser.add_argument('node', choices=['prepare', 'build', 'native', 'assemble', 'consumer', 'native-check',
                                         'client-prepare', 'client-check', 'gate', 'publish', 'repository-check',
                                         'native-keys', 'native-key', 'native-restore',
-                                        'evidence-keys', 'evidence-key', 'evidence-restore'])
+                                        'evidence-keys', 'evidence-key', 'evidence-restore',
+                                        'cache-policy', 'select', 'compat-matrix'])
     parser.add_argument('--plan', default='build/ci-plan/plan.json')
     parser.add_argument('--channel', default='nightly')
     parser.add_argument('--serial', default='1')
@@ -1376,8 +2209,21 @@ def main():
     parser.add_argument('--trusted', default='false')
     parser.add_argument('--hits', default='')
     parser.add_argument('--cache-root', default='')
+    parser.add_argument('--default-branch', default='')
+    parser.add_argument('--artifact-fallback', default='true')
+    parser.add_argument('--event', default='')
+    parser.add_argument('--event-path', default='')
+    parser.add_argument('--ref', default='')
+    parser.add_argument('--write-granted', default='false')
+    parser.add_argument('--cache-warmup', default='false')
+    parser.add_argument('--read-only-override', default='false')
+    parser.add_argument('--base', default='')
+    parser.add_argument('--head', default='')
+    parser.add_argument('--mods', default='create,iris')
+    parser.add_argument('--paths', default='')
     args = parser.parse_args()
-    if args.node not in ('client-prepare', 'client-check', 'native-key', 'evidence-key') and not args.destination:
+    if args.node not in ('client-prepare', 'client-check', 'native-key', 'evidence-key') \
+            and not args.destination:
         parser.error('--destination is required for this node')
     try:
         globals()[args.node.replace('-', '_')](args)

@@ -36,7 +36,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-strict-match: false
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: true
       - name: Install display and software OpenGL
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils
       - name: Run production GL regression without Minecraft
@@ -62,6 +62,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-strict-match: false
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: true
       - name: Compile standalone entry points and run logic tests
         run: ./gradlew -PlatticeCiDisableTaskCache=true :modules:modelling:renderHarnessClasses :modules:modelling:jmhClasses :modules:modelling:modelUnitTest --console=plain
