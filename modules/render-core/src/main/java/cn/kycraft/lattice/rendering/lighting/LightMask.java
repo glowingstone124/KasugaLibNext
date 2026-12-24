@@ -12,7 +12,15 @@ public final class LightMask {
     /** A local density function evaluated once per grid vertex. */
     @FunctionalInterface
     public interface Field {
-        /** @return relative density in [0, 1] at local coordinates in [-1, 1] */
+        /**
+         * Supplies one vertex of the Cartesian density grid during creation of a volume mask.
+         * The light's range corresponds to one unit of distance in this local coordinate system.
+         *
+         * @param x local X coordinate from -1 through 1
+         * @param y local Y coordinate from -1 through 1
+         * @param z local Z coordinate from -1 through 1
+         * @return finite relative density from 0 (transparent) through 1 (full density)
+         */
         double sample(double x, double y, double z);
     }
 
@@ -29,6 +37,7 @@ public final class LightMask {
      * @param size samples per side, 2 through 256
      * @param pattern transmission in [0, 1] at local (u, v) in [-1, 1]²
      * @return a bilinearly filtered spot mask
+     * @throws NullPointerException if {@code pattern} is null
      * @throws IllegalArgumentException if the size is outside the allowed range or a sample is not finite and in [0, 1]
      */
     public static LightMask projected(int size, DoubleBinaryOperator pattern) {
@@ -44,6 +53,7 @@ public final class LightMask {
      * @param size samples per axis, 2 through 64
      * @param field local coordinates are in units of the light's range
      * @return a trilinearly filtered volume mask
+     * @throws NullPointerException if {@code field} is null
      * @throws IllegalArgumentException if the size is outside the allowed range or a sample is not finite and in [0, 1]
      */
     public static LightMask volume(int size, Field field) {
@@ -95,20 +105,35 @@ public final class LightMask {
 
     private double coordinate(int index) { return 2.0 * index / (size - 1) - 1; }
 
-    /** @return whether this mask projects onto a spot cone */
+    /**
+     * Identifies the dimensionality of the sampled grid.
+     *
+     * @return true for a projected two-dimensional spot pattern, false for a three-dimensional density field
+     */
     public boolean projected() { return projected; }
 
     /** @return normalized non-zero voxel bounds, or {@code null} for projected masks */
     float[] bounds() { return bounds; }
 
-    /** @return number of RGBA32F texels including the two-texel grid header and padding */
+    /**
+     * Measures the packed table written by {@link #write(ByteBuffer)}.
+     *
+     * @return number of RGBA32F texels, including the two header texels and final zero padding
+     */
     public int texels() { return 2 + samples.length / 4; }
 
     /**
      * Appends the two-texel header followed by four scalar samples per texel, X varying fastest.
      * Header texel 0 is (size, mask kind, boundsMin.xy), texel 1 is (boundsMin.z, boundsMax.xyz);
      * mask kind is 1 for projected 2D grids and 0 for 3D volumes, which store the normalized
-     * bounds of their non-zero samples so shaders can clip marching rays against the active region.
+     * bounds of the interpolated support so shaders can clip marching rays against the active region.
+     * A volume with no positive samples uses the full cube. Samples after the header are packed
+     * with zero padding to a whole texel. The destination advances by 16 bytes per texel.
+     *
+     * @param output writable destination in the byte order used by the reader, positioned at the
+     *               start of the table with at least {@code 16 * texels()} bytes remaining
+     * @throws java.nio.BufferOverflowException if the destination has insufficient remaining space
+     * @throws java.nio.ReadOnlyBufferException if the destination is read-only
      */
     public void write(ByteBuffer output) {
         if (projected) {

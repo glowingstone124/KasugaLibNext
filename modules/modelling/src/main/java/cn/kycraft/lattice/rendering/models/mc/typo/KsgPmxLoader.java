@@ -62,6 +62,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.List;
 
+/**
+ * Loads PMX and PMD models from an MMD ZIP archive into the Minecraft model and
+ * texture systems. Each load uses mutable working state; use an instance serially.
+ */
 public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipResource, KsgPmxContext> {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -77,10 +81,18 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
     private final HashMap<ZipResource, Texture> loadedTextureMap;
     private final Map<PbrTextureVariantKey, Texture> loadedPbrTextureVariants;
 
+    /**
+     * Client texture fallbacks for failed decoding and untextured materials, respectively.
+     */
     public final MCTexture MISSING, MISSING_TRANSPARENCY;
 
     private final Map<ResourceLocation, Map<String, ResourceLocation>> loadedModelMap;
 
+    /**
+     * Creates a loader with missing-image and transparent atlas fallbacks. Construct it after
+     * the client reload-listener setup has initialized the shared texture manager.
+     * @param name name passed to the base PMX loader
+     */
     public KsgPmxLoader(String name) {
         super(name);
         loadingFile = null;
@@ -109,6 +121,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         loadedModelMap = new HashMap<>();
     }
 
+    /**
+     * Builds a material and its sprite from the current PMX material slot. Decoded source
+     * images can produce a PBR atlas variant using registered conversion rules.
+     * @param builder material and sprite accumulator for the active model
+     * @param material source material supplying texture index, color and render flags
+     */
     @Override
     public void buildMaterial(MaterialSetBuilder builder, PmxMaterial material) {
         boolean useInternalToon = material.usingInternalTexture;
@@ -183,6 +201,13 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return variant;
     }
 
+    /**
+     * Selects a fallback for a PMX texture-table slot. Negative indices denote transparent
+     * untextured material; invalid or unresolved slots select the missing atlas sprite.
+     * @param index PMX material texture index
+     * @param list indexed texture entries for the current model
+     * @return fallback sprite identifier, or {@code null} if the slot has a resolved texture key
+     */
     public ResourceLocation getDefaultTextureIdentifier(int index, List<?> list) {
         if (index < 0) return RenderState.DEFAULT_TRANSPARENCY;
         if (index >= list.size()) return MissingTextureAtlasSprite.getLocation();
@@ -191,6 +216,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return p.getFirst() == null ? MissingTextureAtlasSprite.getLocation() : null;
     }
 
+    /**
+     * Resolves a normalized ZIP entry path relative to the current model directory first,
+     * then relative to the root of the current archive.
+     * @param texturePath texture reference from the model
+     * @return matching ZIP resource, or {@code null} if the archive does not contain it
+     */
     @Override
     public ZipResource getTextureIdentifier(String texturePath) {
         Objects.requireNonNull(loadingFile);
@@ -209,6 +240,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return direct;
     }
 
+    /**
+     * Decodes the archive texture, caches it and appends it to the model's indexed texture
+     * list. TGA can use STB when ImageIO returns no image.
+     * @param s ZIP texture entry
+     * @return decoded or cached texture, or {@link #MISSING} after a decode failure
+     */
     public Texture getTexture(ZipResource s) {
         try {
             // Include the archive: separate outfits often contain the same model.pmx and texture names.
@@ -300,6 +337,14 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
                 + Hashing.sha256().hashString(key, StandardCharsets.UTF_8));
     }
 
+    /**
+     * Builds a vertex at the active scale and scales any SDEF center and offsets on the
+     * source vertex in place. Use within the loader's vertex-conversion pass.
+     * @param first source vertex supplying position and binding
+     * @param vertex non-empty source vertex collection
+     * @return model vertex retaining the source PMX data
+     * @throws IllegalArgumentException if the collection is empty or the source vertex is null
+     */
     @Override
     public Vertex getVertex(PmxVertex first, Collection<PmxVertex> vertex) {
         if (vertex.isEmpty() || first == null) {
@@ -314,16 +359,34 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return new Vertex(position, first);
     }
 
+    /**
+     * Wraps three converted vertices as a triangle with one material slot and source-face metadata.
+     * @param v1 first vertex
+     * @param v2 second vertex
+     * @param v3 third vertex
+     * @param mesh PMX face metadata
+     * @return triangle mesh in the supplied vertex order
+     */
     @Override
     public Mesh getMesh(Vertex v1, Vertex v2, Vertex v3, PmxMesh mesh) {
         return new Mesh(new Vertex[]{v1, v2, v3}, new Vector3f(), new Transform(), new Material[1], mesh);
     }
 
+    /**
+     * Builds a model bone with its local PMX name and the transform calculated from the source skeleton.
+     * @param bones indexed source skeleton used for transform resolution
+     * @param bone source bone to convert
+     * @return model bone retaining PMX metadata
+     */
     @Override
     public Bone getBone(List<PmxBone> bones, PmxBone bone) {
         return new Bone(bone.localBoneName, super.calculateBoneTransform(bones, bone), bone);
     }
 
+    /**
+     * Scales the source bone position and any vector-valued tail offset in place.
+     * @param bone source bone; index-valued tail references are retained
+     */
     @Override
     public void scaleBone(PmxBone bone) {
         bone.position.mul(activeModelScale());
@@ -332,16 +395,32 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         }
     }
 
+    /**
+     * Applies the active model scale component by component to a morph displacement.
+     * @param value mutable displacement vector
+     * @return the supplied vector after scaling
+     */
     @Override
     protected Vector3f scaleMmdTranslation(Vector3f value) {
         return value.mul(activeModelScale());
     }
 
+    /**
+     * Returns header-only model metadata.
+     * @param header parsed PMX header
+     * @return supplied header
+     */
     @Override
     public @Nullable ModelData getModelData(PmxHeader header) {
         return header;
     }
 
+    /**
+     * Builds metadata from the parsed header and tail, recording the model scale and loaded bone count.
+     * @param header parsed PMX header
+     * @param tail PMX sections following the bone data
+     * @return MMD metadata for the converted model
+     */
     @Override
     public @Nullable ModelData getModelData(PmxHeader header, PmxTail tail) {
         return new MmdModelData(header, tail, activeModelScale(), getBones().size());
@@ -353,12 +432,29 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
                 : loadingFile.getModelScale();
     }
 
+    /**
+     * Leaves the input buffer and serialization context unchanged at the start of the loader chain.
+     * @param buffer current model byte buffer
+     * @param context active model serialization context
+     */
     @Override
     public void beforeAllLoaders(ByteBuffer buffer, SerialContext<KsgPmxContext> context) {}
 
+    /**
+     * Leaves the input buffer and serialization context unchanged before an individual decoder.
+     * @param loader upcoming decoder
+     * @param buffer current model byte buffer
+     * @param context active model serialization context
+     */
     @Override
     public void beforeLoader(StreamLoader loader, ByteBuffer buffer, SerialContext<KsgPmxContext> context) {}
 
+    /**
+     * Opens the active model's bytes at offset zero, preserving the entry byte order,
+     * or supplies a converted PMX buffer for a PMD entry.
+     * @param input archive passed to the loader; the active entry is selected by {@link #load(ResourceLocation, ZipHelper)}
+     * @return readable model buffer
+     */
     @Override
     public ByteBuffer getAsByteBuffer(ZipHelper input) {
         Objects.requireNonNull(loadingFile);
@@ -372,6 +468,11 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return buffer;
     }
 
+    /**
+     * Checks the expected archive wrapper type before model loading.
+     * @param input candidate loader input
+     * @return whether the input is a {@link ZipHelper}
+     */
     @Override
     public boolean isValidInput(Object input) {
         return input instanceof ZipHelper;
@@ -382,6 +483,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return super.getSource(type, sourceManagerName, sourceName);
     }
 
+    /**
+     * Resolves a texture during the texture pass or looks up a previously decoded texture.
+     * During the texture pass a null key reserves a missing-texture slot in the model table.
+     * @param textureIdentifier ZIP resource key, or {@code null} for an unresolved resource
+     * @return loaded or cached texture, or {@code null} for a null key or uncached lookup
+     */
     @Override
     public Texture loadTexture(Object textureIdentifier) {
         if (isTextureLoading()) {
@@ -400,6 +507,13 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return loadedTextureMap.get(textureIdentifier);
     }
 
+    /**
+     * Builds the model identifier below the archive path, using the lowercased ZIP entry.
+     * For an invalid entry path it retries with a numeric filename ending in {@code .pmx}.
+     * @param fileLoc archive resource location
+     * @param resource model entry in the archive
+     * @return model identifier, or {@code null} if neither path is valid
+     */
     public ResourceLocation getLocation(ResourceLocation fileLoc, ZipResource resource) {
         String filePath = fileLoc.getPath();
         String convertNameAsDir = filePath.endsWith(".pmx.zip")
@@ -419,6 +533,12 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return loc;
     }
 
+    /**
+     * Looks up the identifier recorded for an archive entry after loading.
+     * @param fileLoc exact archive resource location
+     * @param name ZIP entry name, matched case-insensitively
+     * @return recorded model identifier, or {@code null} if none is mapped
+     */
     public ResourceLocation getLocByFileAndName(ResourceLocation fileLoc, String name) {
         String lowerName;
         for (ResourceLocation loc : loadedModelMap.keySet()) {
@@ -432,6 +552,13 @@ public class KsgPmxLoader extends PMXLoader<ZipHelper, ResourceLocation, ZipReso
         return null;
     }
 
+    /**
+     * Loads every PMX or PMD entry in the archive and records model identifiers for later
+     * lookup. Temporary textures and material-building state are cleared when loading exits.
+     * @param s archive resource location
+     * @param input ZIP archive to scan
+     * @return models keyed by their resource identifiers; empty when no MMD entry exists
+     */
     @Override
     public Map<ResourceLocation, Model> load(ResourceLocation s, ZipHelper input) {
         loadedTextures.clear();

@@ -11,22 +11,58 @@ import net.minecraft.world.phys.*;
 
 import org.jetbrains.annotations.Nullable;
 
-/** Ray against named parts in a carriage's local space. The same query works on both sides. */
+/**
+ * Ray against named parts in a carriage's local space. The same query works on both sides.
+ * <p>Picks named carriage-local hit boxes along the player's view ray on either logical side.
+ */
 public final class CarriagePartPicker {
     private CarriagePartPicker() {}
 
+    /**
+     * A selected part and its carriage-local intersection point.
+     *
+     * @param <T> caller-defined part identifier type
+     * @param entity carriage entity whose visitor supplied the box
+     * @param owner immutable owner position recorded by the picker
+     * @param part caller-supplied part value
+     * @param local intersection point in carriage coordinates
+     */
     public record Hit<T>(CarriageContraptionEntity entity, BlockPos owner, T part, Vec3 local) {
-        /** Coordinate within the owning block, also useful for displays and buttons. */
+        /**
+         * Converts the carriage-local hit to an offset from the owner block's lower corner; a protruding
+         * part can give an offset outside the unit cube.
+         *
+         * @return block-relative hit coordinates
+         */
         public Vec3 inBlock() {
             return local.subtract(Vec3.atLowerCornerOf(owner));
         }
     }
 
+    /**
+     * Supplies the selectable boxes of one carriage to the current ray.
+     *
+     * @param <T> caller-defined part identifier type
+     */
     @FunctionalInterface
     public interface Parts<T> {
+        /**
+         * Offers boxes for this carriage with the supplied ray; unreported geometry is not selectable as a
+         * part.
+         *
+         * @param entity entity whose local transform is in use
+         * @param car its carriage contraption
+         * @param ray visitor's receiver for named boxes
+         */
         void visit(CarriageContraptionEntity entity, CarriageContraption car, Ray<T> ray);
     }
 
+    /**
+     * The segment from the player's eye into one carriage's local frame; submitted boxes compete by
+     * squared distance.
+     *
+     * @param <T> caller-defined part identifier type
+     */
     public static final class Ray<T> {
         private final Vec3 start, end;
         private final CarriageContraptionEntity entity;
@@ -40,11 +76,26 @@ public final class CarriagePartPicker {
             this.distance = distance;
         }
 
+        /**
+         * Reads the eye position transformed into this carriage's coordinates at the requested
+         * interpolation fraction.
+         *
+         * @return local origin of the picking ray
+         */
         public Vec3 origin() {
             return start;
         }
 
-        /** Boxes may extend outside the owner cell. Call several times for a multipart shape. */
+        /**
+         * Boxes may extend outside the owner cell. Call several times for a multipart shape.
+         * <p>Tests a box in carriage coordinates. Several boxes may share an owner, and they may protrude
+         * beyond its cell. A box containing the origin has distance zero. Hidden portal cells are ignored;
+         * an equal-distance hit does not replace the first.
+         *
+         * @param owner owner cell in carriage coordinates
+         * @param part value returned for this part
+         * @param bounds local-space bounds; not implicitly offset by owner
+         */
         public void box(BlockPos owner, T part, AABB bounds) {
             if (entity.getContraption().isHiddenInPortal(owner)) return;
             var point = bounds.contains(start) ? start : bounds.clip(start, end).orElse(null);
@@ -56,6 +107,17 @@ public final class CarriagePartPicker {
         }
     }
 
+    /**
+     * Picks the nearest reported part within the player's interaction reach. The world outline clips
+     * the ray first; solid-render cells on any nearby carriage can then occlude the winner, except its
+     * own owner cell. An occluded winner yields no hit rather than a fallback to another candidate.
+     *
+     * @param <T> caller-defined part identifier type
+     * @param player player whose eye, look direction and block interaction range define the ray
+     * @param partial interpolation fraction for the eye and carriage transforms
+     * @param parts visitor that reports local selectable boxes
+     * @return nearest visible hit, or null for no hit, a spectator or a dead player
+     */
     public static <T> @Nullable Hit<T> pick(Player player, float partial, Parts<T> parts) {
         if (!player.isAlive() || player.isSpectator()) return null;
         var level = player.level();

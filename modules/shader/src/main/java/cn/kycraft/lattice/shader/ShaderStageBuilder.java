@@ -17,6 +17,11 @@ import java.util.function.Consumer;
  * stage declarations remain global. The builder reserves identifiers across the whole stage,
  * including nested blocks, so a local cannot shadow a previously declared name. Keep each
  * builder and its variable handles within the stage definition that created them.
+ *
+ * <p>The scalar literals and the {@code vec2}, {@code vec3}, and {@code vec4} factories
+ * construct expression nodes without recording a statement. They can construct a value
+ * after the stage has finished. Record declarations and writes in an open stage where
+ * the names used by the expression are in scope.
  */
 public abstract class ShaderStageBuilder implements ShaderAssignmentOwner {
     private static final List<Number> IDENTITY_MATRIX_2 = List.of(
@@ -454,34 +459,117 @@ public abstract class ShaderStageBuilder implements ShaderAssignmentOwner {
         return declareVec4(ShaderStorage.INPUT, name, List.of());
     }
 
+    /**
+     * Embeds a finite Java float using its {@link Float#toString(float) decimal representation}.
+     *
+     * @param value finite literal to embed
+     * @return a scalar GLSL {@code float} expression
+     * @throws IllegalArgumentException if the value is NaN or infinite
+     */
     public FloatExpr f32(float value) { return FloatExpr.literal(value); }
+
+    /**
+     * Embeds the decimal representation of a Java integer as a GLSL literal.
+     *
+     * @param value signed integer to embed
+     * @return a scalar GLSL {@code int} expression
+     */
     public IntExpr i32(int value) { return IntExpr.literal(value); }
+
+    /**
+     * Embeds the GLSL literal {@code true} or {@code false}.
+     *
+     * @param value truth value to embed
+     * @return a scalar GLSL {@code bool} expression
+     */
     public BoolExpr bool(boolean value) { return BoolExpr.literal(value); }
 
+    /**
+     * Constructs a GLSL {@code vec2} from scalar shader expressions.
+     *
+     * @param x first component expression
+     * @param y second component expression
+     * @return a vector expression with components in x, y order
+     * @throws NullPointerException if a component expression is null
+     */
     public Vec2Expr vec2(FloatExpr x, FloatExpr y) {
         return new Vec2Expr(new ShaderIr.Construct(ShaderType.VEC2, List.of(x.ir(), y.ir())));
     }
 
+    /**
+     * Constructs a GLSL {@code vec2} from finite Java float literals.
+     *
+     * @param x finite first component
+     * @param y finite second component
+     * @return a vector expression with components in x, y order
+     * @throws IllegalArgumentException if a component is NaN or infinite
+     */
     public Vec2Expr vec2(float x, float y) {
         return vec2(f32(x), f32(y));
     }
 
+    /**
+     * Constructs a GLSL {@code vec3} from scalar shader expressions.
+     *
+     * @param x first component expression
+     * @param y second component expression
+     * @param z third component expression
+     * @return a vector expression with components in x, y, z order
+     * @throws NullPointerException if a component expression is null
+     */
     public Vec3Expr vec3(FloatExpr x, FloatExpr y, FloatExpr z) {
         return new Vec3Expr(new ShaderIr.Construct(ShaderType.VEC3, List.of(x.ir(), y.ir(), z.ir())));
     }
 
+    /**
+     * Constructs a GLSL {@code vec3} from finite Java float literals.
+     *
+     * @param x finite first component
+     * @param y finite second component
+     * @param z finite third component
+     * @return a vector expression with components in x, y, z order
+     * @throws IllegalArgumentException if a component is NaN or infinite
+     */
     public Vec3Expr vec3(float x, float y, float z) {
         return vec3(f32(x), f32(y), f32(z));
     }
 
+    /**
+     * Constructs a GLSL {@code vec4} from scalar shader expressions.
+     *
+     * @param x first component expression
+     * @param y second component expression
+     * @param z third component expression
+     * @param w fourth component expression
+     * @return a vector expression with components in x, y, z, w order
+     * @throws NullPointerException if a component expression is null
+     */
     public Vec4Expr vec4(FloatExpr x, FloatExpr y, FloatExpr z, FloatExpr w) {
         return new Vec4Expr(new ShaderIr.Construct(ShaderType.VEC4, List.of(x.ir(), y.ir(), z.ir(), w.ir())));
     }
 
+    /**
+     * Appends one scalar to a three-component expression.
+     *
+     * @param xyz source of the first three components, in order
+     * @param w fourth component expression
+     * @return a GLSL {@code vec4} expression preserving x, y, and z and appending w
+     * @throws NullPointerException if either expression is null
+     */
     public Vec4Expr vec4(Vec3Expr xyz, FloatExpr w) {
         return new Vec4Expr(new ShaderIr.Construct(ShaderType.VEC4, List.of(xyz.ir(), w.ir())));
     }
 
+    /**
+     * Constructs a GLSL {@code vec4} from finite Java float literals.
+     *
+     * @param x finite first component
+     * @param y finite second component
+     * @param z finite third component
+     * @param w finite fourth component
+     * @return a vector expression with components in x, y, z, w order
+     * @throws IllegalArgumentException if a component is NaN or infinite
+     */
     public Vec4Expr vec4(float x, float y, float z, float w) {
         return vec4(f32(x), f32(y), f32(z), f32(w));
     }

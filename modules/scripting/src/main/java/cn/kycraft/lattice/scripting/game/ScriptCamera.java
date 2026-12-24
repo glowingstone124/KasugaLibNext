@@ -442,7 +442,17 @@ public final class ScriptCamera implements ReusableScriptHandle, ScriptHostResou
         });
     }
 
+    /**
+     * Checks the underlying camera's availability. The standard client implementation retires a
+     * handle from an earlier level and treats closed and failed handles as unavailable.
+     * @return whether the backing view is closed or retired
+     */
     @Override public boolean isClosed() { return view.isClosed(); }
+    /**
+     * Closes this camera's tracked native preview windows and then its backing view. Runtime
+     * cleanup failures are propagated after the remaining cleanup is attempted.
+     * @throws RuntimeException if a window or view reports a runtime cleanup failure
+     */
     @Override public void close() {
         RuntimeException failure = null;
         for (ScriptCameraWindow window : windows) {

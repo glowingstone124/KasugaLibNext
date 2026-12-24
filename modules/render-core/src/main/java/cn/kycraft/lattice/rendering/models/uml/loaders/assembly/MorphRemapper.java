@@ -12,10 +12,25 @@ import org.joml.Vector4f;
 /** Copies morph definitions onto an assembly's elements. Null removes a morph whose target was hidden. */
 @FunctionalInterface
 public interface MorphRemapper {
+    /**
+     * Projects a source morph using the part’s mapped output elements and identifiers.
+     *
+     * @param source source morph definition
+     * @param mapping mapping for the part that owns the morph
+     * @return a remapped definition or null to omit a hidden contribution
+     */
     MorphType<?, ?, ?> remap(MorphType<?, ?, ?> source, ModelAssembly.Remap mapping);
 
+    /**
+     * Returns the built-in rules for vertex, bone, material, sprite and referenced flip morphs. Hidden geometry contributes no output morph.
+     *
+     * @return the shared built-in morph remapper
+     */
     static MorphRemapper standard() { return Builtin.INSTANCE; }
 
+    /**
+     * Holds the standard remapping rules selected by {@link MorphRemapper#standard()}.
+     */
     final class Builtin {
         private Builtin() {}
         static final MorphRemapper INSTANCE = Builtin::remap;

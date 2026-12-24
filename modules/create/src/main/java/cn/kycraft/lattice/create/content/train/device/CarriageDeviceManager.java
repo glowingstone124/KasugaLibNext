@@ -20,7 +20,10 @@ import net.minecraft.world.level.Level;
 import java.util.*;
 import java.util.function.Consumer;
 
-/** Owned by the carriage's persistent store. Only its address changes on a consist edit. */
+/**
+ * The physical carriage store owns this manager and its installed systems. A new train route can
+ * reuse them; a suspended manager has no train route.
+ */
 public final class CarriageDeviceManager {
     private static final org.slf4j.Logger LOGGER = LogUtils.getLogger();
     private final UUID id;
@@ -87,60 +90,139 @@ public final class CarriageDeviceManager {
         return train == manager;
     }
 
+    /**
+     * Identifies the physical carriage independently of its current train index.
+     *
+     * @return stable carriage UUID
+     */
     public UUID id() {
         return id;
     }
 
+    /**
+     * Reads the last assigned index in physical train order; this value alone does not prove
+     * attachment.
+     *
+     * @return zero-based carriage index
+     */
     public int index() {
         return index;
     }
 
+    /**
+     * Returns the Create carriage currently recorded for this physical store; a replacement mirror can
+     * change this reference.
+     *
+     * @return last bound carriage object
+     */
     public Carriage carriage() {
         return carriage;
     }
 
+    /**
+     * Returns the backing store, not a copy of its contents.
+     *
+     * @return this physical carriage's persistent store
+     */
     public CarriageDeviceState.Store store() {
         return store;
     }
 
+    /**
+     * Obtains the manager for the currently attached train.
+     *
+     * @return current train manager
+     * @throws NullPointerException if the carriage has no attached train manager
+     */
     public TrainDeviceManager trainManager() {
         return Objects.requireNonNull(train, "Detached carriage");
     }
 
+    /**
+     * Obtains the Create train through the current route.
+     *
+     * @return the currently owning train
+     * @throws NullPointerException if the carriage is detached
+     */
     public Train getTrain() {
         return trainManager().getTrain();
     }
 
+    /**
+     * Returns this carriage's acquisition service, whose selected provider feeds its local circuit.
+     *
+     * @return the carriage-owned security system
+     */
     public TrainSecuritySystem security() {
         return security;
     }
 
-    /** Local readouts from this vehicle. Not a route for commanding actuators. */
+    /**
+     * Returns the separate local information bus. Use circuit lines, not this bus, for actuator
+     * control.
+     *
+     * @return the carriage's information bus
+     */
     public CarriageEventBus information() {
         return information;
     }
 
+    /**
+     * Returns the circuit that owns this car's analogue lines and resolves its local inputs.
+     *
+     * @return the carriage-owned circuit
+     */
     public TrainCircuitSystem circuit() {
         return circuit;
     }
 
+    /**
+     * Obtains the driving facade over this car's circuit; the cached facade is discarded on
+     * suspension.
+     *
+     * @return the current local driving facade
+     */
     public TrainDrivingControl drivingControl() {
         if (drivingControl == null) drivingControl = new TrainDrivingControl(circuit);
         return drivingControl;
     }
 
+    /**
+     * Installs the most recent physical equipment report; suspension clears it.
+     *
+     * @param equipment non-null per-car mass and power equipment report
+     */
     public void reportDynamics(TrainDynamicsSystem.CarEquipment equipment) {
         this.equipment = Objects.requireNonNull(equipment);
     }
 
+    /**
+     * Reads the most recent dynamics report without synthesizing equipment for an unreported carriage.
+     *
+     * @return the reported equipment, or null before a report or after suspension
+     */
     public TrainDynamicsSystem.CarEquipment equipment() {
         return equipment;
     }
 
+    /**
+     * Builds a location from the current train ID, physical index and stable carriage identity.
+     *
+     * @param pos carriage-local block position
+     * @return address for the current route
+     * @throws NullPointerException if the carriage is detached
+     */
     public TrainDeviceLocation location(BlockPos pos) {
         return new TrainDeviceLocation(getTrain().id, index, id, pos);
     }
 
+    /**
+     * Rejects an address unless the train ID, index and physical carriage ID match the current
+     * attachment. It does not validate the block position.
+     *
+     * @param address address to validate
+     * @throws IllegalArgumentException if the carriage is detached or the supplied route is stale
+     */
     public void check(TrainDeviceLocation address) {
         if (!id.equals(address.carriageId())
                 || index != address.carriageIndex()
@@ -153,11 +235,27 @@ public final class CarriageDeviceManager {
         for (var type : CarriageSystemReg.initial()) getOrCreateSystem(type);
     }
 
+    /**
+     * Looks up an installed system without instantiating it.
+     *
+     * @param <T> carriage system type
+     * @param type descriptor used as the lookup key; this lookup does not check registration
+     * @return the installed instance, or null
+     */
     @SuppressWarnings("unchecked")
     public <T extends CarriageDeviceSystem> T getSystem(CarriageSystemReg<T> type) {
         return (T) systems.get(type);
     }
 
+    /**
+     * Reuses the installed instance, or constructs one, loads its saved compound, and registers its
+     * save hook with the store.
+     *
+     * @param <T> carriage system type
+     * @param type descriptor that creates the system and supplies its save key
+     * @return the installed system
+     * @throws IllegalStateException if the descriptor is not registered under its ID
+     */
     public <T extends CarriageDeviceSystem> T getOrCreateSystem(CarriageSystemReg<T> type) {
         T current = getSystem(type);
         if (current != null) return current;
@@ -201,6 +299,13 @@ public final class CarriageDeviceManager {
 
     private long lastActuation = Long.MIN_VALUE;
 
+    /**
+     * Looks up the adjacent physical carriage in this train's current order; this is not a test for an
+     * electrical connection.
+     *
+     * @param leading true for the preceding index, false for the following index
+     * @return adjacent manager, or null at the end of the consist or while detached
+     */
     public CarriageDeviceManager neighbour(boolean leading) {
         if (train == null) return null;
         var cars = train.carriages();

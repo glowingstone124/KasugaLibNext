@@ -32,6 +32,8 @@ public record CameraFollowSettings(double offsetX, double offsetY, double offset
     }
     /**
      * Returns zero offsets and angles with target rotation enabled.
+     *
+     * @return zero positional and angular offsets with target rotation enabled
      */
     public static CameraFollowSettings defaults() { return new CameraFollowSettings(0, 0, 0, 0, 0, 0, true); }
 

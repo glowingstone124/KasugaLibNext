@@ -16,7 +16,9 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 
-/** Built-in volumetric cloud pipeline, shared by the main view and detached world cameras. */
+/**
+ * Client controls for the continuous weather field and individually placed cumulonimbus clouds. Both draw after weather in world views; the global replacement switch and the sky-field switch are independent.
+ */
 @EventBusSubscriber(modid = Lattice.MODID, value = Dist.CLIENT)
 public final class CloudEffects {
     private static EffectRenderPipeline<CumulonimbusCloud> pipeline;

@@ -20,26 +20,64 @@ public final class ModelShadowBatch implements CachedBlockGeometry.Sink {
     private final List<ModelDraw> models = new ArrayList<>();
     private final List<BlockDraw> blocks = new ArrayList<>();
 
+    /**
+     * Forgets all recorded draws without closing the borrowed geometry.
+     */
     public void clear() {
         models.clear();
         blocks.clear();
     }
 
+    /**
+     * Checks whether this batch holds any recorded draw, including a layer closed since capture.
+     *
+     * @return true if both the model and block draw lists are empty
+     */
     public boolean isEmpty() { return models.isEmpty() && blocks.isEmpty(); }
 
     void record(BackendInstance instance, PoseStack.Pose pose, ModelRenderPass pass) {
         models.add(new ModelDraw(instance, pose.copy(), pass));
     }
 
+    /**
+     * Returns a sink that discards individually submitted vertices. Cached block geometry
+     * can instead be recorded through {@link #drawCached}.
+     *
+     * @param type requested render type
+     * @return the discard sink for every render type
+     */
     @Override public VertexConsumer getBuffer(RenderType type) { return DiscardedVertices.INSTANCE; }
+    /**
+     * Requests the original cached vertices for shadow replay.
+     *
+     * @return false; capture does not require a camera-sorted translucent submission
+     */
     @Override public boolean needsTranslucentSort() { return false; }
 
+    /**
+     * Borrows a layer with the standard Minecraft block vertex format and records a copy
+     * of its current pose matrix. Other formats are skipped.
+     *
+     * @param layer cached geometry to consider for replay
+     * @param context source draw whose current pose places the layer
+     */
     @Override public void drawCached(CachedBlockGeometry.Layer layer, MinecraftModelSource.Context context) {
         if (layer.type().format() == DefaultVertexFormat.BLOCK) {
             blocks.add(new BlockDraw(layer, new Matrix4f(context.pose().last().pose())));
         }
     }
 
+    /**
+     * Replays the retained block layers first, then the prepared model passes, skipping
+     * closed geometry. The block render state is set up and cleared around the layer loop.
+     * The translucent filter applies only to recorded model passes.
+     *
+     * @param view view matrix for replay; multiplied by each recorded block pose
+     * @param projection projection matrix for the replay
+     * @param modelType render type for prepared model draws
+     * @param blockType render type supplying state for cached block draws
+     * @param translucent true to draw only translucent model passes; false to draw all recorded model passes
+     */
     public void draw(Matrix4f view, Matrix4f projection, RenderType modelType, RenderType blockType,
                      boolean translucent) {
         if (!blocks.isEmpty()) {

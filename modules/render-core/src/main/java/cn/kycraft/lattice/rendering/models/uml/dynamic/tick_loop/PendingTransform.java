@@ -10,6 +10,14 @@ import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
 
+/**
+ * Mutable offset, Euler rotation and scale components for a transform that will be applied later.
+ * Offsets start at zero, rotations are stored in radians, and scales start at one.
+ * Compose these values into a new {@link Transform} with {@link #toTransform()} or apply them
+ * to an existing transform with per-axis limits using {@link #process(Transform, TransformLimitation)}.
+ * Read an affine pose into this object with {@link #setFromTransform(Transform)}; for a transform
+ * containing shear, {@link AffineDecomposition} also exposes the off-diagonal factors.
+ */
 @Getter
 @Setter
 public class PendingTransform {
@@ -27,19 +35,31 @@ public class PendingTransform {
     private float rotationX, rotationY, rotationZ;
     private float scaleX, scaleY, scaleZ;
 
+    /**
+     * Creates an identity pending transform with zero offsets and rotation and unit scales.
+     */
     public PendingTransform() {
         this.scaleX = 1.0f;
         this.scaleY = 1.0f;
         this.scaleZ = 1.0f;
     }
 
-    /** True when no offset, rotation or scale is pending — alloc-free hot-path check. */
+    /**
+     * Checks the stored components without allocating a matrix.
+     *
+     * @return whether every offset and Euler angle equals zero and every scale equals one
+     */
     public boolean isIdentity() {
         return offsetX == 0f && offsetY == 0f && offsetZ == 0f
                 && rotationX == 0f && rotationY == 0f && rotationZ == 0f
                 && scaleX == 1f && scaleY == 1f && scaleZ == 1f;
     }
 
+    /**
+     * Copies the stored offset, rotation and scale components.
+     *
+     * @return an independent pending transform with the same component values
+     */
     public PendingTransform copy() {
         PendingTransform copy = new PendingTransform();
         copy.offsetX = offsetX;
@@ -54,54 +74,109 @@ public class PendingTransform {
         return copy;
     }
 
+    /**
+     * Replaces the stored scale factors.
+     *
+     * @param x the scale factor along the X axis
+     * @param y the scale factor along the Y axis
+     * @param z the scale factor along the Z axis
+     */
     public void scale(float x, float y, float z) {
         this.scaleX = x;
         this.scaleY = y;
         this.scaleZ = z;
     }
 
+    /**
+     * Replaces the stored scale factors with the vector's current components.
+     *
+     * @param vector the X, Y and Z scale factors to copy
+     */
     public void scale(Vector3f vector) {
         this.scaleX = vector.x;
         this.scaleY = vector.y;
         this.scaleZ = vector.z;
     }
 
+    /**
+     * Replaces the stored Euler angles.
+     *
+     * @param x the X-axis angle in radians
+     * @param y the Y-axis angle in radians
+     * @param z the Z-axis angle in radians
+     */
     public void rotate(float x, float y, float z) {
         this.rotationX = x;
         this.rotationY = y;
         this.rotationZ = z;
     }
 
+    /**
+     * Replaces the stored Euler angles after converting degrees to radians.
+     *
+     * @param x the X-axis angle in degrees
+     * @param y the Y-axis angle in degrees
+     * @param z the Z-axis angle in degrees
+     */
     public void rotateDeg(float x, float y, float z) {
         this.rotationX = (float) Math.toRadians(x);
         this.rotationY = (float) Math.toRadians(y);
         this.rotationZ = (float) Math.toRadians(z);
     }
 
+    /**
+     * Replaces the stored Euler angles with the vector's current components.
+     *
+     * @param vector the X, Y and Z angles in radians to copy
+     */
     public void rotate(Vector3f vector) {
         this.rotationX = vector.x;
         this.rotationY = vector.y;
         this.rotationZ = vector.z;
     }
 
+    /**
+     * Replaces the stored Euler angles after converting the vector's components to radians.
+     *
+     * @param vector the X, Y and Z angles in degrees
+     */
     public void rotateDeg(Vector3f vector) {
         this.rotationX = (float) Math.toRadians(vector.x);
         this.rotationY = (float) Math.toRadians(vector.y);
         this.rotationZ = (float) Math.toRadians(vector.z);
     }
 
-    /** Returns an independent transform with this translation, XYZ rotation and signed scale. */
+    /**
+     * Builds a transform from identity by composing the stored translation, rotation and scale in that order.
+     *
+     * @return a new transform built from the stored components
+     * @throws IllegalArgumentException if a scale component is not finite
+     */
     public Transform toTransform() {
         return toTransform(new Transform());
     }
 
-    /** Overwrites both matrices of the caller's transform and returns it for reuse. */
+    /**
+     * Resets both matrices of the destination to identity and writes this pose as translation, XYZ rotation in radians, and signed scale.
+     *
+     * @param destination caller-owned transform to overwrite
+     * @return the supplied destination
+     * @throws IllegalArgumentException if a stored scale component is not finite
+     */
     public Transform toTransform(Transform destination) {
         return apply(destination.setIdentity(), offsetX, offsetY, offsetZ, rotationX, rotationY, rotationZ,
                 scaleX, scaleY, scaleZ);
     }
 
-    /** Appends this pose with per-axis limits to the input transform, updating both matrices in place. */
+    /**
+     * Resolves the nine components against their axis limits, then composes translation, rotation
+     * and scale onto the supplied transform in that order. The stored pending components stay unchanged.
+     *
+     * @param input the transform to update in place
+     * @param limitation the limit or locked value to use for each component
+     * @return the same {@code input} transform after composition
+     * @throws IllegalArgumentException if an active range is invalid or a resolved scale is not finite
+     */
     public Transform process(Transform input, TransformLimitation limitation) {
         float clampedOffsetX = limitation.getOffsetX().process(this.offsetX);
         float clampedOffsetY = limitation.getOffsetY().process(this.offsetY);
@@ -128,29 +203,34 @@ public class PendingTransform {
     }
 
     /**
-     * Returns a new pose with translation, XYZ rotation in radians and signed scale.
-     * For repeated sampling use {@link #setFromTransform(Transform)}. Equivalent transforms
-     * may have different signs or angles. Use {@link AffineDecomposition} to retain shear.
+     * Creates a pose from the affine translation column, a right-handed XYZ rotation and signed scale. Equivalent decompositions may report different angle or scale signs; recomposition reproduces representable input matrices to float precision.
      *
-     * @throws IllegalArgumentException for non-affine inputs or shear above float roundoff
+     * @param transform transform whose position matrix is read
+     * @return a new independent pose
+     * @throws IllegalArgumentException if the matrix is non-finite or projective, or if its column-relative shear exceeds {@code 1e-6}
      */
     public static PendingTransform fromTransform(Transform transform) {
         return new PendingTransform().setFromTransform(transform);
     }
 
     /**
-     * Overwrites and returns the destination. Callers keep ownership of both objects.
-     * @throws IllegalArgumentException for non-affine inputs or shear above float roundoff
+     * Extracts the same signed TRS components as {@link #fromTransform(Transform)} into an existing pose. Failed matrix validation preserves the destination’s previous values.
+     *
+     * @param transform transform whose position matrix is read
+     * @param destination caller-owned pose to overwrite
+     * @return the supplied destination
+     * @throws IllegalArgumentException if the matrix is non-finite or projective, or if its column-relative shear exceeds {@code 1e-6}
      */
     public static PendingTransform fromTransform(Transform transform, PendingTransform destination) {
         return destination.setFromTransform(transform);
     }
 
     /**
-     * Extracts signed TRS into this pose, returning it for reuse. The first conversion on each
-     * thread initializes private scratch storage. Validation failures leave the pose unchanged.
+     * Reads the JOML translation column ({@code m30}, {@code m31}, {@code m32}), XYZ angles in radians and signed scale into this pose. The first call on each thread initializes reusable conversion scratch. A failed validation leaves this pose unchanged.
      *
-     * @throws IllegalArgumentException for non-finite or projective matrices, or relative shear over 1e-6
+     * @param transform source of the affine position matrix
+     * @return this pose for reuse
+     * @throws IllegalArgumentException if the matrix is non-finite or projective, or if its column-relative shear exceeds {@code 1e-6}
      */
     public PendingTransform setFromTransform(Transform transform) {
         Matrix4f matrix = transform.transform();

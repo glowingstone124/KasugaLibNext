@@ -22,16 +22,32 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Adapts the supported packs of a Minecraft resource manager for scoped access. Each reload
+ * rebuilds the pack lists in encounter order and then notifies the registered listeners.
+ */
 public class ScopedResourceManager implements ResourceManagerReloadListener {
     private volatile ResourceManager resourceManager;
     private List<ScopedPackResources> packResources = new ArrayList<>();
     private final Set<ScopedPackResources> serverPacks = Collections.newSetFromMap(new IdentityHashMap<>());
     private List<ScopedResourcePackListener> listeners = new ArrayList<>();
 
+    /**
+     * Builds the initial scoped pack list by reloading the supplied manager.
+     *
+     * @param resourceManager Minecraft manager whose current packs are to be adapted
+     */
     public ScopedResourceManager(ResourceManager resourceManager) {
         reload(resourceManager);
     }
 
+    /**
+     * Replaces the active manager and rebuilds the scoped pack list before invoking listeners
+     * synchronously in registration order. Composite packs contribute their primary pack before
+     * their stack. Unrecognized pack implementations do not add scoped entries.
+     *
+     * @param rm Minecraft manager that supplies the new pack set
+     */
     public void reload(ResourceManager rm) {
         this.resourceManager = rm;
         packResources.clear();
@@ -45,15 +61,31 @@ public class ScopedResourceManager implements ResourceManagerReloadListener {
         }
     }
 
-    /** The vanilla resource manager this scoped manager wraps. */
+    /**
+     * The vanilla resource manager this scoped manager wraps.
+     *
+     * @return the manager most recently supplied to this instance
+     */
     public ResourceManager getResourceManager() {
         return resourceManager;
     }
 
+    /**
+     * Creates a borrowed view for the given pack type. The view consults this object for the
+     * current manager on each operation, so an existing view follows later reloads.
+     *
+     * @param type pack type whose directory is used when capturing resources
+     * @return a new view backed by the current manager supplier
+     */
     public cn.kycraft.lattice.core.resource.pack.McManagedResourceView managedView(net.minecraft.server.packs.PackType type) {
         return new cn.kycraft.lattice.core.resource.pack.McManagedResourceView(() -> resourceManager, type);
     }
 
+    /**
+     * Rebuilds the scoped view when Minecraft reports a reload.
+     *
+     * @param rm newly active Minecraft resource manager
+     */
     @Override
     public void onResourceManagerReload(@NotNull ResourceManager rm) {
         this.reload(rm);
@@ -80,15 +112,32 @@ public class ScopedResourceManager implements ResourceManagerReloadListener {
         if (serverSource) serverPacks.add(resources);
     }
 
-    /** Packs supplied by the connected multiplayer server for this reload. */
+    /**
+     * Packs supplied by the connected multiplayer server for this reload.
+     * The returned set is an unmodifiable snapshot of membership, not a live view.
+     *
+     * @return server-supplied scoped packs from the current reload
+     */
     public Set<ScopedPackResources> getServerSuppliedPacks() {
         return Set.copyOf(serverPacks);
     }
 
+    /**
+     * Returns the backing list of adapted packs, not a snapshot. Reload clears and repopulates
+     * the same list; copy it when a reload-independent list of references is needed.
+     *
+     * @return the live list in adaptation order
+     */
     public List<ScopedPackResources> getPackResources() {
         return packResources;
     }
 
+    /**
+     * Appends a listener and immediately calls it with this manager. It is called again after
+     * subsequent reloads; registering the same listener twice adds two registrations.
+     *
+     * @param listener listener to register and call
+     */
     public void addListener(ScopedResourcePackListener listener) {
         listeners.add(listener);
         listener.onReloaded(this);

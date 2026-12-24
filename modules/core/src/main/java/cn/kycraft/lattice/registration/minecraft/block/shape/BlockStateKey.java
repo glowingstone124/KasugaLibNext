@@ -9,8 +9,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
-/** Stable serialized property values identifying one compiled block state without retaining a state. */
+/**
+ * Value key for one block-state variant. Only serialized property names and values participate, so block identity comes from the surrounding plan.
+ *
+ * @param values property names mapped to their serialized values
+ */
 public record BlockStateKey(Map<String, String> values) implements Comparable<BlockStateKey> {
+    /**
+     * Copies the entries into an unmodifiable map sorted by property name.
+     *
+     * @param values property names and their serialized values
+     * @throws NullPointerException if the map contains a null name or value, or is null
+     * @throws IllegalArgumentException if a name or value is empty, or an input name appears twice
+     */
     public BlockStateKey {
         Objects.requireNonNull(values, "values");
         TreeMap<String, String> copy = new TreeMap<>();
@@ -27,6 +38,13 @@ public record BlockStateKey(Map<String, String> values) implements Comparable<Bl
         values = Collections.unmodifiableMap(copy);
     }
 
+    /**
+     * Builds a value key from all properties of a state using each property's own serialized value name.
+     *
+     * @param state state to identify
+     * @return independent key containing its property values
+     * @throws NullPointerException if the state is null
+     */
     public static BlockStateKey of(BlockState state) {
         Objects.requireNonNull(state, "state");
         TreeMap<String, String> values = new TreeMap<>();
@@ -36,6 +54,13 @@ public record BlockStateKey(Map<String, String> values) implements Comparable<Bl
         return new BlockStateKey(values);
     }
 
+    /**
+     * Compares sorted property name/value pairs lexicographically, then places a shorter equal-prefix key first.
+     *
+     * @param other key to compare against
+     * @return negative, zero or positive according to this ordering
+     * @throws NullPointerException if the other key is null
+     */
     @Override
     public int compareTo(BlockStateKey other) {
         Objects.requireNonNull(other, "other");

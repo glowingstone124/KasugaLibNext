@@ -76,7 +76,11 @@ public record CameraRenderSettings(int renderDistance, Quality quality, Shader s
          * @param options non-null map with non-null keys and values
          */
         public Shader { options = Map.copyOf(options); }
-        /** Returns a selection with shaders disabled and no options. */
+        /**
+         * Returns a selection with shaders disabled and no options.
+         *
+         * @return a selection with no pack path and an empty options map
+         */
         public static Shader disabled() { return new Shader(null, Map.of()); }
         /**
          * Selects a pack without loading it or overriding its options.
@@ -110,6 +114,8 @@ public record CameraRenderSettings(int renderDistance, Quality quality, Shader s
     /**
      * Returns the default: eight chunks, fancy quality, no shader pack, no extra resource packs,
      * zero mipmap levels, ambient occlusion enabled and a frame on every host frame.
+     *
+     * @return the default per-camera render configuration
      */
     public static CameraRenderSettings defaults() {
         return new CameraRenderSettings(8, Quality.FANCY, Shader.disabled());

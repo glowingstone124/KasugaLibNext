@@ -17,6 +17,12 @@ import java.util.Map;
 import java.util.UUID;
 import org.jetbrains.annotations.Nullable;
 
+/**
+ * Manages world-scoped devices by UUID across the server's dimensions. Startup rebuilds
+ * the live device map and attribute indexes from saved records. Use device operations on
+ * the server thread; they update the store and post {@link GlobalDeviceEvent} on the
+ * calling thread. Attribute edits and device-payload edits use distinct dirty markers.
+ */
 @Context()
 public class GlobalDeviceManager {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -29,11 +35,22 @@ public class GlobalDeviceManager {
 
     AttributeIndex index = new AttributeIndex();
 
+    /**
+     * Registers the device store's server-started and server-stopped listeners.
+     *
+     * @param eventBus game bus used for server lifecycle and global-device events
+     */
     public GlobalDeviceManager(@Named("forgeEventBus")IEventBus eventBus) {
         this.eventBus = eventBus;
         eventBus.addListener(this::onServerStarted);
         eventBus.addListener(this::onServerStopped);
     }
+    /**
+     * Opens the scoped store, recreates devices from readable UUID-named records and builds
+     * the attribute indexes. Load events are posted after the indexes and device map are ready.
+     *
+     * @param event lifecycle event identifying the server whose device store will be opened
+     */
     public void onServerStarted(ServerStartedEvent event) {
         devices.clear();
         server = event.getServer();
@@ -64,6 +81,12 @@ public class GlobalDeviceManager {
         }
     }
 
+    /**
+     * Clears the live devices and indexes and releases the active server and store.
+     * Persistence is handled during the saved-data save and server-stopping phases.
+     *
+     * @param event stopped-server lifecycle notification
+     */
     public void onServerStopped(ServerStoppedEvent event) {
         devices.clear();
         index.clear();
@@ -71,6 +94,11 @@ public class GlobalDeviceManager {
         server = null;
     }
 
+    /**
+     * Serializes each dirty live device into its scoped saved-data record, marks that
+     * record dirty and clears the device's dirty flag. The enclosing saved-data save writes
+     * the records to disk.
+     */
     public void saveToData() {
         for (Map.Entry<UUID, Device> idDeviceEntry : this.devices.entrySet()) {
             Device device = idDeviceEntry.getValue();
@@ -82,6 +110,13 @@ public class GlobalDeviceManager {
         }
     }
 
+    /**
+     * Adds an attribute to a live device, updates its index and marks the record dirty
+     * before posting an attribute-add event. Repeating an equal attribute is a no-op.
+     *
+     * @param deviceId device to update; unknown IDs are ignored
+     * @param attribute attribute to attach
+     */
     public void addAttribute(UUID deviceId, DeviceAttribute attribute) {
         if(!this.devices.containsKey(deviceId))
             return;
@@ -93,6 +128,13 @@ public class GlobalDeviceManager {
         publish(GlobalDeviceEvent.Action.ATTRIBUTE_ADD, deviceId, devices.get(deviceId), null, attribute);
     }
 
+    /**
+     * Removes a matching attribute from the stored list and its index, marks the record
+     * dirty and posts an attribute-remove event. A missing device or attribute is ignored.
+     *
+     * @param deviceId device to update
+     * @param attribute attribute to remove
+     */
     public void removeAttribute(UUID deviceId, DeviceAttribute attribute) {
         if(!this.devices.containsKey(deviceId))
             return;
@@ -103,12 +145,27 @@ public class GlobalDeviceManager {
         publish(GlobalDeviceEvent.Action.ATTRIBUTE_REMOVE, deviceId, devices.get(deviceId), null, attribute);
     }
 
+    /**
+     * Reads a live device's stored attribute list. Use {@link #addAttribute(UUID, DeviceAttribute)}
+     * and {@link #removeAttribute(UUID, DeviceAttribute)} for edits so the index, dirty state
+     * and events follow the change.
+     *
+     * @param deviceId device to inspect
+     * @return the backing list for a live device, or an immutable empty list for an unknown ID
+     */
     public List<DeviceAttribute> getAttributes(UUID deviceId) {
         if(!this.devices.containsKey(deviceId))
             return List.of();
         return manager.computeIfAbsent(deviceId.toString()).attributes;
     }
 
+    /**
+     * Removes a device from the live map and attribute indexes, schedules removal of its
+     * saved record and then posts a remove event carrying the former device. An unknown ID
+     * has no effect.
+     *
+     * @param deviceId device to remove
+     */
     public void remove(UUID deviceId) {
         Device device = devices.get(deviceId);
         if (device == null) return;
@@ -120,6 +177,17 @@ public class GlobalDeviceManager {
         publish(GlobalDeviceEvent.Action.REMOVE, deviceId, device, null, null);
     }
 
+    /**
+     * Creates a device of the supplied registered type, captures its initial payload under
+     * a fresh UUID and posts a create event. Supply a type registered under its own ID so a
+     * subsequent load can resolve it. A device factory must return an instance reporting
+     * that exact type.
+     *
+     * @param type registered device factory and persistence identity
+     * @return new world-scoped device ID
+     * @throws IllegalStateException if the store is not loaded or the factory returns null
+     *         or an instance reporting a different type
+     */
     public UUID createDevice(DeviceType<?> type) {
         if (manager == null) throw new IllegalStateException("The device store is not loaded");
         if (DeviceRegistries.DEVICE.getKey(type) == null) throw new IllegalArgumentException("Device type is not registered");
@@ -137,6 +205,12 @@ public class GlobalDeviceManager {
         return id;
     }
 
+    /**
+     * Marks the current instance for payload serialization and posts a change event. Use
+     * this after editing a live device whose own update does not already arrange persistence.
+     *
+     * @param id changed device; an unknown ID is ignored
+     */
     public void markChanged(UUID id) {
         Device device = devices.get(id);
         if (device == null) return;
@@ -144,21 +218,53 @@ public class GlobalDeviceManager {
         publish(GlobalDeviceEvent.Action.CHANGE, id, device, null, null);
     }
 
+    /**
+     * Looks up the live device object without creating a record.
+     *
+     * @param id world-scoped device ID
+     * @return the managed instance, or null when the ID is unknown
+     * @throws IllegalStateException if the store is not loaded
+     */
     public @Nullable Device getDevice(UUID id) {
         if (manager == null) throw new IllegalStateException("The device store is not loaded");
         return devices.get(id);
     }
 
+    /**
+     * Takes an unmodifiable snapshot of the live device IDs.
+     *
+     * @return IDs currently loaded in the store, in unspecified order
+     * @throws IllegalStateException if the store is not loaded
+     */
     public List<UUID> getDeviceIds() {
         if (manager == null) throw new IllegalStateException("The device store is not loaded");
         return List.copyOf(devices.keySet());
     }
 
+    /**
+     * Looks up an attribute through the current index. Unique attributes yield at most
+     * one owner; indexable attributes can yield multiple owners. Other attribute types have
+     * no indexed matches.
+     *
+     * @param attribute attribute value to find
+     * @return unmodifiable snapshot of matching device IDs
+     * @throws IllegalStateException if the store is not loaded
+     */
     public List<UUID> queryAttribute(DeviceAttribute attribute) {
         if (manager == null) throw new IllegalStateException("The device store is not loaded");
         return index.queryAttribute(attribute);
     }
 
+    /**
+     * Asks the destination's {@link Device#acceptMerge(Device)} hook to consume the
+     * source, copies attributes missing at the destination, then removes the source. Listeners
+     * observe the source's remove event before the destination's merge event. A hook that
+     * changes the destination payload can call {@link Device#setDirty()} to include that
+     * change in its next save. Equal IDs and missing devices leave the store unchanged.
+     *
+     * @param target surviving device ID
+     * @param from device whose payload and attributes are presented to the target
+     */
     public void merge(UUID target, UUID from) {
         if (target.equals(from)) return;
         Device targetDevice = this.devices.get(target);

@@ -83,8 +83,17 @@ public final class IkRuntime implements AutoCloseable {
 
     /**
      * 单位：无。为已绑定 rig 创建 runtime。每个链通过 registry 中对应 algorithm 的 provider 创建
-     * 独占 solver；任一创建失败会关闭此前已创建的 solver 并抛出带原因的异常。只实现 legacy
+     * 独占 solver。创建失败时尝试关闭已创建的 solver，再抛出原异常；清理时遇到的 RuntimeException
+     * 作为 suppressed 异常附在原异常上。只实现 legacy
      * diamond 策略；新 profile 的组求解继续明确拒绝。
+     *
+     * @param rig 已解析到具体骨骼和有效链 ID 的 rig
+     * @param solvers 按每条链声明的算法提供 solver 和能力快照的注册表
+     * @return 拥有各链 solver 和独立输入、历史状态的新 runtime；用毕调用 {@link #close()}
+     * @throws NullPointerException 如果 rig 或注册表为 null
+     * @throws IllegalArgumentException 如果某条链的算法没有已注册的 provider 或能力快照
+     * @throws UnsupportedOperationException 如果绑定配置使用本 runtime 不支持的策略或关节配置
+     * @throws IllegalStateException 如果 provider 返回 null solver
      */
     public static IkRuntime create(BoundIkRig rig, IkSolverRegistry solvers) {
         Objects.requireNonNull(rig, "rig");
@@ -251,13 +260,25 @@ public final class IkRuntime implements AutoCloseable {
         return true;
     }
 
-    /** 单位：无。移除 persistent target 输入；不存在时 false。 */
+    /**
+     * 单位：无。移除 persistent target 输入；不存在时 false。
+     *
+     * @param targetId 定义中的原始目标 ID；此调用只清除该目标的持久输入
+     * @return 如果移除了已有输入则为 true；ID 为 null 或没有持久输入时为 false
+     * @throws IllegalStateException 如果 runtime 已关闭
+     */
     public boolean clearTarget(String targetId) {
         requireOpen();
         return targetId != null && persistentTargets.remove(targetId) != null;
     }
 
-    /** 单位：无。移除 persistent 单链 override；不存在时 false。 */
+    /**
+     * 单位：无。移除 persistent 单链 override；不存在时 false。
+     *
+     * @param chainId 绑定后的有效链 ID；此调用只清除该链的持久覆盖
+     * @return 如果移除了已有覆盖则为 true；ID 为 null 或没有持久覆盖时为 false
+     * @throws IllegalStateException 如果 runtime 已关闭
+     */
     public boolean clearChainTarget(String chainId) {
         requireOpen();
         return chainId != null && persistentChainOverrides.remove(chainId) != null;
@@ -270,7 +291,14 @@ public final class IkRuntime implements AutoCloseable {
         frameChainOverrides.clear();
     }
 
-    /** 单位：无。切换链 enable；未知 chain ID 返回 false。禁用链在 evaluate 时清回 base。 */
+    /**
+     * 单位：无。切换链 enable。禁用后再次评估时，非 legacy 链尝试清除修正，legacy 链保留当前姿态。
+     *
+     * @param chainId 绑定后的有效链 ID
+     * @param value 后续评估是否启用该链；设置本身不写入宿主姿态
+     * @return 链存在时为 true，即使值未改变；ID 为 null 或未知时为 false
+     * @throws IllegalStateException 如果 runtime 已关闭
+     */
     public boolean setChainEnabled(String chainId, boolean value) {
         requireOpen();
         if (state(chainId) == null) {
@@ -280,7 +308,11 @@ public final class IkRuntime implements AutoCloseable {
         return true;
     }
 
-    /** 单位：无。最近一次 evaluate 的不可变结果；未评估时为空 map。 */
+    /**
+     * 单位：无。最近一次 evaluate 的不可变结果；未评估时为空 map。关闭 runtime 不会清除最近结果。
+     *
+     * @return 最近一批已发布的结果映射，以有效链 ID 或 legacy diamond ID 为键；后续评估不会改写已取得的映射
+     */
     public Map<String, IkSolveResult> results() {
         return lastResults;
     }
@@ -294,7 +326,10 @@ public final class IkRuntime implements AutoCloseable {
      * per-role correction。frame 输入、求解 scratch、provider 实例与 Bone 不进入快照；
      * correction map 在尚无已提交解时为空，而 chainEnabled 始终覆盖该 rig 的全部链。
      *
-     * <p>关闭后的 runtime 明确拒绝快照，与其它实例入口一致。</p>
+     * <p>关闭后的 runtime 不能再生成快照。</p>
+     *
+     * @return 按原始目标 ID、有效链 ID 和驱动 role ID 索引的快照，独立于之后的输入和评估
+     * @throws IllegalStateException 如果 runtime 已关闭
      */
     public IkRuntimeSnapshot snapshot() {
         requireOpen();
@@ -319,9 +354,15 @@ public final class IkRuntime implements AutoCloseable {
     }
 
     /**
-     * 单位：无。单参数便捷入口：restore 必须把 re-evaluate 的 correction 写回宿主，因此要求
+     * 单位：无。双参数便捷入口：restore 必须把 re-evaluate 的 correction 写回宿主，因此要求
      * currentBasePose 同时实现 {@link IkPoseWriter}；只读输入请用三参数重载。所有 snapshot
      * 校验都在任何状态修改之前完成。
+     *
+     * @param snapshot 与当前 rig 的链、目标、能力和修正角色匹配的持久状态
+     * @param currentBasePose 提供本次基础姿态并接收修正的宿主，须同时实现 {@link IkPoseWriter}
+     * @return 恢复后在当前姿态上重新评估所得的状态与诊断
+     * @throws IllegalStateException 如果 runtime 已关闭
+     * @throws IllegalArgumentException 如果参数为 null、姿态不支持写入或快照与当前 rig 不兼容
      */
     public IkEvaluationResult restore(IkRuntimeSnapshot snapshot, IkPoseAccess currentBasePose) {
         requireOpen();
@@ -350,6 +391,13 @@ public final class IkRuntime implements AutoCloseable {
      * 成为已提交历史：evaluate 在当前 baseLocal/bind/frame 与硬限位上重新投影并重测残差；早退、
      * 无法投影或输出失败都会丢弃候选，只有成功输出的实际投影才刷新 snapshot 中的 per-role
      * correction。restore 返回这次 evaluate 的结果；即使结果为失败，已通过校验的目标意图仍然保留。</p>
+     *
+     * @param snapshot 验证后替换持久输入、启用状态和待投影历史修正的快照
+     * @param currentBasePose 本次重新评估使用的只读姿态访问器
+     * @param output 接收重新评估后修正的写入端，可以与姿态访问器不同
+     * @return 本次重新评估的状态与诊断，而非创建快照时的求解结果
+     * @throws IllegalStateException 如果 runtime 已关闭
+     * @throws IllegalArgumentException 如果任一参数为 null 或快照与当前 rig 不兼容
      */
     public IkEvaluationResult restore(IkRuntimeSnapshot snapshot, IkPoseAccess currentBasePose,
             IkPoseWriter output) {
@@ -446,6 +494,11 @@ public final class IkRuntime implements AutoCloseable {
     /**
      * 单参数便捷入口。设计中的 {@link IkPoseAccess} 是只读的，因此“读输入 + 写回输出”必须由同一
      * 宿主对象同时实现 {@link IkPoseWriter}；这里显式检查，不做隐式反射或向只读 destination 强写。
+     *
+     * @param pose 同时提供基础姿态并通过 {@link IkPoseWriter} 接收修正的宿主
+     * @return 本批求解状态、姿态处置和诊断
+     * @throws IllegalArgumentException 如果 pose 为 null 或未实现 {@link IkPoseWriter}
+     * @throws IllegalStateException 如果 pose 可写但 runtime 已关闭
      */
     public IkEvaluationResult evaluate(IkPoseAccess pose) {
         if (!(pose instanceof IkPoseWriter writer)) {
@@ -630,7 +683,12 @@ public final class IkRuntime implements AutoCloseable {
                 IkPoseDisposition.APPLIED_CANDIDATE,List.of()));
     }
 
-    /** Read-only enable query for constructor-owned host facades. */
+    /**
+     * Read-only enable query for constructor-owned host facades.
+     *
+     * @param id effective chain ID assigned at binding
+     * @return the recorded flag, or true for an unknown or null ID; this query remains available after close
+     */
     public boolean isChainEnabled(String id) { return enabled.getOrDefault(id,true); }
 
     private IkSolveResult evaluateChainInternal(ChainState state, IkPoseScratch working, IkPoseAccess pose,

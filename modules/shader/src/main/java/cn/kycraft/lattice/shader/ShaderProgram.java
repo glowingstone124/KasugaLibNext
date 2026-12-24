@@ -27,6 +27,20 @@ public record ShaderProgram(
         ShaderModule fragmentModule,
         ShaderParameterSchema parameterSchema
 ) {
+    /**
+     * Links the supplied modules and parameter schema. For a graphics pair, every fragment
+     * input must match a vertex output by name and type. Uniforms and samplers shared
+     * across stages must have equal declarations; each exposed parameter must match a
+     * non-array uniform of the expected type.
+     *
+     * @param id lowercase namespace and resource path separated by a colon
+     * @param kind fullscreen or custom graphics configuration
+     * @param vertexModule custom vertex module for graphics, or null for fullscreen
+     * @param fragmentModule fragment module used by either configuration
+     * @param parameterSchema runtime parameters exposed by the program
+     * @throws NullPointerException if the ID, kind, fragment module, or parameter schema is null
+     * @throws IllegalArgumentException if the ID, vertex-module choice, linked stage interface, shared resources, or exposed parameters are invalid
+     */
     public ShaderProgram {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(kind, "kind");
@@ -183,16 +197,27 @@ public record ShaderProgram(
         }
     }
 
-    /** Returns the namespace portion of this program's resource identifier. */
+    /**
+     * Returns the namespace portion of this program's resource identifier.
+     *
+     * @return resource namespace before the colon
+     */
     public String namespace() {
         return id.substring(0, id.indexOf(':'));
     }
 
-    /** Returns the path portion of this program's resource identifier. */
+    /**
+     * Returns the path portion of this program's resource identifier.
+     *
+     * @return resource path after the colon
+     */
     public String path() {
         return id.substring(id.indexOf(':') + 1);
     }
 
+    /**
+     * Selects whether the program supplies its vertex module or uses the built-in fullscreen stage.
+     */
     public enum Kind {
         /** Uses Minecraft's built-in fullscreen vertex stage and a custom fragment stage. */
         FULLSCREEN,

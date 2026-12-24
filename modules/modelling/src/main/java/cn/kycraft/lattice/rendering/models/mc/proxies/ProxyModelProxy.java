@@ -41,6 +41,17 @@ public final class ProxyModelProxy {
     private ProxyModelProxy() {
     }
 
+    /**
+     * Registers a block-entity proxy template in {@link BlockEntityProxyDefinitions}. At attachment
+     * time the current block supplies its composition through
+     * {@link ProxyModelBlock#createProxyComposition(ProxyModelBlockEntity)} if it is a proxy-model
+     * block; other blocks use {@link #defaultComposition}.
+     *
+     * @param type block-entity type whose instances will use the template
+     * @param id resource ID used to form the global block-entity proxy key
+     * @throws NullPointerException if either argument is null
+     * @throws IllegalStateException if this type or the resulting key is already registered
+     */
     public static void register(
             BlockEntityType<ProxyModelBlockEntity> type,
             ResourceLocation id
@@ -58,12 +69,33 @@ public final class ProxyModelProxy {
         return defaultComposition(element);
     }
 
+    /**
+     * Builds the default block-state-driven visual composition, with no controller, playback
+     * roots or custom playback command applier. The pose evaluator initially produces a clear
+     * state. Use {@link #builder} to supply the host's own playback or controller wiring.
+     *
+     * @param <T> concrete proxy-model block-entity type
+     * @param element host with its current level and block state
+     * @return the new composition for this host
+     * @throws NullPointerException if the element is null
+     * @throws IllegalStateException if the element has no level
+     */
     public static <T extends ProxyModelBlockEntity>
     ProxyComposition<T, ProxyModelInput, Void, Void, Void>
     defaultComposition(T element) {
         return builder(element).build();
     }
 
+    /**
+     * Starts configuring one host's visual stage and deferred pose target. The initial model
+     * group and placement are taken from the current block state; the host must already have a level.
+     *
+     * @param <T> concrete proxy-model block-entity type
+     * @param element host that supplies model selection, lighting and placement
+     * @return builder bound to this element
+     * @throws NullPointerException if the element is null
+     * @throws IllegalStateException if the element has no level
+     */
     public static <T extends ProxyModelBlockEntity> CompositionBuilder<T> builder(T element) {
         return new CompositionBuilder<>(element);
     }
@@ -113,6 +145,13 @@ public final class ProxyModelProxy {
         return transform.rotate(0f, -yaw, 0f, true);
     }
 
+    /**
+     * Wires one proxy-model host's logical scope to its retained visual stage. Configure the
+     * controller, playback roots and pose evaluator before building the host's composition.
+     * The stage and deferred target belong to this builder's host; separate hosts use separate builders.
+     *
+     * @param <T> concrete block-entity type supplying the model
+     */
     public static final class CompositionBuilder<T extends ProxyModelBlockEntity> {
         private final T element;
         private final DeferredModelPoseTarget poseTarget = new DeferredModelPoseTarget();
@@ -129,6 +168,14 @@ public final class ProxyModelProxy {
             this.visual = new Visual(element, poseTarget);
         }
 
+        /**
+         * Sets the controller port for observing block state. Each preparation updates the visual
+         * placement before forwarding the observation to this port. The initial port is a no-op.
+         *
+         * @param controllerPort controller and observation adapter for this host
+         * @return this builder
+         * @throws NullPointerException if the port is null
+         */
         public CompositionBuilder controller(
                 ProxyControllerPort<ProxyModelInput, Void> controllerPort
         ) {
@@ -136,27 +183,63 @@ public final class ProxyModelProxy {
             return this;
         }
 
-        /** Samples native model animation into the deferred pose target on each committed step. */
+        /**
+         * Sets the evaluator for the deferred model-pose target. Logical evaluation supplies a pose
+         * publication even when the model has not mounted; a null output clears the pose.
+         *
+         * @param evaluator function computing the pose from the logical step
+         * @return this builder
+         * @throws NullPointerException if the evaluator is null
+         */
         public CompositionBuilder poseEvaluator(TargetOutputEvaluator<PoseOutput> evaluator) {
             this.poseEvaluator = Objects.requireNonNull(evaluator, "evaluator");
             return this;
         }
 
+        /**
+         * Appends a playback root in registration order. The built composition snapshots the
+         * accumulated list for use when its scope is constructed.
+         *
+         * @param root playback root for the logical scope
+         * @return this builder
+         * @throws NullPointerException if the root is null
+         */
         public CompositionBuilder playbackRoot(ProxyPlaybackRoot root) {
             playbackRoots.add(Objects.requireNonNull(root, "root"));
             return this;
         }
 
+        /**
+         * Selects the factory used to apply playback commands in the logical scope. Leaving the
+         * factory unset retains the scope's default applier.
+         *
+         * @param factory playback command applier factory
+         * @return this builder
+         * @throws NullPointerException if the factory is null
+         */
         public CompositionBuilder commandApplier(PlaybackCommandApplierFactory factory) {
             this.commandApplierFactory = Objects.requireNonNull(factory, "factory");
             return this;
         }
 
-        /** Current model instance; null until the native model has mounted. */
+        /**
+         * Returns a live lookup of the first mounted part in visual-stage order. Query it when
+         * needed: mounts and group replacements can change the returned instance.
+         *
+         * @return supplier yielding the current primary model, or null while no part is mounted
+         */
         public Supplier<@Nullable ModelInstance> modelInstance() {
             return visual::instance;
         }
 
+        /**
+         * Builds the composition with one fixed logical step of {@code 1/20} second at most per
+         * advance. The block state becomes controller input; the rigid-part bindings precede the
+         * deferred pose binding. The composition retains the visual stage and snapshots its playback
+         * roots. Host writeback and the host-command port are no-ops.
+         *
+         * @return composition for this builder's block entity
+         */
         public ProxyComposition<T, ProxyModelInput, Void, Void, Void>
         build() {
             List<TargetBinding<?>> targets = new ArrayList<>(visual.targetBindings());

@@ -53,10 +53,32 @@ public final class ItemModelRenderer extends BlockEntityWithoutLevelRenderer {
 
     private final Map<Item, McModelHandle> handles = new IdentityHashMap<>();
 
+    /**
+     * Creates a renderer using the running Minecraft client's block-entity dispatcher and entity models.
+     * Call on the client render thread. For the instance used by all registered items, use
+     * {@link ItemModelRenderers#renderer()}; it creates this renderer lazily.
+     */
     public ItemModelRenderer() {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
     }
 
+    /**
+     * Draws the model bound to the item, not to the identity of the stack. An unmapped item,
+     * unavailable backend, or handle that cannot yet mount produces no draw. The handle is
+     * created on its first eligible draw and reused for stacks of that item; mounting is retried.
+     * The backend receives the item lighting and the supplied buffer when it is a
+     * {@link MultiBufferSource.BufferSource}. The display transform is scoped to this draw;
+     * the scheduler returns to the vanilla-renderer mode afterward.
+     *
+     * <p>This client uses a preview handle that omits world lights and particle emitters at creation.
+     *
+     * @param stack stack whose item selects the binding
+     * @param context display placement, including the GUI-only scale selection
+     * @param pose caller's placement stack; the pushed display transform is popped after rendering
+     * @param buffer caller's vertex consumer source
+     * @param light packed item light forwarded to the backend
+     * @param overlay packed item overlay forwarded to the backend
+     */
     @Override
     public void renderByItem(ItemStack stack, ItemDisplayContext context, PoseStack pose,
                              MultiBufferSource buffer, int light, int overlay) {

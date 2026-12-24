@@ -32,27 +32,57 @@ import java.util.*;
 
 import javax.annotation.Nullable;
 
+/**
+ * Owns train-level systems and indexes the physical carriages' store-owned managers. Use {@link
+ * #getOrCreateSystem(TrainDeviceSystemType)} for train registrations and {@link
+ * #carriage(TrainDeviceLocation)} for an addressed car.
+ */
 public class TrainDeviceManager {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 同一设备同一回调的异常日志间隔：窗口内的重复异常只记 debug，避免每 tick 刷屏。 */
+    /**
+     * Interval in milliseconds between detailed failure reports for the same device type and
+     * callback on this manager. Repeated failures within the interval are logged at debug level.
+     */
     public static final long FAILURE_LOG_INTERVAL_MILLIS = 60_000L;
 
+    /** Train NBT key holding the compound list of serialized device systems. */
     public static final String TAG_SYSTEMS = "TrainDeviceSystems";
+    /** Key within a system entry containing its registered namespaced type ID. */
     public static final String TAG_SYSTEM_TYPE = "Type";
+    /** Train NBT key for the format of the manager's system list. */
     public static final String TAG_FORMAT = "TrainDeviceSystemsFormat";
+    /** Manager-level format written alongside the device list, separate from each system's schema version. */
     public static final int CURRENT_FORMAT = 1;
 
     private final Train train;
     private Map<UUID, CarriageDeviceManager> byCarriage = Map.of();
     private List<CarriageDeviceManager> ordered = List.of();
 
-    /** The transport implementation belongs to the mod providing the physical connections. */
+    /**
+     * A train-level device may implement this hook to report which carriages share a control
+     * connection. Adjacent physical order alone is not proof of a connection.
+     */
     public interface TrainLines {
+        /**
+         * Reports a physical control path provided by this transport.
+         *
+         * @param a first carriage identity
+         * @param b second carriage identity
+         * @return true if the transport connects these cars for control
+         */
         boolean controlConnected(UUID a, UUID b);
     }
 
+    /**
+     * Checks equality against the current index, or asks installed train systems implementing
+     * TrainLines until one reports a connection.
+     *
+     * @param a first carriage identity
+     * @param b second carriage identity
+     * @return whether an identical indexed car or a reporting transport establishes connectivity
+     */
     public boolean controlConnected(UUID a, UUID b) {
         if (a.equals(b)) return findCarriage(a) != null;
         for (var system : systems.values())
@@ -60,18 +90,38 @@ public class TrainDeviceManager {
         return false;
     }
 
+    /**
+     * Returns the immutable ordered list of indexed physical carriage managers. A dirty consist or
+     * count change on an attached train first triggers remapping.
+     *
+     * @return indexed carriages in physical order
+     */
     public List<CarriageDeviceManager> carriages() {
         if (train != null && (consistDirty || ordered.size() != train.carriages.size()))
             remapConsistIfNeeded();
         return ordered;
     }
 
+    /**
+     * Looks up a physical carriage manager by stable identity after checking the current index.
+     *
+     * @param id physical carriage UUID
+     * @return indexed manager, or null if not indexed
+     */
     @Nullable
     public CarriageDeviceManager findCarriage(UUID id) {
         carriages();
         return byCarriage.get(id);
     }
 
+    /**
+     * Resolves a stable ID and checks the train, index and physical carriage against the supplied
+     * address.
+     *
+     * @param address route and local block position to validate
+     * @return the currently indexed carriage manager
+     * @throws IllegalArgumentException if the carriage is unknown or the train ID or index is stale
+     */
     public CarriageDeviceManager carriage(TrainDeviceLocation address) {
         var cds = findCarriage(address.carriageId());
         if (cds == null) throw new IllegalArgumentException("Unknown carriage");
@@ -79,7 +129,12 @@ public class TrainDeviceManager {
         return cds;
     }
 
-    /** Native body disappeared. Its stored state has already been handed to the native save. */
+    /**
+     * Suspends only the manager matching this exact Create carriage object, not its siblings or the
+     * entire train.
+     *
+     * @param carriage physical carriage whose native body disappeared
+     */
     public void suspendCarriage(Carriage carriage) {
         for (var cds : ordered) {
             if (cds.carriage() == carriage) cds.unbind(this);
@@ -126,11 +181,24 @@ public class TrainDeviceManager {
 
     private List<Runnable> pendingAxles;
 
+    /**
+     * Reports whether axle notifications are currently being captured during a motion update.
+     *
+     * @return true inside the active {@link #collectAxlePassages(Runnable)} collection scope
+     */
     public boolean isCollectingAxles() {
         return pendingAxles != null;
     }
 
-    /** A ghost shadow may roll its rail cursors back after a complete Create train tick. */
+    /**
+     * Runs the motion callback immediately and captures the axle-passage notifications it
+     * would deliver. A backend can run the returned callbacks in order after it commits motion,
+     * or discard them when it rolls back. A nested collection has its own list and restores
+     * the outer collection on return or failure.
+     *
+     * @param motion motion update that can call {@link #notifyAxlePassage(AxlePassageSensor, boolean)}
+     * @return the newly collected callbacks in encounter order, ready for the caller to execute
+     */
     public List<Runnable> collectAxlePassages(Runnable motion) {
         var previous = pendingAxles;
         pendingAxles = new ArrayList<>();
@@ -142,21 +210,33 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Delivers a crossing immediately, or appends a callback to the active motion collection.
+     *
+     * @param sensor wayside sensor to notify
+     * @param towardsPrimary traversal direction supplied to the sensor
+     */
     public void notifyAxlePassage(AxlePassageSensor sensor, boolean towardsPrimary) {
         if (pendingAxles == null) sensor.onAxlePassage(this, towardsPrimary);
         else pendingAxles.add(() -> sensor.onAxlePassage(this, towardsPrimary));
     }
 
+    /**
+     * Obtains the driving adapter for the current circuit. The adapter is cached until a
+     * subsequent manager read starts a new lifecycle.
+     *
+     * @return adapter backed by this manager's circuit
+     */
     public TrainDrivingControl drivingControl() {
         if (drivingControl == null) drivingControl = new TrainDrivingControl(circuit());
         return drivingControl;
     }
 
     /**
-     * Accesses the train's carriage-local circuit system, creating it on first use. If stored
-     * circuit data could not be read, the manager preserves it and returns a detached circuit.
+     * Returns the train view that routes addressed requests to local physical circuits; unreadable
+     * saved state instead selects an isolated fallback.
      *
-     * @return circuit to use for cab and protection monitor connections
+     * @return the train circuit facade, or the detached fallback
      */
     public cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem circuit() {
         var type = cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.TYPE;
@@ -175,10 +255,10 @@ public class TrainDeviceManager {
     }
 
     /**
-     * Accesses the train's acquisition and device bus system, creating it on first use. If stored
-     * acquisition data could not be read, the manager preserves it and returns an isolated system.
+     * Returns the train view of per-car acquisition; unreadable saved state instead selects an
+     * isolated fallback.
      *
-     * @return system to use for carriage-local providers and event endpoints
+     * @return the acquisition facade, or its isolated fallback
      */
     public cn.kycraft.lattice.create.content.train.security.TrainSecuritySystem security() {
         var type = cn.kycraft.lattice.create.content.train.security.TrainSecuritySystem.TYPE;
@@ -197,7 +277,13 @@ public class TrainDeviceManager {
     }
 
     /**
-     * Deterministic control barrier, shared by every backend before any speed/force integration.
+     * Reconciles the consist, then runs train inputs, car scans and inputs, acquisition dispatch, car
+     * and train monitors, and circuit resolution. All cars prepare actuation before any exchange; all
+     * exchanges precede commits, followed by actuator feedback. Reentrant, client and repeated
+     * completed tick calls are ignored.
+     *
+     * @param level current level, or null for detached evaluation
+     * @param tick control tick shared by these phases
      */
     public void prepareControl(Level level, long tick) {
         if (preparedControlTick == tick
@@ -239,6 +325,12 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Creates the registered context devices and records the available carriage-identity
+     * baseline for this train.
+     *
+     * @param train owning Create train, or null for a detached manager
+     */
     public TrainDeviceManager(Train train) {
         this.train = train;
         this.systems.putAll(TrainDeviceRegistry.createInitialContextDevices(this));
@@ -247,6 +339,12 @@ public class TrainDeviceManager {
 
     private boolean cachedCancelSlowdown = false;
 
+    /**
+     * Resolves an actor through its actual carriage entity rather than trusting a stale consist index.
+     *
+     * @param context actor movement context and local position
+     * @return manager and current address, or null if no currently indexed physical carriage matches
+     */
     public static Pair<TrainDeviceManager, TrainDeviceLocation> getManager(
             MovementContext context) {
         return context.contraption == null
@@ -254,6 +352,14 @@ public class TrainDeviceManager {
                 : getManager(context.contraption.entity, context.localPos);
     }
 
+    /**
+     * Uses the entity's actual Create carriage and its owning train. The indexed manager must still
+     * refer to that same physical object.
+     *
+     * @param contraption possibly moving carriage contraption
+     * @param position carriage-local block position
+     * @return manager and verified current address, or null when no active route matches
+     */
     public static Pair<TrainDeviceManager, TrainDeviceLocation> getManager(
             AbstractContraptionEntity contraption, BlockPos position) {
         if (!(contraption instanceof CarriageContraptionEntity entity)) return null;
@@ -268,11 +374,21 @@ public class TrainDeviceManager {
         return cds == null || cds.carriage() != car ? null : Pair.of(owner, cds.location(position));
     }
 
+    /**
+     * Obtains the manager attached to a Create train through {@link TrainDeviceProvider}.
+     *
+     * @param train owning train
+     * @return that train's device manager
+     */
     public static TrainDeviceManager getManager(Train train) {
         return ((TrainDeviceProvider) train).lattice$getDeviceManager();
     }
 
-    /** 列车级设备容器。用 {@link LinkedHashMap} 保证遍历顺序稳定（等于注册/读档顺序）， 便于复现问题，也让存档写出的条目顺序可预期。 */
+    /**
+     * Current systems keyed by registered type, iterated in insertion order. Use
+     * {@link #getOrCreateSystem(TrainDeviceSystemType)} for registry validation, cache refresh
+     * and sync initialization when adding a system.
+     */
     protected final HashMap<TrainDeviceSystemType<?>, TrainDeviceSystem> systems =
             new LinkedHashMap<>();
 
@@ -301,10 +417,13 @@ public class TrainDeviceManager {
     // ------------------------------------------------------------------
 
     /**
-     * 读档。构造期创建的上下文设备实例会被复用，存档里缺的条目按 {@code contextDevice} 补建。
+     * Restores the registered systems from train NBT, reusing eligible existing instances
+     * and filling missing context devices. Unknown entries and entries whose reader throws an
+     * exception are kept as copies of their original NBT compounds for the next save. When
+     * the system-list key is absent, only the configured context-device set is installed.
+     * This also resets control adapters and refreshes the consist baseline and slowdown cache.
      *
-     * <p>数据保全（review 口径）：认不出类型 / 未注册 / 读档失败的条目一律<b>原样保留</b>，
-     * 不用默认实例顶掉、不写回「能解析的那部分」。读档失败的条目在下次写档时原字节回写， 因此坏条目里的原始数据不会被这次读档吞掉。
+     * @param tag train tag containing the saved device list
      */
     public void read(CompoundTag tag) {
         drivingControl = null;
@@ -387,10 +506,15 @@ public class TrainDeviceManager {
      * 写档。<b>绝不静默丢条目</b>：
      *
      * <ul>
-     *   <li>读不懂 / 未注册的历史条目原样回写；
-     *   <li>设备写失败时沿用最近的完整条目；首次写失败只跳过该设备，本实例下次保存会重试；
-     *   <li>绕过注册校验放入的设备同样隔离，并记录错误，以免影响其他设备。
+     * <li>读不懂 / 未注册的历史条目原样回写；
+     * <li>设备写失败时沿用最近的完整条目；首次写失败只跳过该设备，本实例下次保存会重试；
+     * <li>绕过注册校验放入的设备同样隔离，并记录错误，以免影响其他设备。
      * </ul>
+     * <p>Writes registered train systems and previously preserved entries. On an attached train the
+     * live circuit and acquisition facades are skipped: physical carriage stores own their state. A
+     * failed write uses the last complete entry if one exists.
+     *
+     * @param tag destination train NBT
      */
     public void write(CompoundTag tag) {
         ListTag systemList = new ListTag();
@@ -443,6 +567,13 @@ public class TrainDeviceManager {
     // tick / 信号等回调：全部经 safeInvoke，异常不外抛
     // ------------------------------------------------------------------
 
+    /**
+     * Ticks indexed carriages first on a non-client level, then dispatches the train-system hooks in
+     * the current map order. Each physical manager suppresses duplicate regular ticks for its last
+     * game time.
+     *
+     * @param level level supplied to the update
+     */
     public void tick(Level level) {
         if (level != null && !level.isClientSide) for (var cds : carriages()) cds.tick(level);
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
@@ -452,6 +583,13 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Returns the first device speed override in manager iteration order. Active circuit
+     * control takes precedence over these callbacks; an exception in an individual callback
+     * is treated as no override.
+     *
+     * @return Create train speed in blocks per tick, or empty to keep the existing speed
+     */
     public Optional<Double> beforeSpeed() {
         var circuit =
                 getSystem(cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.TYPE);
@@ -467,6 +605,11 @@ public class TrainDeviceManager {
         return Optional.empty();
     }
 
+    /**
+     * Forwards the current train speed to each device as supplied by Create.
+     *
+     * @param speed signed Create speed in blocks per tick
+     */
     public void notifySpeed(double speed) {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
@@ -475,6 +618,14 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Offers a front traversal observation to devices and stops at the first one that
+     * handles it. Otherwise the Create signal listener can process the observation.
+     *
+     * @param distance traversal distance supplied by the front listener
+     * @param pair encountered edge point and its track-node pair
+     * @return true when a device handled the observation
+     */
     public boolean notifySignalFront(
             Double distance, Pair<TrackEdgePoint, Couple<TrackNode>> pair) {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
@@ -492,6 +643,15 @@ public class TrainDeviceManager {
         return false;
     }
 
+    /**
+     * Offers a rear traversal observation to devices and stops at the first one that
+     * handles it. The return value is the manager's handled flag, rather than the return value
+     * of Create's rear listener.
+     *
+     * @param distance traversal distance supplied by the rear listener
+     * @param pair encountered edge point and its track-node pair
+     * @return true when a device handled the observation
+     */
     public boolean notifySignalBack(Double distance, Pair<TrackEdgePoint, Couple<TrackNode>> pair) {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
@@ -511,6 +671,13 @@ public class TrainDeviceManager {
     // 设备查询 / 创建
     // ------------------------------------------------------------------
 
+    /**
+     * Looks up the currently attached instance without creating a device.
+     *
+     * @param type device type, or null
+     * @param <T> device system type
+     * @return attached instance, or null when absent
+     */
     @SuppressWarnings("unchecked")
     @Nullable
     public <T extends TrainDeviceSystem> T getSystem(TrainDeviceSystemType<T> type) {
@@ -521,7 +688,17 @@ public class TrainDeviceManager {
         return system == null ? null : (T) system;
     }
 
-    /** 取或创建设备。<b>未注册的类型直接抛异常</b>（fail fast），把故障暴露在调用点的栈上， 而不是等到存档写入时才 NPE。 */
+    /**
+     * Returns the existing system or creates one for a registered type. A newly created
+     * sync-enabled system is marked dirty and the cached slowdown decision is refreshed.
+     *
+     * @param type device type whose instance is required
+     * @param <T> device system type
+     * @return the attached system
+     * @throws NullPointerException if the type is null
+     * @throws IllegalStateException if creation would use an unregistered or mismatched type,
+     *         or replace a preserved unreadable entry
+     */
     @SuppressWarnings("unchecked")
     public <T extends TrainDeviceSystem> T getOrCreateSystem(TrainDeviceSystemType<T> type) {
         Objects.requireNonNull(type, "type");
@@ -553,10 +730,19 @@ public class TrainDeviceManager {
         return system;
     }
 
+    /**
+     * Reads the most recently computed slowdown decision without invoking any devices.
+     *
+     * @return whether a device requested cancellation on the last cache update
+     */
     public boolean cancelSlowdown() {
         return cachedCancelSlowdown;
     }
 
+    /**
+     * Recomputes the slowdown decision by OR-ing the current devices' requests.
+     * A device callback exception contributes false for that device.
+     */
     public void updateCache() {
         cachedCancelSlowdown = false;
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
@@ -567,6 +753,11 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Forwards the distance from the current Create navigation update to each system.
+     *
+     * @param distance navigation update's distance, in blocks
+     */
     public void notifyDistance(double distance) {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
@@ -575,10 +766,22 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Returns the owning train.
+     *
+     * @return Create train supplied at construction, or null for a detached manager
+     */
     public Train getTrain() {
         return train;
     }
 
+    /**
+     * Notifies indexed physical carriage systems before train-level systems. The native Create
+     * disassembly path calls this after successful disassembly; suspending a carrier is different.
+     *
+     * @param assemblyDirection assembly direction supplied by the caller
+     * @param pos disassembly position supplied by the caller
+     */
     public void notifyDisassemble(Direction assemblyDirection, BlockPos pos) {
         for (var cds : carriages()) cds.disassemble(assemblyDirection, pos);
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
@@ -591,6 +794,7 @@ public class TrainDeviceManager {
         }
     }
 
+    /** Notifies the attached devices after Create collects initially occupied signal blocks. */
     public void notifySignalCollection() {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
@@ -599,6 +803,12 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Reconciles the consist on a non-null server level and then invokes the early-tick
+     * callback on attached systems.
+     *
+     * @param level level for the early update, or null for a detached callback pass
+     */
     public void earlyTick(Level level) {
         // 编组重映射只在下一次 tick 开头生效，绝不在 setTrain / read 等世界事件里改状态。
         if (level != null && !level.isClientSide) {
@@ -611,6 +821,11 @@ public class TrainDeviceManager {
         }
     }
 
+    /**
+     * Forwards a custom track-segment update to the current devices.
+     *
+     * @param segmentType namespaced identifier of the updated segment type
+     */
     public void onSegmentUpdated(ResourceLocation segmentType) {
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
@@ -624,7 +839,12 @@ public class TrainDeviceManager {
     // 状态同步（I-02）
     // ------------------------------------------------------------------
 
-    /** 设备调用 {@link TrainDeviceSystem#markSyncDirty()} 后落到这里：只置脏，不发包。 */
+    /**
+     * Marks a typed, sync-enabled system for later synchronization. The mark does not send
+     * a packet immediately.
+     *
+     * @param system system whose published state changed; null is ignored
+     */
     public void markSyncDirty(TrainDeviceSystem system) {
         if (system == null || !system.isSyncEnabled()) {
             return;
@@ -636,7 +856,11 @@ public class TrainDeviceManager {
         TrainDeviceSyncManager.get().markDirty(this, TrainDeviceRegistry.getKey(type));
     }
 
-    /** 是否有任何设备声明了同步；没有时同步通道整个跳过（零开销）。 */
+    /**
+     * Checks the live systems for one that opts into device synchronization.
+     *
+     * @return whether at least one current system enables synchronization
+     */
     public boolean hasSyncSystems() {
         for (TrainDeviceSystem system : this.systems.values()) {
             if (system.isSyncEnabled()) {
@@ -646,7 +870,12 @@ public class TrainDeviceManager {
         return false;
     }
 
-    /** 只读视图，供同步管理器按注册 id 序列化。 */
+    /**
+     * Exposes the current system table for read-only iteration; later attachments and
+     * reloads are visible through the same view.
+     *
+     * @return unmodifiable live map of device types to their attached instances
+     */
     public Map<TrainDeviceSystemType<?>, TrainDeviceSystem> systemsView() {
         return Collections.unmodifiableMap(this.systems);
     }
@@ -655,27 +884,39 @@ public class TrainDeviceManager {
     // 编组变化（I-05）
     // ------------------------------------------------------------------
 
-    /** 世界事件（setTrain / addTrain / removeTrain / relocate）里只置位，不动状态。 */
+    /**
+     * Marks the consist for reindexing and invalidates the last prepared control tick. The next
+     * operation that reconciles the consist observes the change.
+     */
     public void markConsistDirty() {
         this.consistDirty = true;
         preparedControlTick = Long.MIN_VALUE;
     }
 
-    /** 上一轮已知的编组，供诊断与单测。 */
+    /**
+     * Returns the most recent reliable ordered carriage identities captured by this
+     * manager.
+     *
+     * @return immutable baseline in carriage order, or an empty list when none is available
+     */
     public List<UUID> getBaselineCarriageIds() {
         return baselineCarriageIds == null ? List.of() : baselineCarriageIds;
     }
 
-    /** 编组是否与基线一致；不一致时的重映射动作推到下一 tick 开头。 */
+    /**
+     * Reads the outstanding change-notification flag. Reading it does not compare
+     * the train's current carriage list to its baseline.
+     *
+     * @return whether {@link #markConsistDirty()} has marked the consist since reconciliation or reset
+     */
     public boolean isConsistDirty() {
         return consistDirty;
     }
 
     /**
-     * 编组重映射：幂等。序列与基线一致时什么都不做，因此重复读档、多维度 tick 都不会重复触发。
-     *
-     * <p>身份不完整（缺 {@code LatticeCarriageId}）或身份重复时不猜、不合成 UUID：直接放弃这一轮
-     * 重映射，设备状态原样保留（既不清空、也不按错误映射重排），只记一条 error。
+     * Reconciles the physical carriage index without guessing missing or duplicate UUIDs. Foreign
+     * trains cannot reclaim moved cars: their obsolete index is released. Reliable identity changes
+     * are sent to train-system observers with a mapping when a previous baseline exists.
      */
     public void remapConsistIfNeeded() {
         if (train == null) {

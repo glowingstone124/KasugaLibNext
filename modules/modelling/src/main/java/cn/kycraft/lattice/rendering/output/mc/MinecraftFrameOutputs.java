@@ -16,6 +16,9 @@ import java.util.function.Consumer;
 
 /** Final, post-GUI Minecraft output. No world target substitution or camera mutation. */
 public final class MinecraftFrameOutputs {
+    /**
+     * View id for the player's final post-GUI composition.
+     */
     public static final String MAIN_VIEW = "minecraft:main";
     private static final FramebufferScope.Restorer RESTORER = (read, draw, viewport) -> {
         GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
@@ -30,30 +33,61 @@ public final class MinecraftFrameOutputs {
 
     static FramebufferScope.Restorer restorer() { return RESTORER; }
 
-    /** Saves the current framebuffer bindings and viewport for a scoped Minecraft draw. */
+    /**
+     * Saves read/draw framebuffer bindings and viewport for a scoped operation on the render
+     * thread. Close the returned scope to restore the saved state through Minecraft.
+     * @return the closeable framebuffer-state scope
+     */
     public static FramebufferScope preserveFramebuffer() {
         RenderSystem.assertOnRenderThread();
         return new FramebufferScope(RESTORER);
     }
 
+    /**
+     * Checks for at least one open, receiving subscription to a view on the render thread.
+     * @param viewId producer id, including {@link #MAIN_VIEW}
+     * @return true if that view currently has an active consumer
+     */
     public static boolean hasOutputs(String viewId) {
         RenderSystem.assertOnRenderThread();
         return ROUTER.hasOutputs(viewId);
     }
 
+    /**
+     * Subscribes to the player's completed, post-GUI frame.
+     * @param mode presentation behavior for this consumer
+     * @param consumer synchronous render-thread listener borrowing the shared read-only texture
+     * @return the subscription to suspend or close
+     */
     public static FrameOutputRouter<FrameTexture>.Registration open(FrameOutputMode mode,
                                                                     Consumer<OutputFrame<FrameTexture>> consumer) {
         return open(MAIN_VIEW, mode, consumer);
     }
 
-    /** Subscribe to a completed view, including a registered MinecraftWorldViews camera. */
+    /**
+     * Subscribes to a completed named view. The first actual captured frame allocates storage;
+     * receiving consumers of the same view share its read-only frame.
+     * @param viewId nonblank view id used by the producer
+     * @param mode presentation behavior for this consumer
+     * @param consumer synchronous render-thread frame listener
+     * @return the subscription to suspend or close
+     * @throws IllegalArgumentException if the view id is null or blank
+     */
     public static FrameOutputRouter<FrameTexture>.Registration open(String viewId, FrameOutputMode mode,
                                                                     Consumer<OutputFrame<FrameTexture>> consumer) {
         RenderSystem.assertOnRenderThread();
         return ROUTER.register(viewId, mode, consumer);
     }
 
-    /** Entry for camera/custom producers after their view has reached final composition. */
+    /**
+     * Publishes a final composition on the render thread, restoring framebuffer bindings and the
+     * viewport when the scoped operation exits. Delivery failures are logged and retained in the result.
+     * @param viewId id of the completed view
+     * @param width output width in framebuffer pixels
+     * @param height output height in framebuffer pixels
+     * @param blitter draws the composed image into the currently bound destination
+     * @return delivery count, screen-presentation decision and collected failures
+     */
     public static FrameOutputRouter.Delivery publish(String viewId, int width, int height, FrameBlitter blitter) {
         RenderSystem.assertOnRenderThread();
         FrameOutputRouter.Delivery delivery;
@@ -66,7 +100,14 @@ public final class MinecraftFrameOutputs {
         return delivery;
     }
 
-    /** Mixin entry: preserve the ordinary presentation when no exclusive output succeeds. */
+    /**
+     * Presents the player's final image. Without a receiving subscription it draws straight to
+     * screen; otherwise it publishes first, then draws to screen unless an active exclusive delivery
+     * suppressed ordinary presentation.
+     * @param width presentation width in framebuffer pixels
+     * @param height presentation height in framebuffer pixels
+     * @param blitter draws the final composition for capture or ordinary presentation
+     */
     public static void presentMain(int width, int height, FrameBlitter blitter) {
         if (!ROUTER.hasOutputs(MAIN_VIEW)) {
             blitter.draw(width, height);
@@ -75,7 +116,10 @@ public final class MinecraftFrameOutputs {
         if (!publish(MAIN_VIEW, width, height, blitter).suppressScreen()) blitter.draw(width, height);
     }
 
-    /** Called before Minecraft tears down its render resources and window/context. */
+    /**
+     * Closes the shared frame router on the render thread before Minecraft releases its display
+     * resources. Cleanup exceptions are reported through the logger.
+     */
     public static void shutdown() {
         RenderSystem.assertOnRenderThread();
         try { ROUTER.close(); }

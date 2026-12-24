@@ -8,6 +8,11 @@ public final class ModelRenderScheduling {
 
     private ModelRenderScheduling() {}
 
+    /**
+     * Returns the shared scheduling domain used by the model pipeline and the Minecraft compatibility
+     * facade. Changes through either entry point affect the same model-instance identities.
+     * @return shared model scheduler
+     */
     public static RenderScheduler<ModelInstance> scheduler() {
         return SCHEDULER;
     }

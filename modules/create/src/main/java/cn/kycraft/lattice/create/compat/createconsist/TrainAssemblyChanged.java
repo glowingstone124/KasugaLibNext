@@ -25,6 +25,19 @@ public record TrainAssemblyChanged(
         List<UUID> movedIn
 ) {
 
+    /**
+     * 保存调用方已经算好的映射。四个列表复制为只读快照；两个索引数组分别复制。
+     * 需要从车厢 UUID 计算映射时使用 {@link #of(UUID, List, List)}。
+     *
+     * @param trainId 此次变化所属列车的标识
+     * @param before 变更前的车厢顺序；传入 {@code null} 视为空列表
+     * @param after 变更后的车厢顺序；传入 {@code null} 视为空列表
+     * @param oldToNewIndex 各旧索引对应的新索引，由调用方计算
+     * @param newToOldIndex 各新索引对应的旧索引，由调用方计算
+     * @param movedOut 离开的车厢；传入 {@code null} 视为空列表
+     * @param movedIn 新加入的车厢；传入 {@code null} 视为空列表
+     * @throws NullPointerException 任一数组为 {@code null} 或列表含 {@code null} 元素时
+     */
     public TrainAssemblyChanged {
         before = before == null ? List.of() : List.copyOf(before);
         after = after == null ? List.of() : List.copyOf(after);
@@ -34,11 +47,21 @@ public record TrainAssemblyChanged(
         movedIn = movedIn == null ? List.of() : List.copyOf(movedIn);
     }
 
+    /**
+     * 按旧顺序读取映射，更改返回数组不会改变这次编组记录。
+     *
+     * @return 从旧索引查新索引的数组副本；由工厂生成时，离开的车厢对应 {@code -1}
+     */
     @Override
     public int[] oldToNewIndex() {
         return oldToNewIndex.clone();
     }
 
+    /**
+     * 按新顺序读取映射，更改返回数组不会改变这次编组记录。
+     *
+     * @return 从新索引查旧索引的数组副本；由工厂生成时，新加入的车厢对应 {@code -1}
+     */
     @Override
     public int[] newToOldIndex() {
         return newToOldIndex.clone();
@@ -50,6 +73,12 @@ public record TrainAssemblyChanged(
      * <p>身份必须完整且唯一：有 {@code null}（车厢没有身份）或重复 UUID 时直接抛异常 —— 这类输入
      * 无法得到确定的映射，硬算只会把两节车厢的状态串到一起。调用方应当在构造之前就按「身份未知」
      * 放弃重映射（见 {@code TrainDeviceManager#remapConsistIfNeeded()}）。</p>
+     *
+     * @param trainId 要记录的列车标识
+     * @param before 旧车厢顺序；{@code null} 视为空列表
+     * @param after 新车厢顺序；{@code null} 视为空列表
+     * @return 双向索引、按旧顺序列出的离开车厢，以及按新顺序列出的加入车厢
+     * @throws IllegalArgumentException 某一侧含空标识或同一个 UUID 重复出现时
      */
     public static TrainAssemblyChanged of(UUID trainId, List<UUID> before, List<UUID> after) {
         List<UUID> safeBefore = before == null ? List.of() : before;
@@ -104,7 +133,10 @@ public record TrainAssemblyChanged(
         return new TrainAssemblyChanged(trainId, safeBefore, safeAfter, oldToNew, newToOld, movedOut, movedIn);
     }
 
-    /** 编组完全没变（含「从未初始化 → 仍是空」的情况）。 */
+    /**
+     * 比较变化前后的车厢顺序。
+     * @return 车厢标识与顺序均一致时为 {@code true}，也包括两个空列表
+     */
     public boolean isNoop() {
         return before.equals(after);
     }

@@ -49,6 +49,11 @@ public class Pair<K, V> {
         return isFirst ? first : second;
     }
 
+    /**
+     * Compares the two slots in order using {@link Objects#equals(Object, Object)}.
+     * @param object value to compare with this pair
+     * @return true for the same concrete pair class with equal first and second elements
+     */
     @Override
     public boolean equals(Object object) {
         if (this == object) return true;
@@ -57,6 +62,10 @@ public class Pair<K, V> {
         return Objects.equals(first, pair.first) && Objects.equals(second, pair.second);
     }
 
+    /**
+     * Computes a hash from the current first and second elements in that order.
+     * @return the result of hashing both slots together
+     */
     @Override
     public int hashCode() {
         return Objects.hash(first, second);

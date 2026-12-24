@@ -75,6 +75,16 @@ public class SkeletonInstance implements AutoCloseable {
      */
     public record PoseDrive(float frequencyHz, float dampingRatio, float maximumForce,
                             float maximumTorque, float weight) {
+        /**
+         * Creates a bounded drive. A zero force, torque, frequency or weight is accepted.
+         *
+         * @param frequencyHz drive frequency in hertz
+         * @param dampingRatio non-negative damping ratio
+         * @param maximumForce upper limit on the linear force
+         * @param maximumTorque upper limit on the angular torque
+         * @param weight drive blend in the inclusive range zero to one
+         * @throws IllegalArgumentException if any value is negative or non-finite, or if the weight exceeds one
+         */
         public PoseDrive {
             for (float value : new float[]{frequencyHz, dampingRatio, maximumForce, maximumTorque, weight}) {
                 if (!Float.isFinite(value) || value < 0f) {
@@ -177,15 +187,56 @@ public class SkeletonInstance implements AutoCloseable {
     private boolean lastFullUpdate;
     private long version;
 
+    /**
+     * Creates and initially evaluates a pose using the skeleton's mounted IK rig and
+     * {@linkplain IkSolverRegistry#defaults() the default solver registry}.
+     *
+     * @param instance owning model instance
+     * @param skeleton skeleton whose bone layout and mounted rig are used
+     * @param transform parent transform of the root bone, retained by reference;
+     *                  {@code null} creates an identity transform
+     * @param data optional per-instance data, retained by reference
+     * @throws IllegalArgumentException if the mounted rig requires an algorithm outside the default registry
+     */
     public SkeletonInstance(ModelInstance instance, Skeleton skeleton, @Nullable Transform transform, @Nullable SkeletonInstanceData data) {
         this(instance,skeleton,transform,data,skeleton.getIkRig(),IkSolverRegistry.defaults());
     }
 
+    /**
+     * Creates and initially evaluates a pose using the skeleton's mounted IK rig and
+     * a caller-supplied solver registry.
+     *
+     * @param instance owning model instance
+     * @param skeleton skeleton whose bone layout and mounted rig are used
+     * @param transform parent transform of the root bone, retained by reference;
+     *                  {@code null} creates an identity transform
+     * @param data optional per-instance data, retained by reference
+     * @param solvers registry providing the algorithms selected by the mounted rig
+     * @throws IllegalArgumentException if the mounted rig requires an algorithm outside the registry
+     */
     public SkeletonInstance(ModelInstance instance, Skeleton skeleton, @Nullable Transform transform,
             @Nullable SkeletonInstanceData data, IkSolverRegistry solvers) {
         this(instance,skeleton,transform,data,skeleton.getIkRig(),solvers);
     }
 
+    /**
+     * Creates and initially evaluates a pose, using the mounted rig when present or the supplied
+     * rig otherwise. Use {@link Skeleton#addIkRig(BoundIkRig)} to combine rigs before creating
+     * instances. The instance captures the selected binding, creates its own solver runtime
+     * when a rig is selected, and releases that runtime through {@link #close()}.
+     *
+     * @param instance owning model instance
+     * @param skeleton skeleton whose bone layout and mounted rig are used
+     * @param transform parent transform of the root bone, retained by reference;
+     *                  {@code null} creates an identity transform
+     * @param data optional per-instance data, retained by reference
+     * @param rig optional rig bound to this skeleton; when a rig is already mounted, pass that exact
+     *            binding or {@code null} to use it
+     * @param solvers registry providing the algorithms selected by the effective rig
+     * @throws IllegalArgumentException if both rigs are present and are different objects, or an
+     *         algorithm required by the selected rig is absent from the registry
+     * @see IkRuntime#create(BoundIkRig, IkSolverRegistry)
+     */
     public SkeletonInstance(ModelInstance instance, Skeleton skeleton, @Nullable Transform transform,
             @Nullable SkeletonInstanceData data, @Nullable BoundIkRig rig, IkSolverRegistry solvers) {
         this.modelInstance = instance;
@@ -222,18 +273,29 @@ public class SkeletonInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Returns the ragdoll currently attached to this skeleton. An attached adapter is retained
+     * when animation resumes; use {@link #getMotionState()} to distinguish that from active physics.
+     *
+     * @return the attached adapter, or {@code null} before attachment or after detachment
+     */
     @Nullable
     public SkeletonRagdoll getRelaxation() { return relaxation; }
 
-    /** Returns the current motion policy. */
+    /**
+     * Returns the current motion policy.
+     *
+     * @return animated when the adapter is absent or disabled, driven for a positive active drive weight, otherwise relaxed
+     */
     public MotionState getMotionState() {
         if (relaxation == null || !relaxation.enabled()) return MotionState.ANIMATED;
         return poseDrive != null && poseDrive.weight() > 0f ? MotionState.DRIVEN : MotionState.RELAXED;
     }
 
     /**
-     * Releases animation tracking and starts standalone physics relaxation with the default profile.
-     * Native joint, contact, and bone constraints remain active.
+     * Releases the pose drive and enables physics relaxation. The first attachment uses the
+     * default profile in a standalone world; an existing adapter retains its scene and profile.
+     * Native joint, contact and bone constraints remain active.
      *
      * @return the active ragdoll, or {@code null} when the physics backend is unavailable
      */
@@ -243,7 +305,8 @@ public class SkeletonInstance implements AutoCloseable {
     }
 
     /**
-     * Starts standalone physics relaxation with an explicit profile.
+     * Enables physics relaxation with the requested profile. An existing adapter's scene is
+     * retained when switching profiles; the first attachment uses a standalone world.
      *
      * @param profile physics profile to apply
      * @return the active ragdoll, or {@code null} when the physics backend is unavailable
@@ -313,6 +376,10 @@ public class SkeletonInstance implements AutoCloseable {
         if (relaxation != null) relaxation.setEnabled(false);
     }
 
+    /**
+     * Detaches and closes the current ragdoll, clears the pose drive and invalidates the prepared
+     * frame. To keep the adapter available for reuse, call {@link #resumeAnimation()} instead.
+     */
     public void detachRelaxation() {
         modelInstance.invalidatePreparedFrame();
         poseDrive = null;
@@ -321,7 +388,13 @@ public class SkeletonInstance implements AutoCloseable {
         if (previous != null) previous.close();
     }
 
-    /** Adapter attachment hook, including legacy direct construction. Only one physical state may own a rig. */
+    /**
+     * Adapter attachment hook, including legacy direct construction. Only one physical state may own a rig.
+     *
+     * @param adapter ragdoll registering its attachment
+     * @throws NullPointerException if the adapter is null and no adapter is currently attached
+     * @throws IllegalStateException if a different adapter is already attached
+     */
     public void attachRelaxation(SkeletonRagdoll adapter) {
         if (relaxation != null && relaxation != adapter) {
             throw new IllegalStateException("skeleton already has a relaxation adapter");
@@ -329,6 +402,13 @@ public class SkeletonInstance implements AutoCloseable {
         relaxation = Objects.requireNonNull(adapter, "adapter");
     }
 
+    /**
+     * Releases the skeleton's reference when the supplied adapter is the one currently attached.
+     * The adapter owns its own close operation; this hook clears the pose drive and invalidates
+     * the prepared frame on a match.
+     *
+     * @param adapter adapter releasing its attachment
+     */
     public void releaseRelaxation(SkeletonRagdoll adapter) {
         if (relaxation == adapter) {
             modelInstance.invalidatePreparedFrame();
@@ -354,16 +434,36 @@ public class SkeletonInstance implements AutoCloseable {
         if (relaxation != null && relaxation.enabled()) relaxation.captureAnimationTarget();
     }
 
+    /**
+     * Checks whether the pose target captured by {@link #evaluatePoseTarget()} can be reused.
+     *
+     * @return true when a target has been evaluated, its mutation epoch is still current and
+     *         no updated morph bones are waiting to be consumed
+     */
     public boolean hasCurrentPoseTarget() {
         return poseTargetReady && poseTargetEpoch == mutationEpoch && !isMorphUpdated();
     }
 
+    /**
+     * Post-multiplies the destination by the bone's cached morph transform, when present.
+     * Leaves the destination unchanged when the cache has no transform for this bone.
+     *
+     * @param original bone used as the morph-cache key
+     * @param dest caller-owned transform to compose in place
+     */
     public void getMorphTransform(Bone original, Transform dest) {
         Transform t = modelInstance.getMorph().getCachedTransform(original);
         if (t == null) return;
         dest.mul(t);
     }
 
+    /**
+     * Evaluates the hierarchy from its current pose inputs and solves the mounted IK rig, if any.
+     * The resulting pose advances the version observed by {@link #forEachChangedBone(long, Consumer)}.
+     * Use {@link #updateTransformAfterPhysics()} for physics writeback with the existing IK corrections.
+     *
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public void updateTransform() {
         updateTransform(true);
     }
@@ -409,11 +509,22 @@ public class SkeletonInstance implements AutoCloseable {
         version++;
     }
 
+    /**
+     * Checks for pending pose work and raises the update flag when the morph has changed.
+     *
+     * @return true when the flag was already set or updated morph bones were found
+     */
     public boolean checkShouldUpdate() {
         this.shouldUpdate = shouldUpdate || isMorphUpdated();
         return this.shouldUpdate;
     }
 
+    /**
+     * Sets the flag consumed by {@link #tick()}. Requesting an update marks the full hierarchy
+     * dirty and advances the mutation epoch. Clearing the flag leaves the tracked edits intact.
+     *
+     * @param shouldUpdate true to request a full evaluation, false to clear the tick flag
+     */
     public void setShouldUpdate(boolean shouldUpdate) {
         this.shouldUpdate = shouldUpdate;
         if (shouldUpdate) {
@@ -432,11 +543,25 @@ public class SkeletonInstance implements AutoCloseable {
         return transforms.computeIfAbsent(bone, ignored -> new Transform());
     }
 
-    /** Assign a local by value so changing one bone cannot mutate another bone's authored pose. */
+    /**
+     * Assign a local by value so changing one bone cannot mutate another bone's authored pose.
+     *
+     * @param boneName key in this skeleton's bone map
+     * @param transform local adjustment to copy, or {@code null} to remove it
+     * @return true if the bone was found and marked dirty
+     */
     public boolean transform(String boneName, Transform transform) {
         return transform(skeleton.getBoneMap().get(boneName), transform);
     }
 
+    /**
+     * Replaces a registered bone's authored local adjustment by value and marks it dirty.
+     * Passing {@code null} removes that adjustment, leaving the other pose inputs in effect.
+     *
+     * @param bone bone registered with this skeleton
+     * @param transform local adjustment to copy, or {@code null} to remove it
+     * @return true for a registered bone, including when no prior adjustment was present
+     */
     public boolean transform(Bone bone, Transform transform) {
         if (!isRegistered(bone)) return false;
         if (transform == null) transforms.remove(bone);
@@ -445,6 +570,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Post-multiplies the named bone's authored local adjustment by the supplied transform.
+     *
+     * @param boneName key in this skeleton's bone map
+     * @param transform right-hand local transform
+     * @return true if the bone was found and marked dirty
+     */
     public boolean mulTransform(String boneName, Transform transform) {
         Bone bone = skeleton.getBoneMap().get(boneName);
         if (bone == null) return false;
@@ -453,6 +585,14 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Post-multiplies a registered bone's authored local adjustment, starting at identity
+     * when the bone has no adjustment yet.
+     *
+     * @param bone bone registered with this skeleton
+     * @param transform right-hand local transform
+     * @return true if the bone was registered and marked dirty
+     */
     public boolean mulTransform(Bone bone, Transform transform) {
         if (!isRegistered(bone)) return false;
         localTransform(bone).mul(transform);
@@ -460,6 +600,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Translates the named bone along the axes of its current authored local adjustment.
+     *
+     * @param boneName key in this skeleton's bone map
+     * @param offset displacement in those local axes
+     * @return true if the bone was found and marked dirty
+     */
     public boolean offset(String boneName, Vector3f offset) {
         Bone bone = skeleton.getBoneMap().get(boneName);
         if (bone == null) return false;
@@ -468,6 +615,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Composes a translation into the registered bone's authored local adjustment.
+     *
+     * @param bone bone registered with this skeleton
+     * @param offset displacement in the adjustment's local axes
+     * @return true if the bone was registered and marked dirty
+     */
     public boolean offset(Bone bone, Vector3f offset) {
         if (!isRegistered(bone)) return false;
         localTransform(bone).translate(offset);
@@ -475,6 +629,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Post-multiplies the named bone's local adjustment by a rotation.
+     *
+     * @param boneName key in this skeleton's bone map
+     * @param rotation local rotation to append
+     * @return true if the bone was found and marked dirty
+     */
     public boolean rotate(String boneName, Quaternionf rotation) {
         Bone bone = skeleton.getBoneMap().get(boneName);
         if (bone == null) return false;
@@ -483,6 +644,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Post-multiplies the registered bone's local adjustment by a rotation.
+     *
+     * @param bone bone registered with this skeleton
+     * @param rotation local rotation to append
+     * @return true if the bone was registered and marked dirty
+     */
     public boolean rotate(Bone bone, Quaternionf rotation) {
         if (!isRegistered(bone)) return false;
         localTransform(bone).mul(rotation);
@@ -490,6 +658,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Appends a per-axis scale to the named bone's local adjustment.
+     *
+     * @param boneName key in this skeleton's bone map
+     * @param scale local X, Y and Z scale factors
+     * @return true if the bone was found and marked dirty
+     */
     public boolean scale(String boneName, Vector3f scale) {
         Bone bone = skeleton.getBoneMap().get(boneName);
         if (bone == null) return false;
@@ -498,6 +673,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Appends a per-axis scale to the registered bone's local adjustment.
+     *
+     * @param bone bone registered with this skeleton
+     * @param scale local X, Y and Z scale factors
+     * @return true if the bone was registered and marked dirty
+     */
     public boolean scale(Bone bone, Vector3f scale) {
         if (!isRegistered(bone)) return false;
         localTransform(bone).scale(scale.x(), scale.y(), scale.z());
@@ -505,6 +687,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Removes the named bone's authored local adjustment and schedules a pose refresh.
+     *
+     * @param boneName key in this skeleton's bone map
+     * @return true when the bone exists, including when its adjustment was already absent
+     */
     public boolean reset(String boneName) {
         Bone bone = skeleton.getBoneMap().get(boneName);
         if (bone == null) return false;
@@ -513,6 +701,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Removes the registered bone's authored local adjustment and marks it dirty.
+     *
+     * @param bone bone registered with this skeleton
+     * @return true when the bone is registered, including when its adjustment was already absent
+     */
     public boolean reset(Bone bone) {
         if (!isRegistered(bone)) return false;
         transforms.remove(bone);
@@ -520,6 +714,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Removes all authored per-bone local adjustments while preserving the root and other pose
+     * inputs. Existing adjustments cause a full hierarchy refresh to be scheduled.
+     *
+     * @return true if at least one authored adjustment was removed
+     */
     public boolean resetAll() {
         if (transforms.isEmpty()) return false;
         transforms.clear();
@@ -527,7 +727,11 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
-    /** Replaces the skeleton root transform. */
+    /**
+     * Replaces the skeleton root transform.
+     *
+     * @param transform parent transform of the root, retained by reference
+     */
     public void transformRoot(@NonNull Transform transform) {
         this.transform = transform;
         requestFullUpdate();
@@ -574,6 +778,9 @@ public class SkeletonInstance implements AutoCloseable {
     /**
      * Changes the high-precision anchor while preserving the root's world
      * position. Used when several models join one shared physics scene.
+     *
+     * @param origin new finite world-space anchor in blocks
+     * @throws IllegalArgumentException if a component of the new anchor is not finite
      */
     public void rebaseFloatingOrigin(@NonNull Vector3dc origin) {
         if (!Double.isFinite(origin.x()) || !Double.isFinite(origin.y()) || !Double.isFinite(origin.z())) {
@@ -593,17 +800,30 @@ public class SkeletonInstance implements AutoCloseable {
         updateTransform();
     }
 
-    /** Returns a defensive copy of the high-precision world anchor. */
+    /**
+     * Returns a defensive copy of the high-precision world anchor.
+     *
+     * @return a new vector containing the world anchor
+     */
     public Vector3d getWorldOrigin() {
         return getWorldOrigin(new Vector3d());
     }
 
-    /** Copies the high-precision world anchor into caller-owned storage. */
+    /**
+     * Copies the high-precision world anchor into caller-owned storage.
+     *
+     * @param destination caller-owned vector to fill
+     * @return the supplied destination
+     */
     public Vector3d getWorldOrigin(Vector3d destination) {
         return destination.set(worldOrigin);
     }
 
-    /** Exact world-space position of the skeleton root. */
+    /**
+     * Exact world-space position of the skeleton root.
+     *
+     * @return a new vector containing the local root translation plus the active world anchor
+     */
     public Vector3d getWorldRootPosition() {
         Vector3f local = transform.getPosition();
         return new Vector3d(floatingOriginEnabled ? worldOrigin : new Vector3d())
@@ -614,6 +834,8 @@ public class SkeletonInstance implements AutoCloseable {
      * Returns the root transform using the legacy world-space translation.
      * Rotation and scale are unchanged; callers that require exact translation
      * should pair this with {@link #getWorldRootPosition()}.
+     *
+     * @return a copy with the world-space position stored in its float translation
      */
     public Transform getWorldTransform() {
         Vector3d position = getWorldRootPosition();
@@ -621,7 +843,11 @@ public class SkeletonInstance implements AutoCloseable {
                 (float) position.x, (float) position.y, (float) position.z));
     }
 
-    /** Replaces the root using a world-space translation. */
+    /**
+     * Replaces the root using a world-space translation.
+     *
+     * @param worldTransform transform to copy, with a world-space translation
+     */
     public void transformRootWorld(@NonNull Transform worldTransform) {
         Transform local = worldTransform.copy();
         if (floatingOriginEnabled) {
@@ -634,7 +860,12 @@ public class SkeletonInstance implements AutoCloseable {
         transformRoot(local);
     }
 
-    /** Changes only the root's exact world-space position. */
+    /**
+     * Changes only the root's exact world-space position.
+     *
+     * @param position finite world-space position in blocks
+     * @throws IllegalArgumentException if any coordinate is not finite
+     */
     public void setWorldRootPosition(@NonNull Vector3dc position) {
         if (!Double.isFinite(position.x()) || !Double.isFinite(position.y()) || !Double.isFinite(position.z())) {
             throw new IllegalArgumentException("root position must be finite");
@@ -671,31 +902,61 @@ public class SkeletonInstance implements AutoCloseable {
         return new Vector3d(worldOrigin).add(local.x, local.y, local.z);
     }
 
+    /**
+     * Post-multiplies the current root transform and schedules a full pose update.
+     *
+     * @param transform right-hand transform in the current root space
+     */
     public void mulTransformRoot(@NonNull Transform transform) {
         this.transform.mul(transform);
         requestFullUpdate();
     }
 
+    /**
+     * Translates the root along its current local axes and schedules a full pose update.
+     *
+     * @param offset displacement in root-local coordinates
+     */
     public void offsetRoot(@NonNull Vector3f offset) {
         this.transform.translate(offset);
         requestFullUpdate();
     }
 
+    /**
+     * Appends a root-local rotation and schedules a full pose update.
+     *
+     * @param rotation rotation to compose on the right of the root transform
+     */
     public void rotateRoot(@NonNull Quaternionf rotation) {
         this.transform.mul(rotation);
         requestFullUpdate();
     }
 
+    /**
+     * Scales the root along its local axes and schedules a full pose update.
+     *
+     * @param scale local X, Y and Z scale factors
+     */
     public void scaleRoot(@NonNull Vector3f scale) {
         this.transform.scale(scale.x(), scale.y(), scale.z());
         requestFullUpdate();
     }
 
+    /**
+     * Replaces the local root transform with identity and requests a full update. When floating
+     * origin is enabled, the world anchor stays in place.
+     */
     public void resetRoot() {
         this.transform = new Transform();
         requestFullUpdate();
     }
 
+    /**
+     * Evaluates the pose when its update flag is set. Call {@link #checkShouldUpdate()} first
+     * when morph changes also need to raise that flag.
+     *
+     * @throws IllegalStateException if an evaluation is due and the instance or its mounted IK runtime is closed
+     */
     public void tick() {
         if (shouldUpdate) {
             updateTransform();
@@ -703,6 +964,12 @@ public class SkeletonInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Checks the bind-pose shortcut used by CPU skinning.
+     *
+     * @return true when the authored local adjustment map is empty, the root transform is identity
+     *         and any mounted IK runtime has only identity corrections
+     */
     public boolean isBindPose() {
         // The CPU bridge skips skinning for a bind pose. New IK can deform an otherwise idle instance.
         return transforms.isEmpty() && transform.isIdentity()
@@ -710,8 +977,9 @@ public class SkeletonInstance implements AutoCloseable {
     }
 
     /**
-     * Sets or clears the explicit visibility override for a named bone. The current pose may still
-     * temporarily override this setting.
+     * Sets the explicit visibility override for a named bone. The current pose takes precedence
+     * while it has its own visibility setting. Use {@link #clearBoneVisibility(String)} to
+     * release the explicit override.
      *
      * @param name bone name
      * @param visible whether the bone should be visible when the pose does not override visibility
@@ -724,7 +992,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
-    /** Restores the authored visibility when the bone is outside the current pose. */
+    /**
+     * Restores the authored visibility when the bone is outside the current pose.
+     *
+     * @param name key in the bone map
+     * @return true if an explicit visibility setting was removed
+     */
     public boolean clearBoneVisibility(String name) {
         Bone bone = skeleton.getBoneMap().get(name);
         if (bone == null || !boneVisibility.containsKey(bone)) return false;
@@ -732,7 +1005,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
-    /** Applies or releases the visibility channel owned by the current pose. */
+    /**
+     * Applies or releases the visibility channel owned by the current pose.
+     *
+     * @param name key in the bone map
+     * @param visible pose override, or {@code null} to release the pose channel
+     */
     public void setPoseBoneVisibility(String name, @Nullable Boolean visible) {
         Bone bone = skeleton.getBoneMap().get(name);
         if (bone != null) updateBoneVisibility(poseBoneVisibility, bone, visible);
@@ -750,7 +1028,12 @@ public class SkeletonInstance implements AutoCloseable {
         return posed != null ? posed : boneVisibility.getOrDefault(bone, bone.isVisible());
     }
 
-    /** Returns effective visibility, including the bone's ancestors. */
+    /**
+     * Returns effective visibility, including the bone's ancestors.
+     *
+     * @param name key in the bone map
+     * @return true if the bone exists and it and all ancestors are visible
+     */
     public boolean isBoneVisible(String name) {
         Bone bone = skeleton.getBoneMap().get(name);
         return bone != null && isBoneVisible(bone);
@@ -763,7 +1046,11 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
-    /** The visible faces for this instance, returned as a shared read-only array. */
+    /**
+     * The visible faces for this instance, returned as a shared read-only array.
+     *
+     * @return the current shared array of visible meshes, to be treated as read-only
+     */
     public Mesh[] getRenderMeshes() {
         if (boneVisibility.isEmpty() && poseBoneVisibility.isEmpty()) {
             return modelInstance.getModel().getRenderMeshes();
@@ -778,6 +1065,14 @@ public class SkeletonInstance implements AutoCloseable {
         return renderMeshes;
     }
 
+    /**
+     * Overrides the enabled state of a bound IK chain and schedules a full pose evaluation.
+     *
+     * @param boneName effective chain ID, historically the controller bone name
+     * @param enabled whether the chain participates in evaluation
+     * @return true when the mounted runtime recognizes the chain
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setIkEnabled(String boneName, boolean enabled) {
         requireIkOpen();
         if (ikRuntime == null || !ikRuntime.setChainEnabled(boneName, enabled)) return false;
@@ -786,7 +1081,13 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
-    /** Drop an explicit IK switch so the chain returns to its default enabled state. */
+    /**
+     * Drop an explicit IK switch so the chain returns to its default enabled state.
+     *
+     * @param name effective chain ID
+     * @return true if this instance held an explicit switch for that ID
+     * @throws IllegalStateException if this instance is closed
+     */
     public boolean clearIkEnabled(String name) {
         requireIkOpen();
         if (ikEnabled.remove(name) == null) return false;
@@ -795,6 +1096,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Re-enables the chains switched through this instance and clears their explicit switches.
+     * Other pose inputs and target overrides are retained.
+     *
+     * @throws IllegalStateException if this instance is closed
+     */
     public void resetIkEnabled() {
         requireIkOpen();
         if (ikEnabled.isEmpty()) return;
@@ -803,7 +1110,11 @@ public class SkeletonInstance implements AutoCloseable {
         requestFullUpdate();
     }
 
-    /** Copies persistent named pose inputs to another rig; missing bones/chains are ignored. */
+    /**
+     * Copies persistent named pose inputs to another rig; missing bones/chains are ignored.
+     *
+     * @param target destination instance receiving the matching named inputs
+     */
     public void copyPoseInputsTo(SkeletonInstance target) {
         Objects.requireNonNull(target);
         transforms.forEach((bone, local) -> target.transform(bone.getName(), local.copy()));
@@ -824,6 +1135,8 @@ public class SkeletonInstance implements AutoCloseable {
     /**
      * Carries code-owned visibility across a rebind by bone name. Explicit destination overrides
      * take precedence, and pose-owned visibility is refreshed by the next sample.
+     *
+     * @param target destination instance receiving only previously unset explicit overrides
      */
     public void copyMissingBoneVisibilityTo(SkeletonInstance target) {
         copyBoneVisibilityTo(Objects.requireNonNull(target, "target"), false);
@@ -838,11 +1151,28 @@ public class SkeletonInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads the enabled switch for the given ID. A name without an explicit switch defaults
+     * to enabled, so this lookup also returns true for an unknown chain.
+     *
+     * @param boneName effective chain ID to query
+     * @return the stored switch, or true when there is none
+     */
     public boolean isIkEnabled(String boneName) {
         return ikRuntime == null ? ikEnabled.getOrDefault(boneName,true) : ikRuntime.isChainEnabled(boneName);
     }
 
-    /** Sets a persistent world-space target for a named IK chain. */
+    /**
+     * Sets a persistent world-space target for a named IK chain.
+     *
+     * @param controllerBone effective chain ID
+     * @param worldTarget finite world-space position, copied when the chain accepts the target
+     * @param weight fraction of the target displacement to apply, from zero to one
+     * @return true if the bound chain accepts the target
+     * @throws IllegalArgumentException for a recognized chain if the position is non-finite or the weight is outside the finite range [0, 1]
+     * @throws NullPointerException for a recognized chain if the position is null
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setIkTarget(String controllerBone, Vector3f worldTarget, float weight) {
         requireIkOpen();
         if (!hasIkChain(controllerBone)) return false;
@@ -853,6 +1183,14 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Clears persistent position and pose overrides for the ID, both as a chain override and
+     * as a shared target. Frame-scoped overrides keep their own lifetime.
+     *
+     * @param controllerBone effective chain ID or shared target ID to clear
+     * @return true if at least one persistent override was removed
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean clearIkTarget(String controllerBone) {
         requireIkOpen();
         boolean removed = ikTargets.remove(controllerBone) != null;
@@ -862,6 +1200,12 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Clears persistent chain overrides and shared target inputs. Use
+     * {@link #clearFrameIkTargets()} to clear inputs scoped to the current frame.
+     *
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public void clearIkTargets() {
         requireIkOpen();
         if (ikRuntime != null) {
@@ -873,7 +1217,17 @@ public class SkeletonInstance implements AutoCloseable {
         requestFullUpdate();
     }
 
-    /** Sets an IK target valid only for the current pose-pipeline evaluation. */
+    /**
+     * Sets an IK target valid only for the current pose-pipeline evaluation.
+     *
+     * @param controllerBone effective chain ID
+     * @param worldTarget finite world-space position, copied when the chain accepts the target
+     * @param weight fraction of the target displacement to apply, from zero to one
+     * @return true if the bound chain accepts the target
+     * @throws IllegalArgumentException for a recognized chain if the position is non-finite or the weight is outside the finite range [0, 1]
+     * @throws NullPointerException for a recognized chain if the position is null
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setFrameIkTarget(String controllerBone, Vector3f worldTarget, float weight) {
         requireIkOpen();
         if (!hasIkChain(controllerBone)) return false;
@@ -893,17 +1247,57 @@ public class SkeletonInstance implements AutoCloseable {
         requestFullUpdate();
     }
 
-    /** Diagnostics distinguish an unreachable/limited target from a satisfied solve. */
+    /**
+     * Diagnostics distinguish an unreachable/limited target from a satisfied solve.
+     *
+     * @return read-only legacy results, updated in place after solves
+     * @deprecated Use {@link #ikResults()} for the current chain diagnostics.
+     */
     @Deprecated
     public Map<String, CalikoIkSolver.SolveResult> ikSolveResults() { return ikSolver.results(); }
 
+    /**
+     * Returns the compatibility facade for reading position-based solve diagnostics.
+     *
+     * @return facade backed by this instance's legacy results
+     * @deprecated Use {@link #ikResults()} for the current chain diagnostics.
+     */
     @Deprecated
     public CalikoIkSolver getIkSolver() { return ikSolver; }
 
-    /** Constructor-owned runtime; external callers mutate inputs and let the host evaluate its IK stage. */
+    /**
+     * Constructor-owned runtime; external callers mutate inputs and let the host evaluate its IK stage.
+     *
+     * @return the runtime owned by this instance, or {@code null} when no rig is mounted
+     */
     public IkRuntime ikRuntime() { return ikRuntime; }
+    /**
+     * Returns the last IK evaluation's diagnostics, keyed by effective chain ID.
+     *
+     * @return an immutable result map, empty before the first evaluation or without a mounted rig
+     */
     public Map<String,IkSolveResult> ikResults() { return ikRuntimeResults(); }
+    /**
+     * Sets persistent solve-space pose input through {@link #setIkTarget(String, IkTargetInput)}.
+     * A chain ID takes precedence over a shared target ID of the same name.
+     *
+     * @param id effective chain ID or declared target ID
+     * @param input position/orientation with the active task components and weights
+     * @return true if the rig recognizes the ID and supports the requested input
+     * @throws IllegalArgumentException if a recognized ID receives null input or no enabled component with positive weight
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setIkTargetPose(String id, IkTargetInput input) { return setIkTarget(id,input); }
+    /**
+     * Sets solve-space pose input for the current frame, using the same routing as
+     * {@link #setFrameIkTarget(String, IkTargetInput)}. The next pose-evaluation setup clears it.
+     *
+     * @param id effective chain ID or declared target ID
+     * @param input position/orientation with the active task components and weights
+     * @return true if the rig recognizes the ID and supports the requested input
+     * @throws IllegalArgumentException if a recognized ID receives null input or no enabled component with positive weight
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setFrameIkTargetPose(String id, IkTargetInput input) { return setFrameIkTarget(id,input); }
 
     private void publishLegacySolveResults() {
@@ -921,12 +1315,24 @@ public class SkeletonInstance implements AutoCloseable {
         });
     }
 
-    /** New rig diagnostics, keyed by effective chain ID; legacy result signatures stay unchanged. */
+    /**
+     * New rig diagnostics, keyed by effective chain ID; legacy result signatures stay unchanged.
+     *
+     * @return immutable results of the most recent evaluation, or an empty map before a solve or without a rig
+     */
     public Map<String, IkSolveResult> ikRuntimeResults() {
         return ikRuntime == null ? Map.of() : ikRuntime.results();
     }
 
-    /** Position/orientation input in the current solve space, using a target ID or effective chain ID. */
+    /**
+     * Position/orientation input in the current solve space, using a target ID or effective chain ID.
+     *
+     * @param id effective chain ID or declared target ID; a matching chain takes precedence
+     * @param input position/orientation with the active task components and weights
+     * @return true if the rig recognizes the ID and supports the input
+     * @throws IllegalArgumentException if a recognized ID receives null input or no enabled component with positive weight
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setIkTarget(String id, IkTargetInput input) {
         requireIkOpen();
         if (ikRuntime == null) return false;
@@ -935,7 +1341,15 @@ public class SkeletonInstance implements AutoCloseable {
         return accepted;
     }
 
-    /** Frame input has the same coordinates and is cleared by beginPoseEvaluation. */
+    /**
+     * Frame input has the same coordinates and is cleared by beginPoseEvaluation.
+     *
+     * @param id effective chain ID or declared target ID; a matching chain takes precedence
+     * @param input position/orientation with the active task components and weights
+     * @return true if the rig recognizes the ID and supports the input
+     * @throws IllegalArgumentException if a recognized ID receives null input or no enabled component with positive weight
+     * @throws IllegalStateException if this instance or its mounted IK runtime is closed
+     */
     public boolean setFrameIkTarget(String id, IkTargetInput input) {
         requireIkOpen();
         if (ikRuntime == null) return false;
@@ -1188,6 +1602,9 @@ public class SkeletonInstance implements AutoCloseable {
      * transform is deformed by the weighted bind-to-current deltas of its
      * bound bones. Returns {@code null} when no anchor of that name exists or
      * none of its bones have been evaluated yet.
+     * @param anchorName exact authored anchor name
+     * @return a new world-space transform, or {@code null} if the name is unknown or none
+     *         of the bound bones has both a bind transform and an evaluated pose
      */
     @Nullable
     public Transform anchorTransform(String anchorName) {
@@ -1200,7 +1617,13 @@ public class SkeletonInstance implements AutoCloseable {
         return new Transform().set(blended);
     }
 
-    /** Evaluated anchor relative to a double world origin, suitable for camera-relative rendering. */
+    /**
+     * Evaluated anchor relative to a double world origin, suitable for camera-relative rendering.
+     * @param anchorName exact authored anchor name
+     * @param origin finite world-space point to use as the translation origin
+     * @return a new origin-relative transform with the evaluated orientation and scale, or
+     *         {@code null} if the name is unknown or none of the bound bones is ready
+     */
     @Nullable
     public Transform anchorTransformRelative(String anchorName, Vector3d origin) {
         Objects.requireNonNull(origin, "origin");
@@ -1248,7 +1671,11 @@ public class SkeletonInstance implements AutoCloseable {
         return blended;
     }
 
-    /** Applies a complete set of physics-produced local bone transforms. */
+    /**
+     * Applies a complete set of physics-produced local bone transforms.
+     *
+     * @param pose replacement per-bone locals; transforms for known bones are copied
+     */
     public void applyPhysicsTransforms(Map<Bone, Transform> pose) {
         physicsTransforms.clear();
         pose.forEach((bone, value) -> {
@@ -1343,6 +1770,11 @@ public class SkeletonInstance implements AutoCloseable {
         mutationEpoch++;
     }
 
+    /**
+     * Checks the morph's pending bone-change set without consuming it.
+     *
+     * @return true when the most recent morph updates still contain bones to propagate
+     */
     public boolean isMorphUpdated() {
         return !modelInstance.getMorph().getLastUpdatedBones().isEmpty();
     }
@@ -1350,6 +1782,9 @@ public class SkeletonInstance implements AutoCloseable {
     /**
      * Visit the evaluated bones needed to bring one consumer up to date, including descendants.
      * This synchronous visitor avoids copying a snapshot. Do not mutate the pose from the callback.
+     *
+     * @param previousVersion pose version last consumed by the visitor
+     * @param visitor receives each affected bone, or all bones after a full or missed update
      */
     public void forEachChangedBone(long previousVersion, Consumer<Bone> visitor) {
         if (previousVersion == version) return;
@@ -1361,7 +1796,11 @@ public class SkeletonInstance implements AutoCloseable {
         for (Bone bone : skeleton.getBones()) visitor.accept(bone);
     }
 
-    /** A retained snapshot stays valid across later ticks. */
+    /**
+     * A retained snapshot stays valid across later ticks.
+     *
+     * @return the last partial update's affected bones, or an empty set for a full update
+     */
     public Set<Bone> getLastDirtyBones() {
         if (lastDirtyBones == null) lastDirtyBones = Set.copyOf(affectedBones);
         return lastDirtyBones;
@@ -1397,6 +1836,14 @@ public class SkeletonInstance implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Replaces the destination's contents with one context per vertex binding influence,
+     * in binding order. Contexts borrow bind and pose transforms; copy the transforms before
+     * retaining a snapshot across evaluations.
+     *
+     * @param contexts mutable destination list, cleared even for an unweighted vertex
+     * @param vertex vertex whose binding refers to bones of this skeleton
+     */
     public void collectBoneContexts(List<BoneContext> contexts, Vertex vertex) {
         contexts.clear();
         for (Pair<Bone, Float> weight : vertex.getBinding().getWeights()) {
@@ -1411,11 +1858,25 @@ public class SkeletonInstance implements AutoCloseable {
         }
     }
 
-    /** Compatibility overload for bridge callers. */
+    /**
+     * Compatibility overload for bridge callers.
+     *
+     * @param model model whose vertex bindings use this skeleton
+     * @param bridge bridge supplying the per-vertex binding functions
+     * @return newly built map from input vertices to skinning results
+     */
     public HashMap<Vertex, Vertex> getVertexTransforms(Model model, Bridge<?> bridge) {
         return getVertexTransforms(model, (ModelGeometryAdapter) bridge);
     }
 
+    /**
+     * Skins the model's vertices with the functions selected by the geometry adapter. Each
+     * function receives the vertex and its bone contexts; vertices without a function are omitted.
+     *
+     * @param model model whose vertex bindings use this skeleton
+     * @param adapter selects the skinning function for each vertex
+     * @return a new map from each input vertex with a selected function to that function's result
+     */
     public HashMap<Vertex, Vertex> getVertexTransforms(Model model, ModelGeometryAdapter adapter) {
         HashMap<Vertex, Vertex> vertexTransforms = new HashMap<>();
         List<BoneContext> contexts = new ArrayList<>();

@@ -4,9 +4,9 @@ import cn.kycraft.lattice.scripting.ScriptEngine;
 import cn.kycraft.lattice.scripting.ScriptEngineType;
 
 /**
- * Installs the FSM global APIs ("Animator" + "AnimatorBuilder") onto a {@link ScriptEngineType.Builder}.
- * Call this from your engine-type builder (e.g. the Javet engine) so every created engine registers
- * the globals via {@code ScriptEngineType.create}.
+ * Installs the engine-aware {@code Animator} and {@code AnimatorBuilder} globals on a script engine
+ * type. Hosts that offer automatic advancement also register {@link FsmAutoTickModule#FACTORY} in their
+ * built-in module registry.
  */
 public final class FsmApiRegistration {
 

@@ -10,16 +10,31 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.animation.scope;
  */
 public interface AnimationTarget<O> extends AutoCloseable {
 
+    /**
+     * Identifies the slot this endpoint owns within its scope. A {@link TargetRegistry}
+     * uses the channel and address together to register the endpoint and route its publications.
+     *
+     * @return stable, non-null reference for this endpoint
+     */
     AnimationTargetRef ref();
 
-    /** Receives the output state for one committed logical revision. */
+    /**
+     * Receives the output state for one committed logical revision. A {@link TargetRegistry}
+     * records the publication for sampling after this call returns successfully.
+     *
+     * @param publication active output or clear state addressed to this endpoint
+     */
     void publish(TargetPublication<O> publication);
 
     /**
-     * Writes this target's slot for one render frame.
+     * Samples a locally held publication into this target's slot for one render frame.
+     * The default leaves the slot unchanged.
      *
-     * <p>The model-level render entry point owns invocation order. A target may only read its
-     * latest publication and must not advance logical time or submit playback commands.
+     * <p>The model-level render entry point owns invocation order. Sampling must not advance
+     * logical time or submit playback commands. A {@link TargetRegistry} invokes
+     * {@link #sample(TargetPublication, RenderSampleContext)} with the selected publication.
+     *
+     * @param context frame token, interpolation fraction and frame-only inputs
      */
     default void sample(RenderSampleContext context) {
     }
@@ -27,9 +42,12 @@ public interface AnimationTarget<O> extends AutoCloseable {
     /**
      * Writes this target from one completed publication batch.
      *
-     * <p>All targets in a batch receive the same immutable revision even if a newer logical step is
-     * being evaluated concurrently. Implementations that need result interpolation can override this
-     * method and use the supplied publication directly.
+     * <p>A render pass uses one completed batch even if a newer logical step is being evaluated.
+     * If a target's latest evaluation or publication failed, its entry can retain an earlier
+     * revision than another target's. Use the supplied publication for interpolation or clearing.
+     *
+     * @param publication this target's accepted result from the captured batch
+     * @param context frame token, interpolation fraction and frame-only inputs
      */
     void sample(TargetPublication<O> publication, RenderSampleContext context);
 

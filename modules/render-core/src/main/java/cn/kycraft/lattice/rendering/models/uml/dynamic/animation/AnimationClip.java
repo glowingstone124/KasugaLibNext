@@ -57,13 +57,32 @@ public record AnimationClip(
         List<VisibilityTrack> boneVisibility
 ) {
 
-    /** Creates a clip with no cameras, variables, formula transforms or visibility tracks. */
+    /**
+     * Creates a clip with no cameras, variables, formula transforms or visibility tracks.
+     *
+     * @param id identifier used to reference this clip
+     * @param durationSeconds clip duration in seconds
+     * @param bones bone transform tracks retained in the supplied list
+     * @param morphs morph value tracks retained in the supplied list
+     * @param frames material-frame tracks retained in the supplied list
+     */
     public AnimationClip(Id id, float durationSeconds, List<BoneTrack> bones, List<MorphTrack> morphs,
                          List<FrameTrack> frames) {
         this(id, durationSeconds, bones, morphs, frames, List.of(), List.of(), List.of(), List.of());
     }
 
-    /** Creates a clip without variables, formula transforms or visibility tracks. */
+    /**
+     * Creates a clip without variables, formula transforms or visibility tracks.
+     *
+     * @param id identifier used to reference this clip
+     * @param durationSeconds duration in seconds; named camera tracks validate this value and their last key against it
+     * @param bones bone transform tracks retained in the supplied list
+     * @param morphs morph value tracks retained in the supplied list
+     * @param frames material-frame tracks retained in the supplied list
+     * @param cameras distinct named camera targets, copied in the supplied order
+     * @throws NullPointerException if cameras or any camera entry is null, or any camera is validated with a null clip ID
+     * @throws IllegalArgumentException if a camera target repeats or a camera clip fails channel, duration or keyframe validation
+     */
     public AnimationClip(Id id, float durationSeconds, List<BoneTrack> bones, List<MorphTrack> morphs,
                          List<FrameTrack> frames, List<CameraTrack> cameras) {
         this(id, durationSeconds, bones, morphs, frames, cameras, List.of(), List.of(), List.of());
@@ -91,9 +110,18 @@ public record AnimationClip(
      * Constructs a clip and checks named targets. Pass stable lists for bone, morph and material
      * tracks if the clip will be shared as animation data.
      *
+     * @param id identifier used to reference this clip
+     * @param durationSeconds duration in seconds; named camera tracks validate this value and their last key against it
+     * @param bones bone transform tracks retained in the supplied list
+     * @param morphs morph value tracks retained in the supplied list
+     * @param frames material-frame tracks retained in the supplied list
+     * @param cameras distinct named camera targets, copied in the supplied order
+     * @param variables declared variables, copied in evaluation order with distinct names
+     * @param formulaTransforms formula transforms, copied in order with distinct targets
+     * @param boneVisibility stepwise visibility tracks, copied in order with one entry per target bone
      * @throws IllegalArgumentException for duplicate camera, formula or visibility names or
-     *         targets, or invalid camera track data
-     * @throws NullPointerException if a copied list or one of its entries is null
+     * targets, or invalid camera track data
+     * @throws NullPointerException if a copied list or one of its entries is null, or cameras are supplied with a null clip ID
      */
     public AnimationClip {
         cameras = List.copyOf(cameras);
@@ -165,6 +193,8 @@ public record AnimationClip(
         /**
          * Copies the channel list; clip-level timing validation occurs when the clip is built.
          *
+         * @param camera nonblank logical camera name
+         * @param tracks channel tracks copied in supplied order
          * @throws NullPointerException if the name, list, or a track is null
          * @throws IllegalArgumentException if the camera name is blank
          */
@@ -212,6 +242,10 @@ public record AnimationClip(
 
         /**
          * Creates a key, replacing null easing with linear easing.
+         *
+         * @param time clip-local time in seconds
+         * @param transform local transform at this key
+         * @param easing easing for the segment leaving this key, or null to use linear easing
          */
         public Keyframe {
             easing = easing != null ? easing : Easing.linear();
@@ -237,6 +271,8 @@ public record AnimationClip(
         /**
          * Copies the keys and validates that their times are finite, non-negative and strictly increasing.
          *
+         * @param bone nonblank name of the affected bone
+         * @param keyframes nonempty list copied in strictly increasing order of supplied times; each time is finite and nonnegative
          * @throws NullPointerException if the bone name, list, or a key is null
          * @throws IllegalArgumentException if the name is blank, the list is empty, or the times are invalid
          */
@@ -317,6 +353,10 @@ public record AnimationClip(
 
         /**
          * Creates a key, replacing null easing with linear easing.
+         *
+         * @param time clip-local time in seconds
+         * @param value scalar morph value at this key
+         * @param easing outgoing easing, or null for linear interpolation
          */
         public MorphKeyframe {
             easing = easing != null ? easing : Easing.linear();
@@ -377,7 +417,15 @@ public record AnimationClip(
      */
     public record FormulaVariable(String name, String expression) {
 
-        /** Validates that both fields are present. */
+        /**
+         * Declares an expression for later evaluation. Names consist of dot-separated segments starting
+         * with a lowercase letter. Segment bodies allow lowercase letters and digits 1 through 9,
+         * with single underscores between nonempty groups. The {@code query.} prefix names inputs.
+         *
+         * @param name the variable to define, for example {@code wheel_1.angle}
+         * @param expression nonblank expression source, retained for the animation evaluator
+         * @throws IllegalArgumentException if the name violates these rules, begins with {@code query.}, or the expression is null or blank
+         */
         public FormulaVariable {
             if (name == null || name.isBlank()) {
                 throw new IllegalArgumentException("Formula variable name must not be blank");
@@ -416,7 +464,13 @@ public record AnimationClip(
         /** An all-axis identity expression vector. */
         public static final FormulaVector EMPTY = new FormulaVector("", "", "");
 
-        /** Normalizes missing fields to blank expressions. */
+        /**
+         * Normalizes missing fields to blank expressions.
+         *
+         * @param x X expression; null is stored as an empty string
+         * @param y Y expression; null is stored as an empty string
+         * @param z Z expression; null is stored as an empty string
+         */
         public FormulaVector {
             x = x == null ? "" : x;
             y = y == null ? "" : y;
@@ -443,7 +497,13 @@ public record AnimationClip(
      */
     public record FormulaTarget(@Nullable String part, @Nullable String bone) {
 
-        /** Normalizes blank fields and requires at least one target component. */
+        /**
+         * Normalizes blank fields and requires at least one target component.
+         *
+         * @param part rigid part name, or null or blank for the unqualified model
+         * @param bone bone name, or null or blank to address the whole named part
+         * @throws IllegalArgumentException if neither component names a target
+         */
         public FormulaTarget {
             part = blankToNull(part);
             bone = blankToNull(bone);
@@ -454,12 +514,20 @@ public record AnimationClip(
             }
         }
 
-        /** Whether this target addresses an entire rigid part. */
+        /**
+         * Whether this target addresses an entire rigid part.
+         *
+         * @return true for a named part without a bone
+         */
         public boolean isPartRoot() {
             return part != null && bone == null;
         }
 
-        /** Whether this target addresses a bone. */
+        /**
+         * Whether this target addresses a bone.
+         *
+         * @return true for a bone target, whether qualified by a part or not
+         */
         public boolean isBone() {
             return bone != null;
         }
@@ -500,7 +568,13 @@ public record AnimationClip(
                 FormulaVector.EMPTY
         );
 
-        /** Normalizes omitted transform vectors. */
+        /**
+         * Normalizes omitted transform vectors.
+         *
+         * @param translate local translation expressions, or null for zero translation
+         * @param rotate local rotation expressions in degrees, or null for zero rotation
+         * @param scale local scale expressions, or null for unit scale
+         */
         public FormulaTransform {
             translate = translate == null ? FormulaVector.EMPTY : translate;
             rotate = rotate == null ? FormulaVector.EMPTY : rotate;
@@ -526,23 +600,52 @@ public record AnimationClip(
      */
     public record FormulaTransformTrack(FormulaTarget target, FormulaTransform transform) {
 
-        /** Validates and normalizes one unified formula track. */
+        /**
+         * Validates and normalizes one unified formula track.
+         *
+         * @param target rigid part or bone receiving the transform
+         * @param transform local expressions, or null for the identity transform
+         * @throws NullPointerException if the target is null
+         */
         public FormulaTransformTrack {
             target = Objects.requireNonNull(target, "target");
             transform = transform == null ? FormulaTransform.EMPTY : transform;
         }
 
-        /** Creates a whole-part transform track. */
+        /**
+         * Creates a whole-part transform track.
+         *
+         * @param part nonblank rigid part name
+         * @param transform local expressions, or null for identity
+         * @return a track for the whole named part
+         * @throws IllegalArgumentException if the part name is null or blank
+         */
         public static FormulaTransformTrack part(String part, FormulaTransform transform) {
             return new FormulaTransformTrack(new FormulaTarget(part, null), transform);
         }
 
-        /** Creates a bone transform track for a single model instance. */
+        /**
+         * Creates a bone transform track for a single model instance.
+         *
+         * @param bone nonblank bone name in the unqualified model
+         * @param transform local expressions, or null for identity
+         * @return a track for the unqualified bone
+         * @throws IllegalArgumentException if the bone name is null or blank
+         */
         public static FormulaTransformTrack bone(String bone, FormulaTransform transform) {
             return new FormulaTransformTrack(new FormulaTarget(null, bone), transform);
         }
 
-        /** Creates a bone transform track scoped to one model part instance. */
+        /**
+         * Creates a track using a part and bone address. A blank part selects the unqualified
+         * model; a blank bone selects the whole named part.
+         *
+         * @param part part name, or null or blank to address an unqualified bone
+         * @param bone bone name, or null or blank to address the part root
+         * @param transform local expressions, or null for identity
+         * @return a track for the resolved part or bone
+         * @throws IllegalArgumentException if both address components are null or blank
+         */
         public static FormulaTransformTrack bone(
                 String part,
                 String bone,

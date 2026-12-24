@@ -96,7 +96,12 @@ public final class WorldLight implements RenderEffect, AutoCloseable {
      */
     @Override public void tick(ClientLevel currentLevel) { if (currentLevel != level) close(); }
 
-    /** @return {@code true} until this light is closed or its level changes */
+    /**
+     * Reports the lifetime flag checked by the managed effect pipeline. A tick for a different
+     * level closes the light, as does calling {@link #close()} directly.
+     *
+     * @return true while the light remains open
+     */
     @Override public boolean isAlive() { return !closed; }
 
     /**

@@ -22,13 +22,21 @@ public final class GodViewClickEvent extends Event {
     }
 
     /**
-     * @return the detached camera or preview that forwarded the press
+     * Identifies the camera or preview whose displayed image received the forwarded press.
+     *
+     * @return the original detached-view handle
      */
     public CameraHandle camera() { return camera; }
-    /** GLFW button index, not the action code. */
+    /**
+     * Reports the GLFW button index forwarded by the input adapter.
+     *
+     * @return button index, distinct from the press action code
+     */
     public int button() { return button; }
     /**
-     * @return the associated ray result, which may represent a miss
+     * Exposes the completed ray query captured for this press, including misses.
+     *
+     * @return the same result delivered to every observer of this event
      */
     public GodViewPickResult result() { return result; }
 

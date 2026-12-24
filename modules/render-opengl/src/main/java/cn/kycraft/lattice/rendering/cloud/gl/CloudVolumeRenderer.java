@@ -21,9 +21,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
-/** OpenGL 3.2 renderer with baked shape data, cached lighting and depth-aware upsampling. */
+/**
+ * Composites local cloud volumes and a world-anchored sky into the current draw framebuffer.
+ * The renderer owns its GL programs, textures, vertex array and temporary framebuffers; the host
+ * owns the scene framebuffer. Use the renderer on a thread with the same current OpenGL context
+ * for initialization, passes and disposal. A new renderer starts with empty GL caches; its first pass
+ * allocates context resources. CPU preparation is shared across renderer instances.
+ * <p>Wait for {@link #prepareNoise()} before the first pass. Bind a scene target with depth, set
+ * its viewport and bracket each camera's draws in a try-with-resources {@link Pass}. The caller
+ * advances cloud simulation separately; rendering the same sample does not tick it.
+ */
 public final class CloudVolumeRenderer implements AutoCloseable {
+    /** Absolute classpath directory for the renderer's GLSL resources, including the trailing slash. */
     public static final String RESOURCE_ROOT = "/assets/lattice/shaders/cloud/";
+    /** Absolute classpath name of the local cumulonimbus ray-marching fragment shader. */
     public static final String FRAGMENT_RESOURCE = RESOURCE_ROOT + "cumulonimbus.fsh";
     private static final CompletableFuture<CloudNoise> NOISE = CompletableFuture.supplyAsync(() -> CloudNoise.generate(64));
     private static final CompletableFuture<float[]> SHAPE = CompletableFuture.supplyAsync(() -> CloudShapes.bake(64));
@@ -36,16 +47,47 @@ public final class CloudVolumeRenderer implements AutoCloseable {
     private int vao, noise, shape;
     private boolean closed, inPass, adaptiveMarching = true;
 
+    /**
+     * Observes the one-time CPU bake of the shared noise and shape volumes. The returned future
+     * completes after both are available; the first pass on each renderer uploads them to its context.
+     * @return an independently completable future for the shared noise; cancelling the copy leaves the bake running
+     */
     public static CompletableFuture<CloudNoise> prepareNoise() { return READY.copy(); }
+    /**
+     * Reports completion of CPU preparation independently of GL allocation.
+     * @return whether the preparation future has completed, normally or exceptionally; join
+     * {@link #prepareNoise()} to observe its result
+     */
     public boolean isReady() { return READY.isDone(); }
+    /**
+     * Counts uploaded sky weather windows, shared by draws with the same window key.
+     * @return number of retained weather entries, up to eight
+     */
     public int cachedWeatherCount() { return weather.size(); }
+    /**
+     * Counts scene-depth targets keyed by viewport dimensions and depth format.
+     * @return number of retained target configurations, up to eight, irrespective of camera ID
+     */
     public int cachedViewCount() { return views.size(); }
+    /**
+     * Counts retained sky reprojection histories keyed by stable view ID.
+     * @return number of retained histories, up to eight
+     */
     public int cachedHistoryCount() { return histories.size(); }
+    /**
+     * Discards all views' temporal sky history, for example when switching worlds. Releases the
+     * history textures and framebuffers while retaining shared weather, depth targets and lighting.
+     * @throws IllegalStateException if a pass is open
+     */
     public void clearHistory() {
         if (inPass) throw new IllegalStateException("Clear cloud history outside a pass");
         histories.values().forEach(History::close); histories.clear();
     }
-    /** Diagnostic ownership snapshot; IDs are borrowed and must not be deleted by callers. */
+    /**
+     * Takes a diagnostic snapshot of the GL names currently owned by this renderer. The snapshot's
+     * lists are immutable; an eviction, history reset or close can invalidate names already returned.
+     * @return borrowed texture, framebuffer, program and vertex-array names; ownership stays with the renderer
+     */
     public Resources resources() {
         var textures = new java.util.ArrayList<Integer>();
         var framebuffers = new java.util.ArrayList<Integer>();
@@ -67,21 +109,67 @@ public final class CloudVolumeRenderer implements AutoCloseable {
         for (var program : new Program[]{march, illuminate, upsample, sky, skyComposite, historyResolve}) if (program != null) programs.add(program.id);
         return new Resources(java.util.List.copyOf(textures), java.util.List.copyOf(framebuffers), java.util.List.copyOf(programs), vao);
     }
+    /**
+     * GL object names for inspection. Snapshots obtained from {@link CloudVolumeRenderer#resources()}
+     * belong to that renderer's context.
+     * @param textures owned texture names
+     * @param framebuffers owned framebuffer names
+     * @param programs linked shader-program names
+     * @param vertexArray fullscreen vertex-array name, or zero before allocation or after disposal
+     */
     public record Resources(java.util.List<Integer> textures, java.util.List<Integer> framebuffers,
                             java.util.List<Integer> programs, int vertexArray) {}
+    /**
+     * Selects adaptive marching for local volumes and permits it for skies whose optical settings
+     * also enable it. The default is on. Switching it off selects a fixed local reference and
+     * doubles the sky's requested view-step budget, capped at 512.
+     * @param value true to enable adaptive sampling where supported, false for the reference mode
+     * @throws IllegalStateException if the renderer is closed or a pass is open
+     */
     public void adaptiveMarching(boolean value) {
         if (closed || inPass) throw new IllegalStateException("Change cloud sampling outside an open pass");
         adaptiveMarching = value;
     }
 
-    /** The current draw framebuffer supplies scene depth and receives the cloud composite. */
+    /**
+     * Opens a spatial-only pass over the current draw framebuffer and captures scene depth from
+     * its viewport. It shares the same setup as the view-ID overload with a null ID.
+     * @param view camera-relative view transform; the separate world camera position locates the cloud
+     * @param projection projection applied after the view transform
+     * @param camera finite eye position in world units
+     * @param sunDirection finite nonzero direction towards the sun, normalized for the pass
+     * @param sunColor finite nonnegative RGB sun intensity
+     * @param ambientColor finite nonnegative RGB ambient intensity
+     * @return an open pass to close before beginning another on this renderer
+     * @throws IllegalStateException if closed, another pass is open, CPU preparation is pending,
+     * or the GL resources or scene depth attachment cannot be prepared
+     * @throws IllegalArgumentException if lighting or camera values are invalid, the combined transform
+     * has no finite inverse, or the viewport is empty
+     * @throws NullPointerException if a required matrix or vector is null
+     */
     public Pass begin(Matrix4fc view, Matrix4fc projection, Vector3dc camera,
                       Vector3fc sunDirection, Vector3fc sunColor, Vector3fc ambientColor) {
         return begin(view, projection, camera, sunDirection, sunColor, ambientColor, null);
     }
 
-    /** A stable view identity enables independent temporal history. Pass null
-     * for stateless spatial rendering; clearHistory when the world changes. */
+    /**
+     * Opens a pass over the current scene viewport. Captures depth once for subsequent draws and
+     * copies this camera and lighting configuration. A stable ID lets sky draws share temporal
+     * history across successive passes; use different IDs for independent cameras.
+     * @param view camera-relative view transform; the separate world camera position locates the cloud
+     * @param projection projection applied after the view transform
+     * @param camera finite eye position in world units
+     * @param sunDirection finite nonzero direction towards the sun, normalized for the pass
+     * @param sunColor finite nonnegative RGB sun intensity
+     * @param ambientColor finite nonnegative RGB ambient intensity
+     * @param viewId stable history key for this view, or null to use spatial rendering alone
+     * @return an open pass to close before beginning another on this renderer
+     * @throws IllegalStateException if closed, another pass is open, CPU preparation is pending,
+     * or the GL resources or scene depth attachment cannot be prepared
+     * @throws IllegalArgumentException if lighting or camera values are invalid, the combined transform
+     * has no finite inverse, or the viewport is empty
+     * @throws NullPointerException if a required matrix or vector is null
+     */
     public Pass begin(Matrix4fc view, Matrix4fc projection, Vector3dc camera,
                       Vector3fc sunDirection, Vector3fc sunColor, Vector3fc ambientColor, String viewId) {
         if (closed || inPass) throw new IllegalStateException("Cloud renderer is closed or already in a pass");
@@ -224,12 +312,21 @@ public final class CloudVolumeRenderer implements AutoCloseable {
         if (march != null) march.close(); if (illuminate != null) illuminate.close(); if (upsample != null) upsample.close();
         noise = shape = vao = 0; march = illuminate = upsample = null;
     }
+    /**
+     * Releases this renderer's programs, textures, framebuffers and fullscreen vertex array in the owning GL context.
+     * Repeated calls after successful disposal are harmless; shared CPU bake data remains available.
+     * @throws IllegalStateException if a pass is still open
+     */
     @Override public void close() {
         if (closed) return;
         if (inPass) throw new IllegalStateException("Close the cloud pass before its renderer");
         closed = true; release();
     }
 
+    /**
+     * A camera-scoped sequence of draws that composites immediately into the scene target captured
+     * at the start. Close this pass on the context that opened it to restore the host GL state.
+     */
     public final class Pass implements AutoCloseable {
         private final CloudGlState state;
         private final ViewTarget target;
@@ -245,12 +342,28 @@ public final class CloudVolumeRenderer implements AutoCloseable {
             this.sunColor = sunColor; this.ambient = ambient; this.viewProjection = viewProjection; this.inverse = inverse;
             this.viewId = viewId;
         }
+        /**
+         * Copies the RGB color used by subsequent sky draws for distance haze. Each new pass starts
+         * with the renderer's default sky color.
+         * @param value finite nonnegative RGB color in the sky rendering settings' input color space
+         * @throws IllegalArgumentException if the color is null, nonfinite or negative
+         * @throws IllegalStateException if the pass has been closed
+         */
         public void atmosphereColor(Vector3fc value) {
             if (finished) throw new IllegalStateException("Cloud pass is closed");
             if (value == null || !value.isFinite() || value.x() < 0 || value.y() < 0 || value.z() < 0)
                 throw new IllegalArgumentException("Cloud atmosphere color must be finite and nonnegative");
             atmosphere.set(value);
         }
+        /**
+         * Draws a sampled local volume against the captured scene depth. Empty and off-screen volumes
+         * are skipped. The frame's quality selects direct compositing or a lower-resolution march and
+         * depth-aware upsampling. Drawing leaves the simulation clock and scene depth unchanged.
+         * @param frame sampled cloud pose, optical settings and animation time
+         * @throws IllegalStateException if the pass has been closed
+         * @throws NullPointerException if the frame is null
+         * @throws IllegalArgumentException if the camera-relative volume transform exceeds GPU coordinate range
+         */
         public void draw(CumulonimbusVolume.Frame frame) {
             if (finished) throw new IllegalStateException("Cloud pass is closed");
             Objects.requireNonNull(frame);
@@ -292,7 +405,14 @@ public final class CloudVolumeRenderer implements AutoCloseable {
             }
         }
 
-        /** World-anchored density layers share one bounded-cost march and one composite. */
+        /**
+         * Marches the sampled weather window's density layers and composites them with the current scene
+         * color and captured depth. Zero coverage is a no-op. Temporal history is used with a non-null
+         * view ID, positive history weight and normal or history-validity display.
+         * @param frame sky sampled for the same observer as this pass
+         * @throws IllegalStateException if the pass has been closed
+         * @throws NullPointerException if the frame is null
+         */
         public void drawSky(SkyCloudField.Frame frame) {
             if (finished) throw new IllegalStateException("Cloud pass is closed");
             Objects.requireNonNull(frame);
@@ -492,6 +612,10 @@ public final class CloudVolumeRenderer implements AutoCloseable {
             GL11.glEnable(GL11.GL_SCISSOR_TEST); GL11.glScissor(x + left, y + bottom, right - left, top - bottom);
         }
         private float phase(double value) { return (float) (value - Math.floor(value)); }
+        /**
+         * Restores the GL state captured at the start of this pass and allows a new pass. A second
+         * close is a no-op; cached targets remain available to the renderer.
+         */
         @Override public void close() { if (!finished) { finished = true; inPass = false; state.close(); } }
     }
 

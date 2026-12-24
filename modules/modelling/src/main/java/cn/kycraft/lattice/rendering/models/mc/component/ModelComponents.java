@@ -13,10 +13,16 @@ import cn.kycraft.lattice.rendering.lighting.LightColor;
 import cn.kycraft.lattice.rendering.lighting.LightSource;
 import java.util.*;
 
-/** Versioned authoring metadata in Blockbench model coordinates: pixels and degrees.
- * No mutable runtime state, Minecraft classes or global Bone references are retained. */
+/**
+ * Blockbench v1 authoring metadata, using pixels for model positions and degrees for rotations.
+ * Parse the extension once, then apply its bindings and locators to each model skeleton.
+ */
 public final class ModelComponents {
     // Blockbench Model Components v1 wire key shared with the Lattice editor plugin.
+    /**
+     * JSON property containing v1 model components in exported Blockbench and Java models.
+     * Pass the value at {@code lattice} to {@link #parse(JsonElement)}.
+     */
     public static final String KEY = "lattice";
     private final JsonObject source;
     private final LinkedHashMap<String, JsonObject> definitions = new LinkedHashMap<>();
@@ -151,7 +157,7 @@ public final class ModelComponents {
         }
     }
     /**
-     * Decodes a model extension object and makes a defensive copy of the input.
+     * Decodes a v1 extension object from its own snapshot of the input JSON.
      *
      * @param value model extension object, or Java/JSON null when absent
      * @return validated metadata or an empty extension
@@ -163,19 +169,28 @@ public final class ModelComponents {
         catch (IllegalStateException | ClassCastException exception) { throw new IllegalArgumentException(KEY + ": invalid JSON structure", exception); }
     }
     /**
+     * Distinguishes missing extension data from a present v1 extension with empty lists.
+     *
      * @return whether the extension was absent, rather than whether its individual lists are empty
      */
     public boolean isEmpty() { return source == null; }
 
     /**
+     * Returns a snapshot of the emitters in authoring order.
+     *
      * @return an immutable list of authored emitter definitions
      */
     public List<EmitterDefinition> emitters() { return List.copyOf(emitters); }
     /**
+     * Returns a snapshot of the light locators in authoring order.
+     *
      * @return an immutable list of authored light definitions
      */
     public List<LightDefinition> lights() { return List.copyOf(lights); }
     /**
+     * Reports diagnostics from the most recent embedded IK read during {@link #apply(Skeleton)}.
+     * The list starts empty before the first read.
+     *
      * @return diagnostics collected while reading the model's IK metadata
      */
     public List<cn.kycraft.lattice.rendering.models.uml.dynamic.ik.codec.IkDiagnostic> ikDiagnostics() { return ikDiagnostics; }
@@ -194,21 +209,51 @@ public final class ModelComponents {
      */
     public record LightDefinition(String id, String boneId, Vector3f position, Vector3f rotation,
                                   boolean enabled, LightSource source, float daylightFactor, String visibleWhenBone) {
-        /** Creates a locator with daylight scaling and unconditional visibility. */
+        /**
+         * Creates a light with the given daylight response and no visibility bone.
+         *
+         * @param id model-local locator ID used to form its skeleton anchor name
+         * @param boneId parent component ID, or {@code null} for the skeleton root
+         * @param position locator offset in model pixels, copied on construction
+         * @param rotation local ZYX Euler angles in degrees, copied on construction
+         * @param enabled initial enabled state of this locator
+         * @param source light emission settings with range and dimensions in blocks
+         * @param daylightFactor fraction of light intensity retained under full sky exposure, in [0, 1]
+         * @throws IllegalArgumentException if the daylight fraction lies outside [0, 1] or is NaN
+         */
         public LightDefinition(String id, String boneId, Vector3f position, Vector3f rotation,
                                boolean enabled, LightSource source, float daylightFactor) {
             this(id, boneId, position, rotation, enabled, source, daylightFactor, null);
         }
 
-        /** Creates a locator whose intensity is independent of daylight. */
+        /**
+         * Creates a light with full daylight intensity and no visibility bone.
+         *
+         * @param id model-local locator ID used to form its skeleton anchor name
+         * @param boneId parent component ID, or {@code null} for the skeleton root
+         * @param position locator offset in model pixels, copied on construction
+         * @param rotation local ZYX Euler angles in degrees, copied on construction
+         * @param enabled initial enabled state of this locator
+         * @param source light emission settings with range and dimensions in blocks
+         */
         public LightDefinition(String id, String boneId, Vector3f position, Vector3f rotation,
                                boolean enabled, LightSource source) {
             this(id, boneId, position, rotation, enabled, source, 1f);
         }
 
         /**
-         * Copies the locator pose and validates its daylight response.
-         * @throws IllegalArgumentException if the daylight factor is outside [0, 1] or the visibility bone name is blank
+         * Creates the locator, copying its pose vectors. A visibility gate names a skeleton
+         * bone independently of the component used to attach the light.
+         *
+         * @param id model-local locator ID used to form its skeleton anchor name
+         * @param boneId parent component ID, or {@code null} for the skeleton root
+         * @param position locator offset in model pixels, copied on construction
+         * @param rotation local ZYX Euler angles in degrees, copied on construction
+         * @param enabled initial enabled state of this locator
+         * @param source light emission settings with range and dimensions in blocks
+         * @param daylightFactor fraction of light intensity retained under full sky exposure, in [0, 1]
+         * @param visibleWhenBone skeleton bone name whose effective visibility gates emission, or {@code null} for an ungated light
+         * @throws IllegalArgumentException if the daylight fraction lies outside [0, 1] or is NaN, or the supplied visibility bone name is blank
          */
         public LightDefinition {
             if (!(daylightFactor >= 0 && daylightFactor <= 1)) throw error("lights." + id + ".daylight_factor");
@@ -216,11 +261,23 @@ public final class ModelComponents {
             position = new Vector3f(position);
             rotation = new Vector3f(rotation);
         }
-        /** @return an independent copy of the locator offset */
+        /**
+         * Reads the local offset in model pixels. Mutating the result leaves the stored locator unchanged.
+         *
+         * @return an independent copy of the locator offset
+         */
         @Override public Vector3f position() { return new Vector3f(position); }
-        /** @return an independent copy of the locator rotation */
+        /**
+         * Reads the local ZYX rotation in degrees into a fresh vector.
+         *
+         * @return an independent copy of the locator rotation
+         */
         @Override public Vector3f rotation() { return new Vector3f(rotation); }
-        /** @return the skeleton anchor name used by the model light module */
+        /**
+         * Forms this light's lookup name by prefixing its ID with {@code lattice_light:}.
+         *
+         * @return the skeleton anchor name used by the model light module
+         */
         public String anchorName() { return "lattice_light:" + id; }
     }
 
@@ -250,10 +307,34 @@ public final class ModelComponents {
             String texture, float lifetimeSeconds, float speedPixelsPerSecond,
             float spreadDegrees, float sizePixels, Vector4f color, Vector3f gravityPixelsPerSecondSquared
     ) {
-        /** @return the skeleton anchor name used by the particle emitter module */
+        /**
+         * Forms this emitter's lookup name by prefixing its ID with {@code lattice_emitter:}.
+         *
+         * @return the skeleton anchor name used by the particle emitter module
+         */
         public String anchorName() { return "lattice_emitter:" + id; }
 
-        /** Creates the definition and copies the vector arguments. */
+        /**
+         * Creates an emitter from its authoring settings and takes independent copies of
+         * its locator pose, particle color and acceleration.
+         *
+         * @param id model-local locator ID used to form its skeleton anchor name
+         * @param name authored emitter display name
+         * @param boneId parent component ID, or {@code null} for the skeleton root
+         * @param position locator offset in model pixels, copied on construction
+         * @param rotation local ZYX Euler angles in degrees, copied on construction
+         * @param enabled initial enabled state of this locator
+         * @param rate particles emitted per second
+         * @param maxParticles maximum live particles for this emitter
+         * @param localSpace whether particles continue to follow the emitter transform
+         * @param texture particle texture identifier
+         * @param lifetimeSeconds particle lifetime in seconds
+         * @param speedPixelsPerSecond initial speed in model pixels per second
+         * @param spreadDegrees cone half-angle in degrees
+         * @param sizePixels particle size in model pixels
+         * @param color particle tint and opacity, copied on construction
+         * @param gravityPixelsPerSecondSquared particle acceleration in model pixels per second squared, copied on construction
+         */
         public EmitterDefinition {
             position = new Vector3f(position);
             rotation = new Vector3f(rotation);
@@ -261,13 +342,29 @@ public final class ModelComponents {
             gravityPixelsPerSecondSquared = new Vector3f(gravityPixelsPerSecondSquared);
         }
 
-        /** @return an independent copy of the locator offset */
+        /**
+         * Reads the local offset in model pixels. Mutating the result leaves the stored locator unchanged.
+         *
+         * @return an independent copy of the locator offset
+         */
         @Override public Vector3f position() { return new Vector3f(position); }
-        /** @return an independent copy of the locator rotation */
+        /**
+         * Reads the local ZYX rotation in degrees into a fresh vector.
+         *
+         * @return an independent copy of the locator rotation
+         */
         @Override public Vector3f rotation() { return new Vector3f(rotation); }
-        /** @return an independent copy of the particle tint */
+        /**
+         * Reads the particle color and opacity into a fresh RGBA vector.
+         *
+         * @return an independent copy of the particle tint
+         */
         @Override public Vector4f color() { return new Vector4f(color); }
-        /** @return an independent copy of the particle acceleration */
+        /**
+         * Reads the acceleration in model pixels per second squared into a fresh vector.
+         *
+         * @return an independent copy of the particle acceleration
+         */
         @Override public Vector3f gravityPixelsPerSecondSquared() { return new Vector3f(gravityPixelsPerSecondSquared); }
     }
     /**
@@ -290,6 +387,8 @@ public final class ModelComponents {
         if (bindings.keySet().stream().anyMatch(index -> index >= count)) throw error("bindings.element: outside model elements");
     }
     /**
+     * Chooses a root starting with {@code __lattice_root}, appending underscores until the name is free.
+     *
      * @return the synthetic root name, chosen to avoid collisions with declared bone names
      */
     public String rootName() {
@@ -299,7 +398,14 @@ public final class ModelComponents {
         while (names.contains(name)) name += "_";
         return name;
     }
-    /** Materialize extension-only control bones without adding them to the base model JSON. */
+    /**
+     * Adds declared control bones missing from the native model to the supplied builder.
+     * Absolute model-pixel pivots become parent-relative block offsets; root-level entries
+     * attach to the name returned by {@link #rootName()}.
+     *
+     * @param builder builder that receives the missing bone records
+     * @param nativeNames authored bone names already supplied by the native model
+     */
     public void addMissingBones(SkeletonBuilder builder, Set<String> nativeNames) {
         for (var entry : definitions.entrySet()) {
             JsonObject b = entry.getValue();
@@ -338,8 +444,8 @@ public final class ModelComponents {
     }
     /**
      * Attaches metadata to a skeleton that already contains each declared bone exactly once.
-     * Applies visibility constraints and installs locators, dynamics and available IK rigs;
-     * does not spawn lights or particles.
+     * Applies visibility constraints and installs authored locators, dynamics and available IK rigs.
+     * Model instances use those locators to drive lights and particles.
      *
      * @param skeleton skeleton to modify
      * @throws IllegalArgumentException if a required bone or component binding is invalid

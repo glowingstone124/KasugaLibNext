@@ -17,6 +17,12 @@ import org.joml.Vector3f;
 
 import java.util.*;
 
+/**
+ * Faces and per-object or per-group state for a Wavefront OBJ load. Each face
+ * remembers the material active when it was added. Geometry assembly resolves
+ * its corner indices against the loader's file-wide position, UV and normal tables,
+ * not this context's attribute lists.
+ */
 public class ObjContextData implements ContextData<ObjContextData> {
 
     @Getter
@@ -44,6 +50,12 @@ public class ObjContextData implements ContextData<ObjContextData> {
     @Getter
     private final boolean isGroup;
 
+    /**
+     * Creates an empty object or group with no active material and smoothing disabled.
+     *
+     * @param name OBJ object or group name
+     * @param isGroup true for a group context, false for an object context
+     */
     public ObjContextData(String name, boolean isGroup) {
         this.name = name;
         vertexPositions = new ArrayList<>();
@@ -56,26 +68,59 @@ public class ObjContextData implements ContextData<ObjContextData> {
         this.isGroup = isGroup;
     }
 
+    /**
+     * Appends the vector itself to this context's local position list.
+     *
+     * @param vertex position to retain
+     */
     public void v(Vector3f vertex) {
         vertexPositions.add(vertex);
     }
 
+    /**
+     * Appends the vector itself to this context's local normal list.
+     *
+     * @param normal normal to retain
+     */
     public void vn(Vector3f normal) {
         vertexNormals.add(normal);
     }
 
+    /**
+     * Sets the material name captured by subsequent faces. Faces already added keep
+     * their recorded name.
+     *
+     * @param mtlName active material name, or {@code null} for no named material
+     */
     public void useMtl(String mtlName) {
         this.mtlName = mtlName;
     }
 
+    /**
+     * Appends the vector itself to this context's local texture-coordinate list.
+     *
+     * @param uv texture coordinates to retain
+     */
     public void vt(Vector2f uv) {
         vertexUvs.add(uv);
     }
 
+    /**
+     * Sets the stored OBJ smoothing flag. Setting the flag does not recalculate normals.
+     *
+     * @param smooth whether smoothing is marked active for this context
+     */
     public void s(boolean smooth) {
         this.smoothShading = smooth;
     }
 
+    /**
+     * Appends one face in corner order, retaining the supplied list together with the
+     * current material name. Indices are already resolved against the loader's tables.
+     *
+     * @param vertexBindings ordered corner bindings, with at least two entries
+     * @throws IllegalArgumentException if fewer than two bindings are supplied
+     */
     public void f(ArrayList<ObjVertexBinding> vertexBindings) {
         if (vertexBindings.size() < 2) {
             throw new IllegalArgumentException("Face must have at least 2 vertices");
@@ -84,10 +129,26 @@ public class ObjContextData implements ContextData<ObjContextData> {
         bindingMaterials.add(mtlName);
     }
 
+    /**
+     * Completes the serial frame without creating geometry. To append its faces and
+     * vertices, use {@link #buildVertexAndMesh} with the object's bone.
+     *
+     * @param context serial context completing the frame
+     */
     @Override
     public void build(SerialContext<ObjContextData> context) {
     }
 
+    /**
+     * Appends geometry for this context to the loader. Faces retain their corner
+     * count and recorded material, and share one vertex per referenced position
+     * index within this build. Usable authored normals are normalized; other
+     * corners use the face normal. Each emitted vertex has full weight on the
+     * supplied bone.
+     *
+     * @param loader loader holding the file-wide attribute tables and receiving the geometry
+     * @param bone bone to which this context's emitted vertices are bound
+     */
     public void buildVertexAndMesh(ObjModelLoader<?, ?, ?> loader, Bone bone) {
         String boneName = bone.getName();
         ArrayList<Pair<ObjVertexBinding, Pair<Integer, Integer>>>[] verticesAndMeshes = new ArrayList[loader.getObjVertexPositions().size()];

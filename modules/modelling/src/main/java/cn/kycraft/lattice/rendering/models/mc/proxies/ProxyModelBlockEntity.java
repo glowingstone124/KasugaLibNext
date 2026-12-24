@@ -61,7 +61,19 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
         );
     }
 
-    /** Binary-compatible constructor for the original single-model selector shape. */
+    /**
+     * Binary-compatible constructor for the original single-model selector shape.
+     *
+     * @param type registered block entity type
+     * @param pos block position
+     * @param state initial block state
+     * @param model default model resource
+     * @param modelName optional name within the model resource
+     * @param yawOffset base yaw in degrees
+     * @param facingYaw facing name to yaw override in degrees
+     * @param modelByState property name to serialized state value to model resource
+     * @deprecated use the constructor taking a compiled {@link ProxyModelSelection}
+     */
     @Deprecated(forRemoval = false)
     public ProxyModelBlockEntity(
             BlockEntityType<?> type,
@@ -161,7 +173,11 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
         return facingYaw;
     }
 
-    /** Null preserves the content's model default; an explicit value overrides every visual part. */
+    /**
+     * Null preserves the content's model default; an explicit value overrides every visual part.
+     *
+     * @return host lighting override, or null for the content's model defaults
+     */
     public @Nullable ModelLightingMode lightingMode() {
         return lightingMode;
     }
@@ -177,6 +193,11 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
     /**
      * Binds a borrowed external host's world-space anchor pose. Block position and BlockState stay
      * local to that host; the existing composition and animation scope remain their owners.
+     *
+     * @param identity external attachment identity; changing it retires the current session
+     * @param anchorTransform finite world-space anchor transform, copied by this host
+     * @throws NullPointerException if either argument is null
+     * @throws IllegalArgumentException if the transform or normal matrix contains a non-finite value
      */
     public void bindVisualHost(ResourceLocation identity, Transform anchorTransform) {
         Objects.requireNonNull(identity, "identity");
@@ -227,7 +248,13 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
         return selection.resolve(state);
     }
 
-    /** @deprecated use {@link #resolveGroup(BlockState)}. */
+    /**
+     * Selects a group for the supplied state and returns its first part's model resource.
+     *
+     * @param state block state used by the group selector
+     * @return the first selected part's model resource
+     * @deprecated use {@link #resolveGroup(BlockState)}.
+     */
     @Deprecated(forRemoval = false)
     public ResourceLocation resolveModel(BlockState state) {
         return resolveGroup(state).parts().getFirst().model();
@@ -276,16 +303,34 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
         return new ProxyModelSelection(defaultGroup, groups, rules);
     }
 
+    /**
+     * Returns the token generated for this block-entity object. Binding another visual host
+     * or closing a session does not replace this token.
+     *
+     * @return attachment identity of this block entity
+     */
     @Override
     public ProxyAttachToken proxyAttachToken() {
         return attachToken;
     }
 
+    /**
+     * Reads the stored reference without attaching, ticking, or reopening a session.
+     *
+     * @return the stored session, or null if the slot is empty
+     */
     @Override
     public @Nullable ProxySession<?, ?, ?, ?, ?> proxySession() {
         return proxySession;
     }
 
+    /**
+     * Stores a session in an empty slot, keeps the same session, or clears the slot.
+     * Clearing the reference alone does not close the session; use {@link #closeProxySession()} to retire it.
+     *
+     * @param session session to store, or null to clear
+     * @throws IllegalStateException if a different session is already stored and the new one is non-null
+     */
     @Override
     public void proxySession(@Nullable ProxySession<?, ?, ?, ?, ?> session) {
         if (session != null && proxySession != null && proxySession != session) {
@@ -294,12 +339,19 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
         proxySession = session;
     }
 
+    /**
+     * Clears and closes the current proxy session before delegating removal to the block entity.
+     */
     @Override
     public void setRemoved() {
         closeProxySession();
         super.setRemoved();
     }
 
+    /**
+     * Clears and closes the current proxy session before forwarding the chunk-unload callback.
+     * If removal already cleared it, there is no session to retire again.
+     */
     @Override
     public void onChunkUnloaded() {
         closeProxySession();

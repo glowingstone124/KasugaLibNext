@@ -49,15 +49,27 @@ public final class PostProcessGraph {
         this.prepare = Objects.requireNonNull(prepare, "prepare");
     }
 
+    /**
+     * Returns the graph identifier used for registration and managed target IDs.
+     * @return the graph identifier
+     */
     public ResourceLocation id() {
         return id;
     }
 
+    /**
+     * Returns the logical managed target declarations by graph target, in declaration order.
+     * @return an immutable map of the original target descriptors
+     */
     public Map<PostProcessGraphTarget, PostProcessTargetDescriptor> targets() {
         return targets;
     }
 
-    /** Dependency-sorted immutable pass list, useful for diagnostics and tooling. */
+    /**
+     * Dependency-sorted immutable pass list, useful for diagnostics and tooling.
+     *
+     * @return pass descriptors in planned execution order
+     */
     public List<PostProcessGraphPassDescriptor> executionOrder() {
         return executionOrder;
     }
@@ -90,16 +102,31 @@ public final class PostProcessGraph {
         }
     }
 
+    /**
+     * Starts a graph definition with no managed targets or passes and an always-run preparation hook.
+     * @param id graph identifier used to scope managed targets
+     * @return a new graph builder
+     */
     public static Builder builder(ResourceLocation id) {
         return new Builder(id);
     }
 
-    /** Physical target IDs are graph-scoped; logical target names never collide across graphs. */
+    /**
+     * Physical target IDs are graph-scoped; logical target names never collide across graphs.
+     *
+     * @return immutable set of physical IDs assigned to managed targets
+     */
     public Set<ResourceLocation> allocatedTargetIds() {
         return allocatedTargetIds;
     }
 
-    /** Resolves a declared managed target's graph-scoped pool ID for diagnostics and explicit release. */
+    /**
+     * Resolves a declared managed target's graph-scoped pool ID for diagnostics and explicit release.
+     *
+     * @param target logical managed target declared by this graph
+     * @return physical ID in the graph namespace
+     * @throws IllegalArgumentException if the target is not a declared managed target
+     */
     public ResourceLocation allocatedTargetId(PostProcessGraphTarget target) {
         if (!targets.containsKey(target)) throw new IllegalArgumentException("Undeclared managed target: " + target);
         ResourceLocation logical = Objects.requireNonNull(target.id());

@@ -14,12 +14,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Dedicated thread that owns one script engine and drains tasks, submission rings and ticks.
- *
- * <p>All engine entry points run on this thread, so packages and backends can use ordinary
- * thread-confined state. Work can be posted with {@link #recordCall(Runnable)}; resource
- * tickets use bounded {@link ScriptSubmissionRing}s drained in batches. Shutdown interrupts the
- * loop, closes rings and runs termination actions before closing the engine.</p>
+ * Owns a package engine during asynchronous execution. The worker runs queued calls,
+ * drains bounded submission rings, delivers pending ticks and closes the engine on exit.
+ * Engine construction and initialization take place before it is handed to this thread.
  */
 public class ScriptThread extends Thread {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -39,6 +36,9 @@ public class ScriptThread extends Thread {
         this.engine = engine;
     }
 
+    /**
+     * Drains queued work on the engine's owner thread. Each iteration polls one ordinary task, gives each submission ring a bounded turn, then consumes a pending tick. On exit it closes rings, runs registered termination actions, and closes the engine.
+     */
     @Override
     public void run() {
         try {

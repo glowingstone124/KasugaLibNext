@@ -1,16 +1,20 @@
 package cn.kycraft.lattice.rendering.models.uml.dynamic.multiplexer;
 
 /**
- * A node in a {@link Multiplexer} graph. Concrete variants are self-typed ({@code V extends Variant<V>})
- * so the builder can return the typed handle and it can be captured directly in transition definitions.
+ * A named node in a {@link Multiplexer} graph. Subclasses can carry a model reference, material choice or other selection payload. Keep the returned handle when defining transitions: the graph matches their source nodes by object identity.
  *
- * <p>The variant object itself is typically the payload that the owner reads after selection; subclasses
- * may attach extra data (model references, material overrides, etc.).
+ * @param <V> concrete type returned by {@link #self()}
  */
 public class Variant<V extends Variant<V>> {
 
     private final String id;
 
+    /**
+     * Creates a node with a stable identifier.
+     *
+     * @param id non-empty identifier, preserved as supplied
+     * @throws IllegalArgumentException if the identifier is null or empty
+     */
     public Variant(String id) {
         if (id == null || id.isEmpty()) {
             throw new IllegalArgumentException("variant id required");
@@ -18,11 +22,20 @@ public class Variant<V extends Variant<V>> {
         this.id = id;
     }
 
+    /**
+     * Returns the identifier used by the graph’s name lookup.
+     *
+     * @return identifier specified at construction
+     */
     public String id() {
         return id;
     }
 
-    /** The concrete variant handle; equivalent to a typed {@code this}. */
+    /**
+     * Returns this node as its declared concrete variant type.
+     *
+     * @return this same node
+     */
     @SuppressWarnings("unchecked")
     public V self() {
         return (V) this;

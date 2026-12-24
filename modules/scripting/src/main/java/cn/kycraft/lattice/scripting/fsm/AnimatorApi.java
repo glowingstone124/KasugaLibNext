@@ -22,18 +22,17 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Script-facing control surface for {@link StateMachine}s — a polyglot-neutral API keyed by a int handle
- * (from {@link FsmMachines#register}). Registered as the engine global "Animator" via
- * {@link FsmApiRegistration#install}.
+ * Controls live animation machines by the integer handles returned by {@link AnimatorBuilderApi}. The
+ * script global is named {@code Animator}. Manual operations use this facade's {@link FsmRegistries};
+ * engine-driven ticking uses the global scripting machine registry.
  *
- * <p>Typed value access (the data-component-style channel): scripts read/write registered {@link StateVar}s
- * by id — {@code Animator.get(h, "lattice:my_machine/speed")}, {@code Animator.set(h, id, value)}. Vars are
- * registered with {@link AnimatorBuilderApi#registerStateVar}. The boundary validates and coerces the value
- * against the var's declared type (JS numbers arrive as Integer/Double) via {@link StateValueCoercer}.
+ * <p>Read or write a variable by registry id, such as {@code Animator.get(h, "rail:cab/speed")}. If a
+ * bare name fails registry lookup, it also matches the last slash-delimited segment of a variable
+ * declared by this machine, provided the match is unique. Explicitly stored values and declared
+ * variables can be inspected separately with {@link #listVars} and {@link #declaredVars}.
  *
- * <p>Structural reads are narrow, named methods ({@code getState}, {@code getLayerMode}, ...). Invalid handles
- * and unknown vars are <b>logged once per id and otherwise no-op</b> (return {@code null} / {@code false} / a
- * zero default) — more audible than swallowing silently, and never throws across the script boundary.
+ * <p>Unknown handles return the fallback documented by each read, or leave the machine unchanged on
+ * writes. Diagnostics for failed variable lookup and conversion are deduplicated using a bounded cache.
  */
 public final class AnimatorApi {
 

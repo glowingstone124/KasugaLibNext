@@ -1,5 +1,7 @@
 # 列车与车厢设备
 
+[English](./train-carriage-devices.en.md)
+
 Lattice 提供两种生命周期。TrainDeviceManager（TDS）随 Train 收集车厢、组织存档与同步、维护线路关系、推进计算阶段和汇总全列动力。CarriageDeviceManager（CDS）随 Carriage 管理设备、局部系统及其持久状态。全列扩展按 Train 注册，本车扩展按 Carriage 注册。第三方设备无需引用跨越。
 
 车厢 UUID 标识载体，局部方块坐标和设备 UUID 标识安装位置与实例。列车 UUID 和车厢下标随编组改变。合列、解编和翻转时保留车内设备，更新路由并重新计算车际通路。物理模组更换镜像时应让同一台物理车体继续拥有原来的车厢状态。解体、卸载和暂时无法观察车辆应分别处理。

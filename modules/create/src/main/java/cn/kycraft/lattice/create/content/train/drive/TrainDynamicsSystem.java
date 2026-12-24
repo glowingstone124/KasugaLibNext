@@ -20,12 +20,29 @@ import java.util.function.ToDoubleFunction;
 public final class TrainDynamicsSystem extends TrainDeviceSystem {
     // Fixed gravity for this system's own speed integration, not a mod compatibility setting.
     private static final double GRAVITY_MPS2 = 9.81;
+    /**
+     * Registration descriptor for the train-level speed integrator, identified by {@code
+     * lattice:train_dynamics}.
+     */
     public static final TrainDeviceSystemType<TrainDynamicsSystem> TYPE =
             TrainDeviceSystemType.of(
                     ResourceLocation.fromNamespaceAndPath("lattice", "train_dynamics"),
                     TrainDynamicsSystem::new);
 
+    /**
+     * Maximum force ratings of one axle before applying the signed traction and brake demands.
+     *
+     * @param tractionNewtons available traction force in newtons, finite and nonnegative
+     * @param brakeNewtons available braking force in newtons, finite and nonnegative
+     */
     public record Axle(double tractionNewtons, double brakeNewtons) {
+        /**
+         * Constructs an axle rating without changing the supplied force values.
+         *
+         * @param tractionNewtons available traction force in newtons
+         * @param brakeNewtons available braking force in newtons
+         * @throws IllegalArgumentException if a force rating is negative or non-finite
+         */
         public Axle {
             if (!Double.isFinite(tractionNewtons)
                     || !Double.isFinite(brakeNewtons)
@@ -42,6 +59,13 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
      * upstream motion-state input; this system does not inspect track geometry. externalForceN
      * contains other signed forces only: grade force is generated separately. Reversing motion or
      * the reverser does not reverse gravity on this declared axis.
+     *
+     * @param massKg positive carriage mass in kilograms
+     * @param axles axle ratings copied into an unmodifiable list
+     * @param externalForceN signed force in newtons from sources other than grade
+     * @param rollingResistanceN nonnegative rolling resistance in newtons
+     * @param uphillGradePermille rise per thousand units of horizontal run, positive uphill along the
+     * consist axis
      */
     public record CarEquipment(
             double massKg,
@@ -51,12 +75,31 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
             double uphillGradePermille) {
         /**
          * Legacy reports retain their external force unchanged and assume zero additional grade.
+         *
+         * @param massKg positive carriage mass in kilograms
+         * @param axles axle ratings to copy
+         * @param externalForceN signed non-grade force in newtons
+         * @param rollingResistanceN nonnegative rolling resistance in newtons
          */
         public CarEquipment(
                 double massKg, List<Axle> axles, double externalForceN, double rollingResistanceN) {
             this(massKg, axles, externalForceN, rollingResistanceN, 0);
         }
 
+        /**
+         * Validates the physical inputs and snapshots the axle list. Later changes to the caller's list do
+         * not change this report.
+         *
+         * @param massKg positive carriage mass in kilograms
+         * @param axles axle ratings to copy
+         * @param externalForceN signed non-grade force in newtons
+         * @param rollingResistanceN nonnegative rolling resistance in newtons
+         * @param uphillGradePermille rise per thousand units of horizontal run on the positive consist
+         * axis
+         * @throws IllegalArgumentException if a numeric value is non-finite, the mass is not positive, or
+         * the rolling resistance is negative
+         * @throws NullPointerException if the axle list or any of its entries is null
+         */
         public CarEquipment {
             if (!Double.isFinite(massKg)
                     || massKg <= 0
@@ -72,13 +115,22 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
         /**
          * Fixed native gravity: -m*g*sin(theta), with tan(theta) = grade / 1000. A positive uphill
          * grade therefore contributes negative force, in newtons.
+         *
+         * @return signed grade force in newtons along the positive consist axis
          */
         public double gradeForceN() {
             return -massKg * gradeDecelerationMps2(uphillGradePermille);
         }
     }
 
-    /** The fixed native model, also available to display consumers; no configurable gravity. */
+    /**
+     * The fixed native model, also available to display consumers; no configurable gravity.
+     *
+     * @param uphillGradePermille finite signed rise per thousand units of horizontal run
+     * @return signed gravitational deceleration in metres per second squared, positive on an uphill
+     * grade
+     * @throws IllegalArgumentException if the grade is non-finite
+     */
     public static double gradeDecelerationMps2(double uphillGradePermille) {
         if (!Double.isFinite(uphillGradePermille)) throw new IllegalArgumentException("grade");
         double ratio = uphillGradePermille / 1000;
@@ -93,15 +145,26 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
     public CarEquipment basicVehicle =
             new CarEquipment(40_000, List.of(new Axle(80_000, 120_000)), 0, 400, 0);
 
+    /** Identifies which source of equipment contributed to the last integration result. */
     public enum EquipmentSource {
+        /** No result was produced for the latest evaluated tick, or no step has run. */
         UNAVAILABLE,
+        /** Every contributing carriage used a reported equipment snapshot. */
         REPORTED,
+        /** Every contributing carriage used the configured starter vehicle. */
         BASIC,
+        /** Both reported snapshots and the starter vehicle contributed. */
         MIXED
     }
 
     private EquipmentSource equipmentSource = EquipmentSource.UNAVAILABLE;
 
+    /**
+     * Returns the equipment source selected by the last integration, not a prediction for the next
+     * tick.
+     *
+     * @return last equipment source, initially unavailable
+     */
     public EquipmentSource equipmentSource() {
         return equipmentSource;
     }
@@ -110,10 +173,23 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
     private long lastStep = Long.MIN_VALUE;
     private OptionalDouble result = OptionalDouble.empty();
 
+    /**
+     * Constructs a train integrator with no equipment reports or cached result.
+     *
+     * @param manager owning train manager, or null for detached evaluation
+     */
     public TrainDynamicsSystem(TrainDeviceManager manager) {
         super(manager);
     }
 
+    /**
+     * Replaces one carriage's equipment report. With an attached Create train, the stable ID must
+     * identify one of its indexed physical carriages. A detached integrator keeps reports by UUID.
+     *
+     * @param carriageId physical carriage identity
+     * @param equipment new non-null equipment snapshot
+     * @throws IllegalArgumentException if the attached train does not contain the supplied carriage ID
+     */
     public void report(UUID carriageId, CarEquipment equipment) {
         Objects.requireNonNull(equipment);
         Objects.requireNonNull(carriageId);
@@ -124,24 +200,62 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
         } else cars.put(carriageId, equipment);
     }
 
+    /**
+     * Updates the detached report map: an unreliable observation clears it; a reliable mapping retains
+     * only IDs in its new consist. Attached reports belong to the carriage manager.
+     *
+     * @param reliable whether the consist identities are reliable
+     * @param mapping observed change, or null if there is no previous mapping
+     */
     @Override
     public void onConsistObserved(boolean reliable, TrainAssemblyChanged mapping) {
         if (!reliable) cars.clear();
         else if (mapping != null) cars.keySet().retainAll(mapping.after());
     }
 
-    /** One block = one metre. At 20 ticks/s, acceleration in m/s² changes blocks/tick by a/400. */
+    /**
+     * One block = one metre. At 20 ticks/s, acceleration in m/s² changes blocks/tick by a/400.
+     * <p>Requires reported equipment for every carriage. All step overloads share the result of the
+     * most recent tick, including an empty result, and do not integrate again for the same tick.
+     *
+     * @param tick control tick used for the shared step cache
+     * @param consist physical carriage IDs, with no duplicates
+     * @param command command to apply to all carriages
+     * @param speed signed starting speed in blocks per tick
+     * @return next signed speed in blocks per tick, or empty if integration cannot proceed
+     */
     public OptionalDouble step(long tick, List<UUID> consist, CabCommand command, double speed) {
         return step(
                 tick, consist, id -> command.signedTraction(), id -> command.brake(), speed, false);
     }
 
+    /**
+     * Uses the supplied command for every carriage. The configured starter vehicle is used where no
+     * equipment has been reported.
+     *
+     * @param tick control tick used for the shared step cache
+     * @param consist physical carriage IDs, with no duplicates
+     * @param command shared traction and braking command
+     * @param speed signed starting speed in blocks per tick
+     * @return next signed speed in blocks per tick, or empty if integration cannot proceed
+     */
     public OptionalDouble stepWithBasicVehicle(
             long tick, List<UUID> consist, CabCommand command, double speed) {
         return step(
                 tick, consist, id -> command.signedTraction(), id -> command.brake(), speed, true);
     }
 
+    /**
+     * Uses shared traction and looks up each carriage's own brake demand, clamped to the unit
+     * interval. Missing reports may use the starter vehicle.
+     *
+     * @param tick control tick used for the shared step cache
+     * @param consist physical carriage IDs, with no duplicates
+     * @param command command supplying signed traction
+     * @param carriageBrake function returning the brake demand for a physical carriage ID
+     * @param speed signed starting speed in blocks per tick
+     * @return next signed speed in blocks per tick, or empty if integration cannot proceed
+     */
     public OptionalDouble stepWithBasicVehicle(
             long tick,
             List<UUID> consist,
@@ -157,7 +271,18 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
                 true);
     }
 
-    /** Consume the outputs of the individual CDSs exactly once per integration step. */
+    /**
+     * Consume the outputs of the individual CDSs exactly once per integration step.
+     * <p>Only a controlled Lattice-mode local output supplies traction. Brake demand is read per
+     * carriage, not copied from the train-wide actuator summary. Missing reports may use the starter
+     * vehicle.
+     *
+     * @param tick control tick used for the shared step cache
+     * @param consist physical carriage IDs, with no duplicates
+     * @param circuit circuit providing the local output and brake demand by carriage ID
+     * @param speed signed starting speed in blocks per tick
+     * @return next signed speed in blocks per tick, or empty if integration cannot proceed
+     */
     public OptionalDouble stepCarriages(
             long tick,
             List<UUID> consist,

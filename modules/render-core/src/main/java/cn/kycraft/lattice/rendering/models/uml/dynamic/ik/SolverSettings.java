@@ -3,6 +3,22 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.ik;
 /**
  * 每算法分支的完整配置；字段构造后不变、可跨模型共享、不含 Bone，绑定后不得回改；
  * parser 已把输入单位转成 block/radian。已知算法分支的字段组合必须完整，不得创建部分配置。
+ *
+ * <p>构造时检查公共数值边界和已知内置算法的字段组合。算法能否解析以及变量尺度与实际自由度是否匹配，取决于所用 provider 和骨架链。</p>
+ *
+ * @param algorithm 非空白的 provider ID；这里只校验配置，不注册或创建 solver
+ * @param positionTolerance 有限且大于零的位置容差，单位为 block
+ * @param orientationTolerance 有限且大于零的朝向容差，单位为 radian
+ * @param maxRotationStep 有限、非负的最大旋转步长，单位为 radian
+ * @param totalStepBudget 每次求解的正工作单元预算，不是迭代次数
+ * @param outerPasses Caliko 外循环次数；内置 Caliko 分支使用正值，DLS 分支为零
+ * @param fabrikIterations 每轮 Caliko 的 FABRIK 迭代上限；DLS 分支为零
+ * @param iterations DLS 迭代上限；内置 Caliko 分支为零
+ * @param damping DLS 的正阻尼系数；内置 Caliko 分支为零
+ * @param maxTranslationStep DLS 的正平移步长上限（block）；内置 Caliko 分支为零
+ * @param characteristicLength DLS 的正特征长度（block）；内置 Caliko 分支为零
+ * @param variableScales 以自由度为索引的有限正尺度；构造和读取均复制，null 视为空数组
+ * @param seedStrategy DLS 的非空白初始姿态策略名；内置 Caliko 使用空串，null 视为空串
  */
 public record SolverSettings(
         /** 单位：无。provider ID，例如 lattice:caliko；是否注册由 binder 检查。 */
@@ -32,6 +48,24 @@ public record SolverSettings(
         /** 单位：无。DLS seed 策略；不存 runtime 历史解，其他分支为空串。 */
         String seedStrategy) {
 
+    /**
+     * 校验共同数值边界、内置算法的互斥字段，并复制变量尺度数组。
+     *
+     * @param algorithm 非空白的 provider ID；这里只校验配置，不注册或创建 solver
+     * @param positionTolerance 有限且大于零的位置容差，单位为 block
+     * @param orientationTolerance 有限且大于零的朝向容差，单位为 radian
+     * @param maxRotationStep 有限、非负的最大旋转步长，单位为 radian
+     * @param totalStepBudget 每次求解的正工作单元预算，不是迭代次数
+     * @param outerPasses Caliko 外循环次数；内置 Caliko 分支使用正值，DLS 分支为零
+     * @param fabrikIterations 每轮 Caliko 的 FABRIK 迭代上限；DLS 分支为零
+     * @param iterations DLS 迭代上限；内置 Caliko 分支为零
+     * @param damping DLS 的正阻尼系数；内置 Caliko 分支为零
+     * @param maxTranslationStep DLS 的正平移步长上限（block）；内置 Caliko 分支为零
+     * @param characteristicLength DLS 的正特征长度（block）；内置 Caliko 分支为零
+     * @param variableScales 以自由度为索引的有限正尺度；构造和读取均复制，null 视为空数组
+     * @param seedStrategy DLS 的非空白初始姿态策略名；内置 Caliko 使用空串，null 视为空串
+     * @throws IllegalArgumentException 如果共同数值、预算、迭代数或内置算法的字段组合不合法
+     */
     public SolverSettings {
         algorithm = IkValidation.requireIdentifier(algorithm, "solver.algorithm");
         variableScales = variableScales == null ? new float[0] : variableScales.clone();
@@ -72,6 +106,11 @@ public record SolverSettings(
         }
     }
 
+    /**
+     * 返回变量尺度的独立副本；修改返回值不改变此配置。
+     *
+     * @return 与内部数组值相同的独立数组
+     */
     @Override
     public float[] variableScales() {
         return variableScales.clone();
@@ -79,6 +118,8 @@ public record SolverSettings(
 
     /**
      * 单位：block/radian。新格式 Caliko 默认：0.000625 block、0.1°、45°、预算 256、8×16。
+     *
+     * @return 使用 Caliko 默认位置/朝向容差、旋转步长与循环预算的配置
      */
     public static SolverSettings calikoDefaults() {
         return new SolverSettings("lattice:caliko", 0.000625f, (float) Math.toRadians(0.1),

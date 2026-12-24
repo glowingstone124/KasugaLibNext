@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Owner-generic animation state machine. The whole API is parameterized by {@link Owner}, so
+ * Owner-generic animation state machine. The whole API is parameterized by {@code Owner}, so
  * {@code ctx.owner()} is fully typed (no casts). Built via the lambda DSL:
  *
  * <pre>{@code
@@ -36,7 +36,9 @@ import java.util.function.Consumer;
  *
  * <p>The typed value store ({@link #vars()} / {@link #mutableVars()}) holds {@link StateVar}-keyed values
  * (the FSM analog of Minecraft's {@code DataComponentMap}); signals are ordinary typed vars, and triggers are
- * ephemeral {@code StateVar<Boolean>}s cleared at the end of every tick.
+ * ephemeral {@code StateVar<Boolean>}s cleared at the end of a logic-enabled tick.
+ *
+ * @param <Owner> application object made available to this machine’s layer callbacks
  */
 public final class StateMachine<Owner> {
 
@@ -60,12 +62,24 @@ public final class StateMachine<Owner> {
         this.owner = owner;
     }
 
+    /**
+     * Starts a builder around a new machine with the supplied owner.
+     *
+     * @param <O> owner type supplied to state callbacks
+     * @param owner owner retained by the machine
+     * @return a builder for the new machine
+     */
     public static <O> Builder<O> builder(O owner) {
         return new Builder<>(owner);
     }
 
     //region api
 
+    /**
+     * Returns the same owner reference supplied to the builder.
+     *
+     * @return the application object used by this machine’s callbacks
+     */
     public Owner owner() {
         return owner;
     }
@@ -110,18 +124,38 @@ public final class StateMachine<Owner> {
         return null;
     }
 
+    /**
+     * Selects the recipient of the blended pose. A null sink leaves the machine ticking without composing an output pose. A sink first attached by a callback is included in that same tick’s final flush.
+     *
+     * @param sink pose recipient, or null to detach it
+     */
     public void setSink(PoseSink sink) {
         this.sink = sink;
     }
 
+    /**
+     * Sets the side marker consulted by animation callbacks. This marker is independent of whether local state logic is enabled.
+     *
+     * @param clientSide true for a client-side instance
+     */
     public void setClientSide(boolean clientSide) {
         this.clientSide = clientSide;
     }
 
+    /**
+     * Reads the machine revision carried in snapshots. A local tick that reports a layer change or an applied reconciliation can advance the revision; restoring a checkpoint reinstates its saved value.
+     *
+     * @return the current machine revision, distinct from the tick count
+     */
     public int version() {
         return version;
     }
 
+    /**
+     * Reports the side marker set by the builder or by {@link #setClientSide(boolean)}.
+     *
+     * @return whether this instance is marked client-side
+     */
     public boolean isClientSide() {
         return clientSide;
     }
@@ -136,18 +170,36 @@ public final class StateMachine<Owner> {
         return logicEnabled;
     }
 
+    /**
+     * Selects whether ticks evaluate local layer logic. With logic disabled, ticks advance puppet interpolation and may still flush a pose; they leave ephemeral variables in place.
+     *
+     * @param logicEnabled true to run local layer logic and its end-of-tick cleanup
+     */
     public void setLogicEnabled(boolean logicEnabled) {
         this.logicEnabled = logicEnabled;
     }
 
+    /**
+     * Reads the number of completed tick calls in the current machine state. Both normal and puppet ticks count; restoring a checkpoint reinstates the saved count.
+     *
+     * @return the current completed-tick count
+     */
     public long tickCount() {
         return tickCount;
     }
 
+    /**
+     * Advances one default 20 Hz animation step, equivalent to {@code tick(1f / 20f)}.
+     */
     public void tick() {
         tick(1f / 20f);
     }
 
+    /**
+     * Advances each layer in registration order. A logic-enabled tick evaluates local layer transitions and clears ephemeral variables; a puppet tick advances interpolation. An attached sink receives the composed result even if there are no active channels.
+     *
+     * @param dt elapsed animation time for this step, in seconds
+     */
     public void tick(float dt) {
         blender.reset();
         boolean compose = sink != null;
@@ -258,7 +310,9 @@ public final class StateMachine<Owner> {
 
     /**
      * Fire a tick-scoped trigger — an ephemeral {@link StateVar}{@code <Boolean>} — for this tick. It is
-     * cleared at the end of the tick by {@link #tick(float)} (along with every other ephemeral var).
+     * cleared at the end of a logic-enabled {@link #tick(float)} along with the other ephemeral variables.
+     *
+     * @param trigger trigger to raise, or null to leave the store unchanged
      */
     public void trigger(StateVar<Boolean> trigger) {
         if (trigger != null) {
@@ -511,6 +565,11 @@ public final class StateMachine<Owner> {
 
     //endregion
 
+    /**
+     * Collects layers and configuration for one machine. {@link #build()} returns that same machine, so changes made through the builder stay visible to callers holding it.
+     *
+     * @param <O> type of the application owner
+     */
     public static final class Builder<O> {
 
         private final StateMachine<O> machine;
@@ -519,13 +578,27 @@ public final class StateMachine<Owner> {
             this.machine = new StateMachine<>(owner);
         }
 
+        /**
+         * Configures a new layer and registers it after the callback finishes.
+         *
+         * @param id identifier assigned to the new layer
+         * @param config callback that configures the layer
+         * @return this builder
+         * @throws IllegalStateException if a layer with this id is already registered
+         */
         public Builder<O> layer(String id, Consumer<Layer<O>> config) {
             Layer<O> layer = new Layer<>(id);
             config.accept(layer);
             return layer(layer);
         }
 
-        /** Register a pre-built layer: starts it, appends it, and indexes it by id. */
+        /**
+         * Starts the supplied layer, appends it in build order and indexes it by id.
+         *
+         * @param layer prepared layer to register
+         * @return this builder
+         * @throws IllegalStateException if a layer with the same id is already registered
+         */
         public Builder<O> layer(Layer<O> layer) {
             if (machine.layersById.containsKey(layer.id())) {
                 throw new IllegalStateException("duplicate layer id '" + layer.id() + "'");
@@ -536,11 +609,23 @@ public final class StateMachine<Owner> {
             return this;
         }
 
+        /**
+         * Configures the recipient of the machine’s blended pose.
+         *
+         * @param sink pose recipient, or null for a machine without a direct output
+         * @return this builder
+         */
         public Builder<O> sink(PoseSink sink) {
             machine.sink = sink;
             return this;
         }
 
+        /**
+         * Adds the supplied declarations to this machine’s declared-variable set. A null collection leaves the set unchanged.
+         *
+         * @param vars declarations to include
+         * @return this builder
+         */
         public Builder<O> declaredVars(Set<StateVar<?>> vars) {
             if (vars != null) {
                 machine.declaredVars.addAll(vars);
@@ -548,11 +633,22 @@ public final class StateMachine<Owner> {
             return this;
         }
 
+        /**
+         * Sets the machine’s side marker without changing the logic-enabled flag.
+         *
+         * @param clientSide true to mark the machine as client-side
+         * @return this builder
+         */
         public Builder<O> clientSide(boolean clientSide) {
             machine.clientSide = clientSide;
             return this;
         }
 
+        /**
+         * Returns the machine configured by this builder; repeated calls return the same object.
+         *
+         * @return the configured state machine
+         */
         public StateMachine<O> build() {
             return machine;
         }

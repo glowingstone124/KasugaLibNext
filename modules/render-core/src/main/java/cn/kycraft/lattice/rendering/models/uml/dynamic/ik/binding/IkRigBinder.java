@@ -57,6 +57,10 @@ public final class IkRigBinder {
 
     /**
      * 使用 {@link IkBindOptions#defaults()} 的便捷重载。
+     * @param definition 已校验的 IK 资源定义
+     * @param skeleton 要绑定的骨架
+     * @param roleBindings 从定义中的全部角色到该骨架中骨骼的映射
+     * @return 绑定结果及诊断
      */
     public static IkBindResult bind(IkAssetDefinition definition, Skeleton skeleton,
             Map<String, Bone> roleBindings) {
@@ -65,6 +69,11 @@ public final class IkRigBinder {
 
     /**
      * 使用默认 provider registry（{@link IkSolverRegistry#defaults()}）的便捷重载。
+     * @param definition 已校验的 IK 资源定义
+     * @param skeleton 要绑定的骨架
+     * @param roleBindings 从定义中的全部角色到该骨架中骨骼的映射
+     * @param options 链和组的有效 ID 前缀选项
+     * @return 绑定结果及诊断
      */
     public static IkBindResult bind(IkAssetDefinition definition, Skeleton skeleton,
             Map<String, Bone> roleBindings, IkBindOptions options) {
@@ -82,6 +91,7 @@ public final class IkRigBinder {
      * @param roleBindings role→Bone 映射；key 集合必须与 {@code definition.roles()} 精确相等
      * @param options      chain/group 有效 ID 前缀；null 视作参数错误
      * @param solvers      算法 ID → provider 的不可变 registry；null 视作参数错误
+     * @return 成功时包含不可变绑定及可选警告，失败时包含错误诊断
      */
     public static IkBindResult bind(IkAssetDefinition definition, Skeleton skeleton,
             Map<String, Bone> roleBindings, IkBindOptions options, IkSolverRegistry solvers) {

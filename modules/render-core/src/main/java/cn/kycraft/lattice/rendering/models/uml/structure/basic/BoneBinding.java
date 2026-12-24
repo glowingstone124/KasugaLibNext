@@ -9,6 +9,11 @@ import lombok.Getter;
 import lombok.NonNull;
 import org.jetbrains.annotations.Nullable;
 
+/**
+ * The bone influences and deformation function attached to a model vertex. The constructor
+ * clones the influence array and normalizes a nonempty set of weights if their sum differs
+ * from one by more than {@code 1e-7}.
+ */
 @Getter
 public class BoneBinding {
 
@@ -21,6 +26,16 @@ public class BoneBinding {
     @NonNull
     private final BoneBindingFunc func;
 
+    /**
+     * Creates a binding from ordered bone/weight pairs. Empty arrays represent no influences;
+     * nonempty arrays require finite, nonnegative weights with a positive total. Normalization
+     * replaces entries in the binding's array without modifying the caller's array.
+     *
+     * @param weights ordered bone and weight pairs
+     * @param func vertex deformation function
+     * @param data optional format-specific binding metadata
+     * @throws IllegalArgumentException if a weight is negative or non-finite, or a nonempty array has no finite positive total
+     */
     public BoneBinding(Pair<Bone, Float>[] weights, BoneBindingFunc func, BoneBindingData data) {
         this.weights = weights.clone();
         this.data = data;

@@ -30,61 +30,135 @@ public final class ParticleInstance {
         visible = builder.visible;
     }
 
+    /**
+     * Starts a visible particle at a copy of the supplied transform. Its default velocity is zero,
+     * its color is opaque white and it has no attributes or behavior.
+     *
+     * @param transform initial particle transform
+     * @return a fresh builder
+     */
     public static Builder builder(Transform transform) {
         return new Builder(transform);
     }
 
+    /**
+     * Copies the current particle transform.
+     *
+     * @return an independent transform
+     */
     public synchronized Transform transform() {
         return transform.copy();
     }
 
+    /**
+     * Replaces the transform with a copy of the supplied value.
+     *
+     * @param value new transform
+     */
     public synchronized void transform(Transform value) {
         transform = Objects.requireNonNull(value, "value").copy();
     }
 
-    /** Applies a mutation to a private transform copy and commits it atomically. */
+    /**
+     * Applies a mutation to a private transform copy and commits it atomically.
+     *
+     * <p>A throwing callback does not commit the working copy. Do not retain it: after a
+     * successful return it becomes the stored transform.
+     *
+     * @param mutation operation to apply to the working copy
+     */
     public synchronized void transform(Consumer<Transform> mutation) {
         Transform next = transform.copy();
         Objects.requireNonNull(mutation, "mutation").accept(next);
         transform = next;
     }
 
+    /**
+     * Copies the current velocity.
+     *
+     * @return an independent velocity vector
+     */
     public synchronized Vector3f velocity() {
         return new Vector3f(velocity);
     }
 
+    /**
+     * Replaces the stored velocity with a copy.
+     *
+     * @param value new velocity
+     */
     public synchronized void velocity(Vector3f value) {
         velocity = new Vector3f(Objects.requireNonNull(value, "value"));
     }
 
+    /**
+     * Copies the current color.
+     *
+     * @return an independent RGBA vector
+     */
     public synchronized Vector4f color() {
         return new Vector4f(color);
     }
 
+    /**
+     * Replaces the stored color with a copy.
+     *
+     * @param value new color
+     */
     public synchronized void color(Vector4f value) {
         color = new Vector4f(Objects.requireNonNull(value, "value"));
     }
 
+    /**
+     * Copies the current custom attributes.
+     *
+     * @return an independent attribute array
+     */
     public synchronized float[] attributes() {
         return attributes.clone();
     }
 
+    /**
+     * Replaces the stored custom attributes with a copy.
+     *
+     * @param values new custom attributes
+     */
     public synchronized void attributes(float... values) {
         attributes = Objects.requireNonNull(values, "values").clone();
     }
 
+    /**
+     * Reports whether this instance is eligible for visibility-filtered packing.
+     *
+     * @return the instance visibility flag
+     */
     public synchronized boolean visible() {
         return visible;
     }
 
+    /**
+     * Changes the visibility flag without removing the instance from its group.
+     *
+     * @param value true to allow visibility-filtered packing
+     */
     public synchronized void visible(boolean value) {
         visible = value;
     }
 
+    /**
+     * Reads the optional object-level update callback.
+     *
+     * @return the installed behavior, or null when absent
+     */
     public synchronized ParticleBehavior behavior() {
         return behavior;
     }
 
+    /**
+     * Installs or clears the per-instance group-update callback.
+     *
+     * @param value behavior to invoke, or null to clear it
+     */
     public synchronized void behavior(ParticleBehavior value) {
         behavior = value;
     }
@@ -131,6 +205,9 @@ public final class ParticleInstance {
         visible = source.visible(index);
     }
 
+    /**
+     * Builds a particle instance from an initial transform and optional render and behavior state.
+     */
     public static final class Builder {
         private final Transform transform;
         private Vector3f velocity = new Vector3f();
@@ -143,31 +220,67 @@ public final class ParticleInstance {
             this.transform = Objects.requireNonNull(transform, "transform").copy();
         }
 
+        /**
+         * Copies the initial velocity.
+         *
+         * @param value initial velocity
+         * @return this builder
+         */
         public Builder velocity(Vector3f value) {
             velocity = new Vector3f(Objects.requireNonNull(value, "value"));
             return this;
         }
 
+        /**
+         * Copies the initial color.
+         *
+         * @param value initial RGBA color
+         * @return this builder
+         */
         public Builder color(Vector4f value) {
             color = new Vector4f(Objects.requireNonNull(value, "value"));
             return this;
         }
 
+        /**
+         * Copies the initial attribute values.
+         *
+         * @param values ordered custom attributes
+         * @return this builder
+         */
         public Builder attributes(float... values) {
             attributes = Objects.requireNonNull(values, "values").clone();
             return this;
         }
 
+        /**
+         * Sets the behavior invoked during object-level group updates.
+         *
+         * @param value non-null callback
+         * @return this builder
+         */
         public Builder behavior(ParticleBehavior value) {
             behavior = Objects.requireNonNull(value, "value");
             return this;
         }
 
+        /**
+         * Sets the initial visibility flag.
+         *
+         * @param value true to allow this instance into visible batches
+         * @return this builder
+         */
         public Builder visible(boolean value) {
             visible = value;
             return this;
         }
 
+        /**
+         * Builds a particle with private copies of its transform, velocity, color and attributes;
+         * a configured behavior is retained by reference.
+         *
+         * @return a new particle instance
+         */
         public ParticleInstance build() {
             return new ParticleInstance(this);
         }

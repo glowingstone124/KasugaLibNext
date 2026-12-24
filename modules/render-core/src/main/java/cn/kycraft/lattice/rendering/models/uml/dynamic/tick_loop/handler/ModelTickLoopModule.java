@@ -4,20 +4,47 @@ import cn.kycraft.lattice.rendering.models.uml.dynamic.tick_loop.PendingTransfor
 import cn.kycraft.lattice.rendering.models.uml.dynamic.tick_loop.ModelTickLoop;
 import cn.kycraft.lattice.rendering.models.uml.structure.Model;
 
+/**
+ * Stage in the ordered pipeline of a model instance, accessed through its {@link ModelTickLoop}.
+ */
 public interface ModelTickLoopModule {
 
     /**
-     * Processes the model-root transform at index {@code 0} and the transform
-     * for {@code Skeleton.getBones()[i]} at index {@code i + 1}.
+     * Performs the stage’s regular per-evaluation work. Pending index zero is the root; bone i occupies
+     * index i + 1.
+     *
+     * @param model model being evaluated
+     * @param transforms mutable pending slots: root at index zero, then bones in skeleton-array order
+     * @param loop owning evaluation loop
+     * @param deltaTime elapsed frame time in seconds
      */
     void tick(Model model, PendingTransform[] transforms, ModelTickLoop loop, float deltaTime);
 
-    /** Fixed-step controller hook; animation, IK and frame callbacks are not repeated here. */
+    /**
+     * Runs controller work immediately before a physics substep when invoked by the loop. The default
+     * hook leaves the pose unchanged.
+     *
+     * @param model model being evaluated
+     * @param loop active evaluation loop
+     */
     default void beforePhysicsStep(Model model, ModelTickLoop loop) {}
 
-    /** Physics-slot commit hook after a shared-world barrier, before downstream observers run. */
+    /**
+     * Commits the physics-slot result after a shared solve and before suffix stages observe it. The
+     * default implementation performs no commit.
+     *
+     * @param model model being evaluated
+     * @param transforms mutable pending slots: root at index zero, then bones in skeleton-array order
+     * @param loop active shared evaluation loop
+     * @param deltaTime elapsed frame time in seconds
+     */
     default void afterSharedPhysics(Model model, PendingTransform[] transforms,
                                     ModelTickLoop loop, float deltaTime) {}
 
+    /**
+     * Releases state owned by this stage when the loop is destroyed.
+     *
+     * @param model model whose stage resources are being cleaned up
+     */
     void destroy(Model model);
 }

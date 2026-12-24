@@ -31,7 +31,11 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
-/** Owns a local model instance and transparent depth canvas, without mounting it in the world. */
+/**
+ * Client-side renderer for a model inside a Minecraft GUI. It owns a transparent offscreen canvas
+ * and an input source; its frame texture is borrowed by the caller for display or processing.
+ * The source can be used without mounting a model in a world scene.
+ */
 @EventBusSubscriber(modid = Lattice.MODID, value = Dist.CLIENT)
 public final class GuiModelPreview implements AutoCloseable {
     private static final java.util.Set<GuiModelPreview> WORLD_PREVIEWS = new java.util.LinkedHashSet<>();
@@ -56,7 +60,11 @@ public final class GuiModelPreview implements AutoCloseable {
     private ModelPreviewCamera.Frame pickCamera;
     private record View(float yaw, float pitch, float zoom, float panX, float panY) {}
 
-    /** Resolves the current publication on every draw, including resource reloads. */
+    /**
+     * Looks up the current model publication on each draw, including after resource reloads.
+     * @param model resource location of the published model asset
+     * @param modelName optional submodel name in that publication
+     */
     public GuiModelPreview(ResourceLocation model, @Nullable String modelName) {
         this(() -> {
             var published = LatticeModelPipelines.publishedSource(new McModelAssemblies.Reference(model, modelName));
@@ -64,32 +72,94 @@ public final class GuiModelPreview implements AutoCloseable {
         });
     }
 
-    /** The supplier lends an asset; the preview owns only its private instance and GPU resources. */
+    /**
+     * Wraps a model asset supplier in a private UML preview instance. The supplier lends the asset;
+     * closing the preview releases its instance and render resources.
+     * @param source supplier of the current model, which may be unavailable at draw time
+     */
     public GuiModelPreview(Supplier<@Nullable Model> source) {
         this(new UmlPreviewSource(source), false);
     }
 
-    /** Takes ownership of a native/composed source. Create, structures and .litematic use this same entry. */
+    /**
+     * Takes ownership of a Minecraft model source and makes a sampleable depth texture available
+     * to a frame processor. Pass a borrowed-source view when another object must retain ownership.
+     * @param source native or composed model source to snapshot and close
+     * @throws NullPointerException when the source is null
+     */
     public GuiModelPreview(MinecraftModelSource source) {
         this(source, true);
     }
     private GuiModelPreview(MinecraftModelSource source, boolean sampleDepth) {
         minecraftSource = Objects.requireNonNull(source); canvas = canvas(sampleDepth);
     }
+    /**
+     * Selects the layout used for subsequent source snapshots.
+     * @param value layer selection, axis and separation
+     * @throws NullPointerException when the layout is null
+     */
     public void setLayers(LayerLayout value) { layers = Objects.requireNonNull(value); }
+    /**
+     * Reads the current source layer selection.
+     * @return layout used on the next render
+     */
     public LayerLayout layers() { return layers; }
+    /**
+     * Reads the last recorded source or offscreen-processing diagnostic. A successfully processed
+     * frame clears a previous diagnostic.
+     * @return diagnostic text, or null when no failure has been recorded or the previous one was cleared
+     */
     @Nullable public String failure() { return failure; }
+    /**
+     * Borrowed inputs to the current render-thread frame processor. The projection is the same
+     * matrix used for drawing and picking; processors can copy it for their own calculations.
+     * @param color current read-only color texture in framebuffer pixels
+     * @param depthTexture sampleable depth texture id, or zero for a renderbuffer-backed canvas
+     * @param projection orthographic projection used for the source snapshot
+     */
     public record PreviewFrame(FrameTexture color, int depthTexture, Matrix4f projection) {}
-    @FunctionalInterface public interface FrameProcessor { FrameTexture process(PreviewFrame frame); }
-    /** Render-thread callback. Returned texture is borrowed; the callback owns its post-process targets. */
+    /**
+     * Render-thread transformation applied after the source has drawn and before GUI composition.
+     * The processor owns any targets it allocates.
+     */
+    @FunctionalInterface public interface FrameProcessor {
+        /**
+         * Produces the texture composited into the GUI. Returning the input color presents the
+         * unmodified frame.
+         * @param frame borrowed color, optional depth texture and projection for this render
+         * @return borrowed texture with a positive texture id and exactly the input dimensions
+         */
+        FrameTexture process(PreviewFrame frame);
+    }
+    /**
+     * Replaces the render-thread post-processor. It is called after the canvas render and before
+     * composition; the caller retains ownership of any targets the processor creates.
+     * @param value processor to use on subsequent draws
+     * @throws NullPointerException when the processor is null
+     */
     public void setFrameProcessor(FrameProcessor value) { processor = Objects.requireNonNull(value); }
 
-    /** Radians; can be changed by a UI toolkit's input thread without issuing GL calls. */
+    /**
+     * Sets finite orbit angles and positive zoom and resets pan to zero. This update does not
+     * issue GL calls.
+     * @param yaw rotation about Y in radians
+     * @param pitch rotation about X in radians
+     * @param zoom finite positive magnification
+     * @throws IllegalArgumentException when an angle or zoom is non-finite, or zoom is not positive
+     */
     public void setView(float yaw, float pitch, float zoom) {
         setView(yaw, pitch, zoom, 0, 0);
     }
 
-    /** Pan is measured in viewport fractions, +X right and +Y down, independently of rotation/zoom. */
+    /**
+     * Sets orbit, zoom and viewport-relative pan together without issuing GL calls.
+     * @param yaw finite yaw in radians
+     * @param pitch finite pitch in radians
+     * @param zoom finite positive magnification
+     * @param panX finite horizontal pan as a fraction of viewport width, positive to the right
+     * @param panY finite vertical pan as a fraction of viewport height, positive downwards
+     * @throws IllegalArgumentException when any setting is non-finite or zoom is not positive
+     */
     public void setView(float yaw, float pitch, float zoom, float panX, float panY) {
         if (!Float.isFinite(yaw) || !Float.isFinite(pitch) || !Float.isFinite(zoom) || zoom <= 0
                 || !Float.isFinite(panX) || !Float.isFinite(panY))
@@ -97,12 +167,34 @@ public final class GuiModelPreview implements AutoCloseable {
         view = new View(yaw, pitch, zoom, panX, panY);
     }
 
+    /**
+     * Counts successful GUI compositions by this preview.
+     * @return number of frames composited since construction
+     */
     public long renderedFrames() { return renderedFrames; }
+    /**
+     * Reports whether this preview has been released explicitly or on a level change.
+     * @return true after close
+     */
     public boolean isClosed() { return closed; }
-    /** Borrowed read-only frame, valid until the next render/resize/close; never delete its objects. */
+    /**
+     * Reads the texture last successfully composited into the GUI. The handle is borrowed; the
+     * next render, size change or close can invalidate its contents.
+     * @return most recently published frame, or null before first success, after invalidation or after close
+     */
     @Nullable public cn.kycraft.lattice.rendering.output.FrameTexture currentFrame() { return currentFrame; }
+    /**
+     * Returns the UML preview's current private model instance, when the input adapter provides one.
+     * @return current instance, or null for native/composed inputs or when no UML instance is available
+     */
     @Nullable public ModelInstance instance() { return minecraftSource instanceof UmlPreviewSource uml ? uml.instance() : null; }
-    /** Viewport fractions (0..1 from the top-left). Uses the most recently completed displayed snapshot. */
+    /**
+     * Ray-picks the most recently prepared model snapshot using its own preview camera. Call on
+     * the render thread with fractions measured from the top-left.
+     * @param x horizontal viewport fraction in [0, 1]
+     * @param y vertical viewport fraction in [0, 1]
+     * @return nearest source hit, or empty outside the viewport, without a prepared frame or after close
+     */
     public java.util.Optional<MinecraftModelSource.BlockHit> pick(double x, double y) {
         RenderSystem.assertOnRenderThread();
         if (closed || pickFrame == null || pickCamera == null || x < 0 || y < 0 || x > 1 || y > 1
@@ -113,11 +205,35 @@ public final class GuiModelPreview implements AutoCloseable {
         return pickFrame.pick(new net.minecraft.world.phys.Vec3(from), new net.minecraft.world.phys.Vec3(to));
     }
 
-    /** Client render thread only; respects the caller's pose and clipping when compositing. */
+    /**
+     * Composites a fully opaque preview through the current GUI pose and clipping on the render
+     * thread.
+     * @param graphics Minecraft GUI context
+     * @param x left edge in GUI coordinates
+     * @param y top edge in GUI coordinates
+     * @param width GUI-space width before framebuffer scaling
+     * @param height GUI-space height before framebuffer scaling
+     * @param partialTick interpolation fraction for sampling the source
+     * @return true if this call composited a frame
+     */
     public boolean render(GuiGraphics graphics, float x, float y, int width, int height, float partialTick) {
         return render(graphics, x, y, width, height, partialTick, 1);
     }
 
+    /**
+     * Snapshots the source, renders it to a framebuffer-sized canvas, then composites the chosen
+     * frame into the provided GUI rectangle with premultiplied opacity. A closed preview, empty
+     * rectangle, zero opacity or unavailable source produces no composition.
+     * @param graphics Minecraft GUI context
+     * @param x left edge in GUI coordinates
+     * @param y top edge in GUI coordinates
+     * @param width requested GUI-space width
+     * @param height requested GUI-space height
+     * @param partialTick interpolation fraction for the source
+     * @param opacity finite opacity from zero through one
+     * @return true after successful composition
+     * @throws IllegalArgumentException when opacity is non-finite or outside [0, 1]
+     */
     public boolean render(GuiGraphics graphics, float x, float y, int width, int height, float partialTick, float opacity) {
         RenderSystem.assertOnRenderThread();
         if (!Float.isFinite(opacity) || opacity < 0 || opacity > 1) throw new IllegalArgumentException("Invalid preview opacity");
@@ -190,6 +306,10 @@ public final class GuiModelPreview implements AutoCloseable {
         currentFrame = frame; renderedFrames++; return true;
     }
 
+    /**
+     * On the render thread, invalidates the frame and pick state and releases the source, render
+     * buffers and canvas. Repeated calls leave an already closed preview unchanged.
+     */
     @Override public void close() {
         RenderSystem.assertOnRenderThread();
         if (closed) return;
@@ -197,6 +317,10 @@ public final class GuiModelPreview implements AutoCloseable {
         try { minecraftSource.close(); }
         finally { try { if (nativeBuffers != null) nativeBuffers.close(); } finally { canvas.close(); } }
     }
+    /**
+     * Closes previews bound to a client level that is no longer Minecraft's current level.
+     * @param event client post-tick notification
+     */
     @SubscribeEvent public static void worldChanged(ClientTickEvent.Post event) {
         var level = Minecraft.getInstance().level;
         for (GuiModelPreview preview : java.util.List.copyOf(WORLD_PREVIEWS)) if (preview.boundLevel != level) preview.close();

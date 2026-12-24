@@ -7,19 +7,9 @@ import cn.kycraft.lattice.rendering.models.uml.dynamic.fsm.state.StateVarType;
 import cn.kycraft.lattice.scripting.security.Api;
 
 /**
- * The script-facing context handed to JS guards/actions. A thin {@code @Api}-annotated adapter over the
- * real {@link StateContext} (which lives in the modelling module and cannot be exported to JS directly —
- * the {@code @Api} marker is in this scripting module, and modelling must not depend on scripting).
- *
- * <p>JS receives this object (proxied by the engine) when a guard/action callback fires, so
- * {@code ctx.owner()}, {@code ctx.get("ns:speed")}, {@code ctx.trigger("ns:jump")} are all callable from
- * JS. Var access is by full id string ({@code "namespace:path"}), resolved against the shared
- * {@link StateVarRegistry}; values are coerced/boxed via {@link StateValueCoercer} the same way
- * {@link AnimatorApi} does it, so floats arrive as JS numbers, vec3 as {@code [x,y,z]} arrays, etc.
- *
- * <p>Owner identity is preserved: a JS object passed as the owner to {@code AnimatorBuilder.instantiate}
- * round-trips as the same underlying V8 object, so JS-side mutations stay visible to guards and writes
- * made through {@code ctx.owner()} propagate back.
+ * View of the current machine, layer and state passed to script guards and actions. Variable access
+ * resolves ids against the shared registry and reads or writes the live machine store. It uses {@link
+ * StateValueCoercer} for values crossing the script boundary.
  */
 public final class ScriptFsmContext {
 

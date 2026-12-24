@@ -26,8 +26,10 @@ public record LightFrame(LightSource source, Matrix4d transform) {
     public LightFrame(LightSource source, Matrix4dc transform) { this(source, new Matrix4d(transform)); }
 
     /**
-     * Validates and copies the frame values.
+     * Retains the immutable light settings and copies the matrix, including its translation.
      *
+     * @param source immutable settings expressed in local light coordinates
+     * @param transform finite, affine, invertible matrix mapping those coordinates into world space
      * @throws NullPointerException if {@code source} or {@code transform} is {@code null}
      * @throws IllegalArgumentException if the transform is non-finite, non-affine or singular
      */

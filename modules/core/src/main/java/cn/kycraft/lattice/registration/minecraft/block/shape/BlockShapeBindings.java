@@ -19,7 +19,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * Installs compiled plans once per block and resolves them without parsing or converting geometry.
+ * Resolves block-state query slots from a compiled per-block table. Installation converts authoring geometry once; lookup uses the captured state identity and the requested slot.
  */
 public final class BlockShapeBindings {
     private static final Map<Block, InstalledBlockShapes> INSTALLED = new ConcurrentHashMap<>();
@@ -28,17 +28,27 @@ public final class BlockShapeBindings {
     }
 
     /**
-     * Installs a compiled plan. Call this after the block object exists and before its state caches
-     * initialize; {@code BlockReg} performs that sequencing for every factory-created block.
+     * Installs a nonempty plan with ordinary collision bounds. Register it after construction of the block and before initialization of the state shape caches. An empty plan leaves existing bindings as they are.
+     *
+     * @param block registry object owning the state table
+     * @param plan per-state input selections
+     * @throws NullPointerException if either input is null
+     * @throws IllegalArgumentException if a state key, slot alias cycle or geometry is invalid
+     * @throws IllegalStateException if installing a nonempty plan would replace an existing table
      */
     public static void install(Block block, BlockShapePlan plan) {
         install(block, plan, state -> false);
     }
 
     /**
-     * Installs a compiled plan while clipping collision to the anchor cell only for selected states.
-     * The unclipped collision remains available through {@link #resolveFull(BlockState, ShapeSlot,
-     * Supplier)} for multi-cell companion coverage.
+     * Compiles each specified state and publishes the table for this block. The predicate can clip bound collision geometry to the unit anchor cell; {@link #resolveFull} retains the full collision geometry for companion cells. Missing support and occlusion may derive from collision and outline respectively. Explicit native selections preserve delegation.
+     *
+     * @param block registry object owning the state table
+     * @param plan per-state input selections
+     * @param clipCollisionToAnchor predicate evaluated for each state named in the plan
+     * @throws NullPointerException if a required argument is null
+     * @throws IllegalArgumentException if a state key, slot alias cycle or geometry is invalid
+     * @throws IllegalStateException if installing a nonempty plan would replace an existing table
      */
     public static void install(
             Block block,
@@ -59,18 +69,35 @@ public final class BlockShapeBindings {
         }
     }
 
+    /**
+     * Tests whether the block currently owns a compiled, nonempty state table.
+     *
+     * @param block block to inspect
+     * @return true if a table is installed
+     * @throws NullPointerException if the block is null
+     */
     public static boolean isInstalled(Block block) {
         return INSTALLED.containsKey(block);
     }
 
-    /** Test and lifecycle hook. Production plans stay installed for the registry object's life. */
+    /**
+     * Removes the table for subsequent lookups. Tests and controlled lifecycle code can use this to release a registration; an absent table is already clear.
+     *
+     * @param block block whose table to remove
+     * @throws NullPointerException if the block is null
+     */
     public static void uninstall(Block block) {
         INSTALLED.remove(Objects.requireNonNull(block, "block"));
     }
 
     /**
-     * Returns an installed static shape, or invokes the captured native operation when the block or
-     * slot delegates. Missing and explicit native selections both preserve the original call.
+     * Looks up ordinary query geometry, including any selected anchor-cell collision clipping. Delegated or unbound queries evaluate the supplied native operation; an explicitly empty binding returns its empty voxel shape.
+     *
+     * @param state exact current Minecraft block state
+     * @param slot shape query to resolve
+     * @param nativeQuery original host operation for this query
+     * @return cached bound shape or the result of the fallback
+     * @throws NullPointerException if a required argument is null
      */
     public static VoxelShape resolve(
             BlockState state,
@@ -89,8 +116,13 @@ public final class BlockShapeBindings {
     }
 
     /**
-     * Resolves the unclipped shape before anchor-cell collision clipping. Multi-cell companions
-     * use this result so that selection-only geometry does not leak into neighboring collisions.
+     * Looks up geometry before the optional anchor-cell collision intersection. It shares the ordinary fallback for native and unbound queries. Block collision and state occlusion policy are already applied before this snapshot.
+     *
+     * @param state exact current Minecraft block state
+     * @param slot shape query to resolve
+     * @param nativeQuery original host operation for this query
+     * @return full cached bound shape or the result of the fallback
+     * @throws NullPointerException if a required argument is null
      */
     public static VoxelShape resolveFull(
             BlockState state,

@@ -9,6 +9,8 @@ import java.util.function.Supplier;
 public sealed interface CameraSource permits CameraSource.Player, CameraSource.Free, CameraSource.Fixed {
     /**
      * Returns the kind of camera created from this source.
+     *
+     * @return the behavior for which this source provides creation data
      */
     CameraType type();
 

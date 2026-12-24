@@ -21,6 +21,12 @@ import java.util.Map;
  *
  * <p>当前只接受 schema {@value #FORMAT_VERSION}。快照不参与网络同步，也不编码资源 revision；
  * 需要持久化时由宿主把本值写进自己的数据格式。</p>
+ *
+ * @param formatVersion 快照格式版本；须为 {@value #FORMAT_VERSION}
+ * @param persistentTargets 以原始 target ID 为键的持久目标，不含帧级输入
+ * @param persistentChainOverrides 以有效 chain ID 为键的持久链覆盖
+ * @param chainEnabled 各有效 chain ID 的启用状态；恢复时须与目的 rig 的链 ID 集合相符
+ * @param lastCommittedCorrections 以驱动 role ID 为键的最近已提交局部修正
  */
 public record IkRuntimeSnapshot(
         /** 单位：无。快照 schema 版本；当前只接受 {@value #FORMAT_VERSION}。 */
@@ -37,6 +43,18 @@ public record IkRuntimeSnapshot(
     /** 单位：无。当前唯一支持的快照 schema 版本。 */
     public static final int FORMAT_VERSION = 1;
 
+    /**
+     * 按各映射当前的迭代顺序复制条目，之后不能通过快照视图修改这些映射。
+     * 构造函数只检查格式与条目；与特定 rig 的兼容性在恢复时检查。
+     *
+     * @param formatVersion 快照格式版本；须为 {@value #FORMAT_VERSION}
+     * @param persistentTargets 以原始 target ID 为键的持久目标，不含帧级输入
+     * @param persistentChainOverrides 以有效 chain ID 为键的持久链覆盖
+     * @param chainEnabled 各有效 chain ID 的启用状态；恢复时须与目的 rig 的链 ID 集合相符
+     * @param lastCommittedCorrections 以驱动 role ID 为键的最近已提交局部修正
+     * @throws IllegalArgumentException 如果版本不受支持、任一映射为 null，
+     *         或映射含有 null/空白键或 null 值
+     */
     public IkRuntimeSnapshot {
         if (formatVersion != FORMAT_VERSION) {
             throw new IllegalArgumentException("unsupported snapshot formatVersion: " + formatVersion);

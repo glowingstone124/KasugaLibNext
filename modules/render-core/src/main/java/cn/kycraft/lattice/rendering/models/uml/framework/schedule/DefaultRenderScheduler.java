@@ -6,14 +6,24 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Identity-based, synchronized policy state extracted from the model renderer. */
+/**
+ * Identity-keyed visibility policies and host render marks. All shared map and mark-buffer
+ * access is serialized on one scheduler lock. A new instance is visible, has no distance cap,
+ * and starts with the manual visibility switch enabled.
+ * @param <I> mounted instance type, compared by reference
+ */
 public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
     private final Object lock = new Object();
     private final Map<I, Policy> policies = new IdentityHashMap<>();
     private Set<I> markedThisFrame = Collections.newSetFromMap(new IdentityHashMap<>());
     private Set<I> consumedMarks = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    /** Selects who controls visibility for this instance. */
+    /**
+     * Changes which authority decides visibility while preserving its stored manual switch and distance limit.
+     * @param instance mounted model identity
+     * @param mode visibility authority to select
+     * @throws NullPointerException if the instance or mode is null
+     */
     public void setMode(I instance, RenderScheduleMode mode) {
         Objects.requireNonNull(instance, "instance");
         Objects.requireNonNull(mode, "mode");
@@ -22,6 +32,11 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
+    /**
+     * Reads the active visibility authority.
+     * @param instance mounted model identity
+     * @return selected mode, or {@link RenderScheduleMode#ALWAYS} for an unconfigured instance
+     */
     public RenderScheduleMode mode(I instance) {
         synchronized (lock) {
             Policy policy = policies.get(instance);
@@ -29,7 +44,13 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
-    /** MANUAL mode only: hard show/hide switch. */
+    /**
+     * Selects manual mode and records its persistent visibility switch. The distance gate remains
+     * independent of this switch.
+     * @param instance mounted model identity
+     * @param visible whether manual visibility permits rendering
+     * @throws NullPointerException if the instance is null
+     */
     public void setVisible(I instance, boolean visible) {
         Objects.requireNonNull(instance, "instance");
         synchronized (lock) {
@@ -40,8 +61,10 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
     }
 
     /**
-     * HOST_RENDERER mode only: called from inside a host renderer's
-     * {@code render()} — proof that host passed its own culling this frame.
+     * Records that the host renderer reached this instance. A mark can immediately permit a
+     * host-controlled draw and survives the next frame-mark exchange.
+     * @param instance identity accepted by a host renderer
+     * @throws NullPointerException if the instance is null
      */
     public void markRenderedThisFrame(I instance) {
         Objects.requireNonNull(instance, "instance");
@@ -50,7 +73,14 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
-    /** Per-instance view-distance cap in host world units; zero disables distance culling. */
+    /**
+     * Sets the maximum camera distance for this instance in host world units. A non-positive
+     * distance disables the limit.
+     * @param instance mounted model identity
+     * @param blocks finite radius in world units; zero or a negative value removes an existing cap
+     * @throws IllegalArgumentException if the distance is not finite
+     * @throws NullPointerException if the instance is null
+     */
     public void setMaxRenderDistance(I instance, float blocks) {
         Objects.requireNonNull(instance, "instance");
         if (!Float.isFinite(blocks)) throw new IllegalArgumentException("Distance must be finite");
@@ -64,6 +94,11 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
+    /**
+     * Reads the configured upper bound in host world units.
+     * @param instance mounted model identity
+     * @return positive maximum distance, or zero when uncapped
+     */
     public float maxRenderDistance(I instance) {
         synchronized (lock) {
             Policy policy = policies.get(instance);
@@ -72,9 +107,8 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
     }
 
     /**
-     * Consumes the marks accumulated during the host pass. Called once at
-     * the global pipeline's frame start — the host render pass has already run by then, so its decisions are preserved in the
-     * consumed snapshot while the buffer clears for the next frame.
+     * Carries marks collected during the host pass into the model passes and starts collecting a
+     * new set. Marks drop out at the following exchange unless they are renewed.
      */
     public void flipFrame() {
         synchronized (lock) {
@@ -85,6 +119,10 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
+    /**
+     * Discards both collected and carried marks at a view boundary. Per-instance modes, manual
+     * visibility and distances remain intact.
+     */
     public void clearFrameMarks() {
         synchronized (lock) {
             markedThisFrame.clear();
@@ -92,14 +130,23 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
-    /** Whether a host renderer marked the instance during this frame's pass. */
+    /**
+     * Checks the mark collected in the current buffer or carried by the last exchange.
+     * @param instance mounted model identity
+     * @return true when either buffer contains the instance
+     */
     public boolean wasMarkedThisFrame(I instance) {
         synchronized (lock) {
             return consumedMarks.contains(instance) || markedThisFrame.contains(instance);
         }
     }
 
-    /** Combined per-frame decision for one instance. */
+    /**
+     * Tests the selected visibility authority before applying the independent distance and
+     * backend-frustum checks.
+     * @param instance mounted model identity
+     * @return true for always-visible mode, the manual switch in manual mode, or an available host mark in host mode
+     */
     public boolean shouldRender(I instance) {
         synchronized (lock) {
             Policy policy = policies.get(instance);
@@ -113,7 +160,13 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
-    /** Distance gate evaluated against the camera position. */
+    /**
+     * Tests camera distance independently of visibility or frame marks. The boundary itself
+     * is included.
+     * @param instance mounted model identity
+     * @param cameraDistanceSquared camera-to-model distance squared in host world units
+     * @return true when uncapped or when the squared distance is within the configured radius
+     */
     public boolean withinRenderDistance(I instance, float cameraDistanceSquared) {
         float maximum;
         synchronized (lock) {
@@ -123,7 +176,11 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         return !(maximum > 0f) || cameraDistanceSquared <= maximum * maximum;
     }
 
-    /** Drops all scheduling state for an instance (called when it unmounts). */
+    /**
+     * Removes the instance's policy, distance and both kinds of frame mark. Passing null leaves
+     * the scheduler unchanged.
+     * @param instance identity being unmounted, or null
+     */
     public void detach(I instance) {
         if (instance == null) return;
         synchronized (lock) {
@@ -133,6 +190,10 @@ public final class DefaultRenderScheduler<I> implements RenderScheduler<I> {
         }
     }
 
+    /**
+     * Discards every stored policy and frame mark, returning all instances to default visibility
+     * with their distance gates disabled.
+     */
     public void resetAll() {
         synchronized (lock) {
             policies.clear();

@@ -44,6 +44,12 @@ import java.util.Set;
  * dynamic bodies are simulated, and dynamic-rotation bodies preserve the
  * animated bone translation when their physical rotation is written back.
  * Authored limits map onto Box3D's spherical-joint cone/twist model.</p>
+ *
+ * <p>A standalone ragdoll owns its world; call {@link #step(float)} to advance
+ * the model pipeline. Shared participants advance together through
+ * {@link ModelPhysicsScene#step(float)}. Their gravity, solver settings,
+ * static colliders, environment provider and contact counts belong to the
+ * same world. Body lookups and skeleton writeback belong to this adapter.</p>
  */
 public final class SkeletonRagdoll implements AutoCloseable {
     private static final int PROFILE_SECONDARY_SUBSTEP_COUNT = 8;
@@ -84,20 +90,46 @@ public final class SkeletonRagdoll implements AutoCloseable {
         }
     };
 
+    /**
+     * Creates a standalone simulation of all authored bodies and joints. Attaches to
+     * the skeleton and aligns the initial body poses with the current animation and IK.
+     *
+     * @param instance open model whose skeleton will receive this relaxation adapter
+     * @throws NullPointerException the model is null
+     * @throws IllegalArgumentException there are no body definitions or they require an explicit profile
+     * @throws IllegalStateException the model is closed, a relaxation adapter is already attached, or the native world cannot be opened
+     */
     public SkeletonRagdoll(ModelInstance instance) {
         this(instance, null, null);
     }
 
     /**
-     * Creates a ragdoll from an explicit primary-body registration. A null
-     * profile preserves the original PMX behavior and simulates every authored
-     * rigid body, which is useful for small assets and compatibility tests.
+     * Creates a standalone simulation with its own origin-relative physics world.
+     * A profile builds primary bodies from selected bones and can retain compatible authored secondary bodies.
+     *
+     * @param instance open model whose skeleton will receive this relaxation adapter
+     * @param profile primary-body registrations, or {@code null} to use all authored bodies
+     * @throws NullPointerException the model is null
+     * @throws IllegalArgumentException if the definition has no bodies, an explicit profile is required
+     *                                  and none was supplied, or the registrations do not resolve to one rooted set
+     * @throws IllegalStateException the model is closed, a relaxation adapter is already attached, or the native world cannot be opened
      */
     public SkeletonRagdoll(ModelInstance instance, Profile profile) {
         this(instance, profile, null);
     }
 
-    /** Creates a model participant owned and stepped by a shared physics scene. */
+    /**
+     * Attaches the initialized bodies and joints to the supplied scene, or creates an owned
+     * world when the scene is null. Shared participants use the scene's world origin and clock.
+     *
+     * @param instance open model whose skeleton will receive this relaxation adapter
+     * @param profile primary-body registrations, or {@code null} to use all authored bodies
+     * @param physicsScene open scene that registers this participant, or {@code null} for standalone simulation
+     * @throws NullPointerException the model is null
+     * @throws IllegalArgumentException if the definition has no bodies, an explicit profile is required
+     *                                  and none was supplied, or the registrations do not resolve to one rooted set
+     * @throws IllegalStateException the model or shared scene is closed, the skeleton already has an adapter, or native setup fails
+     */
     public SkeletonRagdoll(ModelInstance instance, Profile profile, ModelPhysicsScene physicsScene) {
         this.instance = Objects.requireNonNull(instance, "instance");
         this.skeleton = instance.getSkeletonInstance();
@@ -181,29 +213,50 @@ public final class SkeletonRagdoll implements AutoCloseable {
         reset();
     }
 
-    /** @return the construction profile, or {@code null} for all authored bodies */
+    /**
+     * Reads the selection used when the ragdoll was constructed.
+     *
+     * @return the supplied profile, or {@code null} for all authored bodies
+     */
     public Profile profile() {
         return profile;
     }
 
-    /** @return the shared scene, or {@code null} for a standalone simulation */
+    /**
+     * Reads the scene to which this ragdoll was attached or moved.
+     *
+     * @return the shared scene reference, or {@code null} for standalone simulation
+     */
     public ModelPhysicsScene physicsScene() { return physicsScene; }
 
     List<Body> allBodies() { return bodies; }
     List<Joint> allJoints() { return joints; }
     ModelInstance modelInstance() { return instance; }
 
-    /** @return the unmodifiable list of exposed bodies, excluding secondary anchor bodies */
+    /**
+     * Lists this model's exposed simulation bodies. Generated kinematic anchors that link
+     * secondary dynamics to a primary body are omitted.
+     *
+     * @return unmodifiable list of exposed authored or generated bodies
+     */
     public List<Body> bodies() {
         return exposedBodies;
     }
 
-    /** @return an unmodifiable view of the ragdoll's internal joints, not scene-added joints */
+    /**
+     * Lists the joints built from this model's definition or profile.
+     *
+     * @return unmodifiable view of the adapter's joints; additional scene joints are managed by the scene
+     */
     public List<Joint> joints() {
         return Collections.unmodifiableList(joints);
     }
 
-    /** High-precision world anchor for this origin-relative simulation. */
+    /**
+     * Reads the high-precision host-world position corresponding to the local simulation origin.
+     *
+     * @return an independent copy of the current world anchor
+     */
     public Vector3d worldOrigin() {
         return world.worldOrigin();
     }
@@ -247,17 +300,35 @@ public final class SkeletonRagdoll implements AutoCloseable {
         return world.localToWorld(body.pose.position);
     }
 
-    /** Finds a body by its index in the shared physics definition. */
+    /**
+     * Resolves an authored body-definition index through the active selection. With a profile,
+     * the selected primary body may be generated from the corresponding bone.
+     *
+     * @param rigidBodyIndex index in the original skeleton physics definition
+     * @return matching simulated body, or empty if the index was not included
+     */
     public Optional<Body> body(int rigidBodyIndex) {
         return Optional.ofNullable(bodyByRigidBodyIndex.get(rigidBodyIndex));
     }
 
-    /** Finds the dynamic body directly associated with a skeleton bone. */
+    /**
+     * Looks up the first non-kinematic body directly associated with this bone object.
+     *
+     * @param bone bone from the model skeleton; compared by identity
+     * @return matching body, or empty if none was registered for this bone
+     * @throws NullPointerException the bone is null
+     */
     public Optional<Body> body(Bone bone) {
         return Optional.ofNullable(bodyByBone.get(Objects.requireNonNull(bone, "bone")));
     }
 
-    /** Finds a body by bone name without exposing skeleton traversal to API callers. */
+    /**
+     * Finds the first body whose associated bone has the given name. This lookup also considers kinematic bodies.
+     *
+     * @param boneName exact, case-sensitive bone name
+     * @return first matching body in construction order, or empty if none matches
+     * @throws NullPointerException the name is null
+     */
     public Optional<Body> body(String boneName) {
         Objects.requireNonNull(boneName, "boneName");
         return bodies.stream().filter(body -> body.bone != null && boneName.equals(body.bone.getName()))
@@ -540,44 +611,100 @@ public final class SkeletonRagdoll implements AutoCloseable {
         world.setDragSettings(dragSettings);
     }
 
+    /**
+     * Reads the gravity of the underlying standalone or shared world.
+     *
+     * @return independent acceleration vector in simulation axes, in world units per second squared
+     */
     public Vector3f gravity() {
         return world.gravity();
     }
 
+    /**
+     * Changes gravity for every participant in the underlying physics world.
+     *
+     * @param gravity finite acceleration in simulation axes, in world units per second squared; copied on assignment
+     * @throws NullPointerException the vector is null
+     */
     public void setGravity(Vector3f gravity) {
         world.setGravity(gravity);
     }
 
+    /**
+     * Reads the legacy iteration setting stored by the underlying world.
+     *
+     * @return stored value; native solver subdivisions are read via {@link #substepCount()}
+     */
     public int solverIterations() {
         return world.solverIterations();
     }
 
+    /**
+     * Stores the legacy iteration count on the underlying world. Use {@link #setSubstepCount(int)}
+     * to select the subdivision count used by Box3D.
+     *
+     * @param solverIterations legacy value in [1, 128]
+     * @throws IllegalArgumentException the value is outside [1, 128]
+     */
     public void setSolverIterations(int solverIterations) {
         world.setSolverIterations(solverIterations);
     }
 
+    /**
+     * Reads the contact-mask switch for all registered bodies in the underlying world.
+     *
+     * @return true when the authored masks are active for simulation
+     */
     public boolean collisionsEnabled() {
         return world.collisionsEnabled();
     }
 
+    /**
+     * Applies or clears the registered bodies' simulation contact masks throughout the world.
+     * The native ray and capsule queries remain available with simulation contacts disabled.
+     *
+     * @param enabled true to use authored masks, false to clear them for simulation
+     */
     public void setCollisionsEnabled(boolean enabled) {
         world.setCollisionsEnabled(enabled);
     }
 
+    /**
+     * Reads the underlying world's continuous collision detection setting.
+     *
+     * @return true when continuous collision detection is enabled
+     */
     public boolean continuousCollisionEnabled() {
         return world.continuousCollisionEnabled();
     }
 
-    /** Enables swept collision detection for bodies that cross a collider within one substep. */
+    /**
+     * Toggles continuous collision detection in the underlying world and the bullet
+     * flag on its registered bodies. Subsequent body registrations use the same setting.
+     *
+     * @param enabled true to enable continuous collision detection for fast-moving bodies
+     */
     public void setContinuousCollisionEnabled(boolean enabled) {
         world.setContinuousCollisionEnabled(enabled);
     }
 
+    /**
+     * Reads this ragdoll's self-collision policy, independently of other participants
+     * in a shared scene. Authored body filters still apply.
+     *
+     * @return whether the policy allows contacts within the ragdoll
+     */
     public boolean selfCollisionsEnabled() {
         return physicsScene == null ? world.selfCollisionsEnabled() : sharedSelfCollisionsEnabled;
     }
 
-    /** Enables contacts between bodies belonging to this same ragdoll. */
+    /**
+     * Selects default contact behavior between the ragdoll's own bodies. In a shared scene,
+     * disabling gives its eligible bodies a participant-specific exclusion group; bodies in other
+     * ragdolls keep their own groups. Authored secondary bodies retain their category masks.
+     *
+     * @param enabled true to allow self-collisions subject to body masks and other exclusions
+     */
     public void setSelfCollisionsEnabled(boolean enabled) {
         if (physicsScene == null) {
             world.setSelfCollisionsEnabled(enabled);
@@ -589,114 +716,253 @@ public final class SkeletonRagdoll implements AutoCloseable {
         world.setSelfCollisionsEnabled(true);
     }
 
-    /** Unique body-to-body contacts from the latest Box3D step. */
+    /**
+     * Counts native non-static shape contacts with manifolds across the underlying world.
+     * In a shared scene this count also covers bodies outside this ragdoll.
+     *
+     * @return shape contacts, counted once each rather than once per manifold point
+     */
     public int selfContactCount() {
         return world.selfContactCount();
     }
 
-    /** Number of simulated bodies touching static geometry after the latest Box3D step. */
+    /**
+     * Counts registered non-static bodies in the world that have a manifold against static geometry.
+     *
+     * @return number of contacting bodies across the underlying world, counted once per body
+     */
     public int staticContactBodyCount() {
         return world.staticContactBodyCount();
     }
 
-    /** Impact speed below which restitution is suppressed (Box3D default: 1 m/s). */
+    /**
+     * Reads the underlying world's impact-speed threshold for bounce.
+     *
+     * @return threshold in world units per second
+     */
     public float restitutionThreshold() {
         return world.restitutionThreshold();
     }
 
+    /**
+     * Sets the world-wide impact-speed threshold below which Box3D suppresses bounce.
+     *
+     * @param threshold finite, nonnegative impact speed in world units per second
+     * @throws IllegalArgumentException the value is negative or non-finite
+     */
     public void setRestitutionThreshold(float threshold) {
         world.setRestitutionThreshold(threshold);
     }
 
+    /**
+     * Reads the clock rate used by the standalone or shared world.
+     *
+     * @return fixed simulation steps per second
+     */
     public float simulationHertz() {
         return world.simulationHertz();
     }
 
-    /** Sets the fixed world-step frequency. Frame delta is accumulated, never used as a variable solver step. */
+    /**
+     * Sets the world's fixed-step frequency and clears its fractional-step accumulator.
+     * This changes the clock for all models attached to a shared scene.
+     *
+     * @param simulationHertz finite fixed steps per second, from 10 through 1000
+     * @throws IllegalArgumentException the value is outside [10, 1000] or non-finite
+     */
     public void setSimulationHertz(float simulationHertz) {
         world.setSimulationHertz(simulationHertz);
     }
 
+    /**
+     * Reads how finely Box3D subdivides each fixed step in the underlying world.
+     *
+     * @return native subdivisions per fixed step
+     */
     public int substepCount() {
         return world.substepCount();
     }
 
+    /**
+     * Changes the native subdivisions per fixed step across the standalone or shared world.
+     * The before-physics-step hook still runs once per fixed step.
+     *
+     * @param substepCount native subdivisions per fixed step, from 1 through 50
+     * @throws IllegalArgumentException the value is outside [1, 50]
+     */
     public void setSubstepCount(int substepCount) {
         world.setSubstepCount(substepCount);
     }
 
+    /**
+     * Reads the underlying world's ball-joint constraint tuning.
+     *
+     * @return constraint frequency in hertz
+     */
     public float constraintHertz() {
         return world.constraintHertz();
     }
 
+    /**
+     * Reads the underlying world's ball-joint damping setting.
+     *
+     * @return dimensionless damping ratio
+     */
     public float constraintDampingRatio() {
         return world.constraintDampingRatio();
     }
 
-    /** Box3D-style joint softness expressed as frequency and damping ratio. */
+    /**
+     * Recreates registered ball joints using the supplied world tuning and applies it to new ball joints.
+     * Other {@link cn.kycraft.lattice.rendering.models.uml.dynamic.physics.core.PhysicsJoint} definitions use their own tuning.
+     *
+     * @param hertz finite, nonnegative constraint frequency in hertz
+     * @param dampingRatio finite, nonnegative, dimensionless damping ratio
+     * @throws IllegalArgumentException either value is negative or non-finite
+     */
     public void setConstraintTuning(float hertz, float dampingRatio) {
         world.setConstraintTuning(hertz, dampingRatio);
     }
 
-    /** Numerical safety limits; defaults are high enough not to cap ordinary falling motion. */
+    /**
+     * Sets the linear speed cap for bodies in the underlying Box3D world. The Java adapter
+     * retains the angular setting; only the linear value is passed to the native world.
+     *
+     * @param maxLinearSpeed positive finite linear speed in world units per second
+     * @param maxAngularSpeed positive finite angular setting in radians per second
+     * @throws IllegalArgumentException either value is nonpositive or non-finite
+     */
     public void setSpeedLimits(float maxLinearSpeed, float maxAngularSpeed) {
         world.setSpeedLimits(maxLinearSpeed, maxAngularSpeed);
     }
 
+    /**
+     * Reads the catch-up limit for a single update of the underlying world.
+     *
+     * @return maximum number of fixed steps per update
+     */
     public int maxFixedStepsPerUpdate() {
         return world.maxFixedStepsPerUpdate();
     }
 
     /**
-     * Bounds catch-up work performed by one {@link #step(float)} call. Excess
-     * accumulated time is discarded to prevent a persistent catch-up spiral.
+     * Bounds whole fixed steps per standalone or shared update. Excess whole-step time is
+     * accounted for in {@link #droppedSimulationTime()}; the fractional remainder is retained.
+     *
+     * @param maximum maximum fixed steps per update, from 1 through 1000
+     * @throws IllegalArgumentException the value lies outside [1, 1000]
      */
     public void setMaxFixedStepsPerUpdate(int maximum) {
         world.setMaxFixedStepsPerUpdate(maximum);
     }
 
-    /** Number of fixed world steps completed by the latest update. */
+    /**
+     * Reads the number of fixed steps selected in the latest update of the underlying world.
+     *
+     * @return fixed steps for that update, possibly zero
+     */
     public int lastFixedStepCount() {
         return world.lastFixedStepCount();
     }
 
-    /** Total wall-clock seconds discarded by the configured catch-up budget. */
+    /**
+     * Reads cumulative elapsed time discarded by the underlying world's catch-up limit.
+     *
+     * @return dropped seconds since the world was created or its clock state reset
+     */
     public float droppedSimulationTime() {
         return world.droppedSimulationTime();
     }
 
     /**
-     * Adds an origin-local infinite static plane. The allowed half-space satisfies
-     * {@code dot(point, normal) >= offset}.
+     * Adds an oriented static surface to the underlying world. Its native representation is a wide,
+     * finite slab with upper face {@code unitNormal dot point = offset} in simulation coordinates.
+     *
+     * @param normal outward direction in simulation axes; copied and normalized
+     * @param offset signed distance along the unit normal from the simulation origin
+     * @param friction finite contact friction, clamped to at least zero
+     * @param restitution finite bounce coefficient, clamped to [0, 1]
+     * @return world-owned plane handle for removal
+     * @throws NullPointerException the normal is null
+     * @throws IllegalArgumentException the normal is non-finite or its squared length is at most {@link Frames#EPSILON}
      */
     public PlaneCollider addPlaneCollider(Vector3f normal, float offset,
                                           float friction, float restitution) {
         return world.addPlaneCollider(normal, offset, friction, restitution);
     }
 
-    /** Convenience for an upward-facing plane at the supplied Y coordinate. */
+    /**
+     * Adds an upward-facing static surface to the underlying world at a simulation-local height.
+     *
+     * @param y height along +Y relative to the current simulation origin
+     * @param friction finite contact friction, clamped to at least zero
+     * @param restitution finite bounce coefficient, clamped to [0, 1]
+     * @return world-owned plane handle for removal
+     */
     public PlaneCollider addGroundPlane(float y, float friction, float restitution) {
         return world.addGroundPlane(y, friction, restitution);
     }
 
+    /**
+     * Registers an upward-facing static surface at a host-world height. The world anchor
+     * is subtracted in double precision before the height is converted to a float.
+     *
+     * @param y host-world Y coordinate of the surface
+     * @param friction finite contact friction, clamped to at least zero
+     * @param restitution finite bounce coefficient, clamped to [0, 1]
+     * @return world-owned plane handle for removal
+     */
     public PlaneCollider addGroundPlaneWorld(double y, float friction, float restitution) {
         return world.addGroundPlane((float) (y - world.worldOrigin().y), friction, restitution);
     }
 
+    /**
+     * Removes a registered plane or ground-plane slab from the underlying world.
+     *
+     * @param plane handle returned by this world; a null or unknown handle leaves it unchanged
+     */
     public void removePlaneCollider(PlaneCollider plane) {
         world.removePlaneCollider(plane);
     }
 
+    /**
+     * Removes all registered plane slabs in the underlying world, including those added by other shared participants.
+     */
     public void clearPlaneColliders() {
         world.clearPlaneColliders();
     }
 
-    /** Adds a static axis-aligned collision box in origin-local coordinates. */
+    /**
+     * Registers a static axis-aligned box in the standalone or shared world.
+     *
+     * @param minimum copied lower corner relative to the simulation origin
+     * @param maximum copied upper corner, strictly greater on each axis
+     * @param friction finite contact friction, clamped to at least zero
+     * @param restitution finite bounce coefficient, clamped to [0, 1]
+     * @return world-owned box handle for removal
+     * @throws NullPointerException either corner is null
+     * @throws IllegalArgumentException a bound is non-finite or a dimension is nonpositive
+     */
     public StaticBoxCollider addStaticBoxCollider(Vector3f minimum, Vector3f maximum,
                                                   float friction, float restitution) {
         return world.addStaticBoxCollider(minimum, maximum, friction, restitution);
     }
 
+    /**
+     * Converts both host-world corners through the current double-precision anchor, then
+     * registers the resulting static box in the underlying world.
+     *
+     * @param minX host-world X coordinate of the lower corner
+     * @param minY host-world Y coordinate of the lower corner
+     * @param minZ host-world Z coordinate of the lower corner
+     * @param maxX host-world X coordinate of the upper corner
+     * @param maxY host-world Y coordinate of the upper corner
+     * @param maxZ host-world Z coordinate of the upper corner
+     * @param friction finite contact friction, clamped to at least zero
+     * @param restitution finite bounce coefficient, clamped to [0, 1]
+     * @return world-owned box handle for removal
+     * @throws IllegalArgumentException either converted corner is non-finite or conversion leaves a nonpositive extent on any axis
+     */
     public StaticBoxCollider addStaticBoxColliderWorld(
             double minX, double minY, double minZ,
             double maxX, double maxY, double maxZ,
@@ -705,31 +971,59 @@ public final class SkeletonRagdoll implements AutoCloseable {
                 world.worldToLocal(maxX, maxY, maxZ), friction, restitution);
     }
 
+    /**
+     * Removes a registered static box from the underlying world.
+     *
+     * @param box handle returned by this world; a null or unknown handle leaves it unchanged
+     */
     public void removeStaticBoxCollider(StaticBoxCollider box) {
         world.removeStaticBoxCollider(box);
     }
 
+    /**
+     * Removes all standalone static-box handles in the underlying world. Planes and environment meshes are retained.
+     */
     public void clearStaticBoxColliders() {
         world.clearStaticBoxColliders();
     }
 
     /**
-     * Creates a stable, incrementally editable environment mesh. Callers may
-     * replace individual cells without unregistering unchanged terrain.
+     * Registers an initially empty environment mesh with the underlying world.
+     * Replace individual cells on the returned handle as host terrain changes.
+     *
+     * @param friction finite contact friction, clamped to at least zero
+     * @param restitution finite bounce coefficient, clamped to [0, 1]
+     * @return editable mesh handle for this physics world
      */
     public StaticEnvironmentMesh addEnvironmentMesh(float friction, float restitution) {
         return world.addEnvironmentMesh(friction, restitution);
     }
 
+    /**
+     * Detaches the mesh from the underlying world and synchronizes the remaining native terrain meshes.
+     *
+     * @param mesh world-registered mesh handle; its Java-side cells remain available after removal
+     */
     public void removeEnvironmentMesh(StaticEnvironmentMesh mesh) {
         world.removeEnvironmentMesh(mesh);
     }
 
+    /**
+     * Reads the collision environment of the underlying world, including the common provider in a shared scene.
+     *
+     * @return the installed provider, or {@code null} when none is installed
+     */
     public cn.kycraft.lattice.rendering.models.uml.dynamic.physics.core.CollisionEnvironment collisionEnvironment() {
         return world.collisionEnvironment();
     }
 
-    /** Installs an optional environment that refreshes static colliders once per physics frame. */
+    /**
+     * Selects the world-wide collision provider. It is refreshed once before an update that runs
+     * fixed steps and for swept capsule queries. Replacing an {@link AutoCloseable} provider closes it first.
+     *
+     * @param environment provider for the underlying world, or {@code null} to detach
+     * @throws IllegalStateException closing the previous provider fails; the new provider is not installed
+     */
     public void setCollisionEnvironment(
             cn.kycraft.lattice.rendering.models.uml.dynamic.physics.core.CollisionEnvironment environment) {
         world.setCollisionEnvironment(environment);
@@ -825,29 +1119,50 @@ public final class SkeletonRagdoll implements AutoCloseable {
         }
     }
 
-    /** @return whether this adapter was closed directly or by its owning scene */
+    /**
+     * Checks whether the adapter or its owning shared scene has closed it.
+     *
+     * @return true after this adapter has been closed
+     */
     public boolean closed() { return closed; }
 
     private void ensureOpen() {
         if (closed) throw new IllegalStateException("skeleton relaxation is closed");
     }
 
-    /** @return whether physics is enabled on this adapter, independently of world sleep state */
+    /**
+     * Reads the adapter's physics writeback setting, independently of whether the underlying world is sleeping.
+     *
+     * @return true when physical pose writeback is enabled
+     */
     public boolean enabled() {
         return enabled;
     }
 
-    /** @return whether the underlying world is sleeping, including when it is shared */
+    /**
+     * Reads the underlying world's cached sleep summary, not just the state of this model's bodies.
+     *
+     * @return the cached sleep flag from the world, cleared by waking or disabling sleep
+     */
     public boolean sleeping() {
         return world.sleeping();
     }
 
-    /** Seconds accumulated toward automatic sleeping, for diagnostics. */
+    /**
+     * Reads the stepped time in consecutive updates for which the world reported sleeping.
+     * It measures time already asleep rather than time remaining until sleep.
+     *
+     * @return simulated seconds in the current reported sleep period
+     */
     public float sleepTime() {
         return world.sleepTime();
     }
 
-    /** @return whether automatic sleeping is enabled in the underlying world */
+    /**
+     * Reads whether the native solver may put resting bodies to sleep.
+     *
+     * @return true when sleeping is enabled in the underlying world
+     */
     public boolean sleepingEnabled() {
         return world.sleepingEnabled();
     }
@@ -1618,18 +1933,31 @@ public final class SkeletonRagdoll implements AutoCloseable {
 
     /** Semantic primary-body roles used by explicit humanoid registrations. */
     public enum BodyRole {
+        /** Pelvic segment; prefers a registered spine or chest child for its capsule direction. */
         PELVIS(30f, 35f, 30f),
+        /** Spinal segment; prefers a continuation into spine, chest or neck. */
         SPINE(25f, 30f, 25f),
+        /** Thoracic segment; prefers a neck or head continuation. */
         CHEST(30f, 35f, 30f),
+        /** Cervical segment; prefers the head when selecting its physical continuation. */
         NECK(35f, 45f, 35f),
+        /** Head segment with the generated head capsule radius and joint-limit defaults. */
         HEAD(40f, 55f, 40f),
+        /** Shoulder segment; prefers the upper arm as the next physical segment. */
         SHOULDER(55f, 55f, 55f),
+        /** Upper-arm segment; prefers a lower-arm continuation. */
         UPPER_ARM(110f, 90f, 110f),
+        /** Forearm segment; prefers a hand continuation and uses narrower twist limits than the upper arm. */
         LOWER_ARM(100f, 20f, 20f),
+        /** Hand segment with the hand capsule radius and angular-limit defaults. */
         HAND(45f, 45f, 45f),
+        /** Thigh segment; prefers the lower leg as its physical continuation. */
         UPPER_LEG(100f, 50f, 50f),
+        /** Shin segment; prefers a foot continuation and uses a narrower twist range than the thigh. */
         LOWER_LEG(110f, 15f, 15f),
+        /** Foot segment; prefers a toe continuation. */
         FOOT(40f, 35f, 35f),
+        /** Toe segment with the toe capsule radius and narrow angular-limit defaults. */
         TOE(20f, 7f, 7f);
 
         private final Vector3f extent;
@@ -1657,8 +1985,13 @@ public final class SkeletonRagdoll implements AutoCloseable {
     public record SwingTwistLimit(float maxSwing, float minTwist, float maxTwist,
                                   float stiffness) implements BallJoint.RotationLimiter {
         /**
-         * Validates the angular bounds and correction weight.
+         * Creates a limiter for relative joint rotation. Swing is bounded by a cone; twist uses
+         * an ordered signed interval about the joint's twist axis.
          *
+         * @param maxSwing maximum swing from the axis, in radians between zero and pi
+         * @param minTwist signed lower twist bound in radians, at least minus pi
+         * @param maxTwist signed upper twist bound in radians, at least {@code minTwist} and at most pi
+         * @param stiffness correction weight from zero to one; it does not blend the clamp result
          * @throws IllegalArgumentException if a component is non-finite or outside its documented range
          */
         public SwingTwistLimit {
@@ -1711,14 +2044,31 @@ public final class SkeletonRagdoll implements AutoCloseable {
                     Math.max(minTwist - twistAngle, twistAngle - maxTwist));
         }
 
-        /** @return maximum native cone angle in radians */
+        /**
+         * Supplies this limiter's swing-cone angle when Box3D creates the spherical joint.
+         *
+         * @return the configured maximum swing, in radians
+         */
         @Override public float box3dConeAngle() { return maxSwing; }
-        /** @return lower native twist limit in radians */
+        /**
+         * Supplies the signed lower twist bound for the native joint's twist axis.
+         *
+         * @return the configured minimum twist, in radians
+         */
         @Override public float box3dLowerTwistAngle() { return minTwist; }
-        /** @return upper native twist limit in radians */
+        /**
+         * Supplies the signed upper twist bound for the native joint's twist axis.
+         *
+         * @return the configured maximum twist, in radians
+         */
         @Override public float box3dUpperTwistAngle() { return maxTwist; }
 
-        /** @return configured correction weight, in the interval from zero to one */
+        /**
+         * Returns the coefficient used to scale native joint friction between two profiled bodies.
+         * This coefficient does not blend the rotation returned by {@link #clamp}.
+         *
+         * @return the configured weight in the closed interval from zero to one
+         */
         @Override
         public float stiffness() {
             return stiffness;
@@ -1740,9 +2090,15 @@ public final class SkeletonRagdoll implements AutoCloseable {
                                Vector3f rotationMinimum, Vector3f rotationMaximum,
                                SwingTwistLimit swingTwistLimit) {
         /**
-         * Copies the Euler limits and validates the registration's local fields.
-         * Model membership is checked when building the ragdoll.
+         * Selects an authored body and copies its Euler bounds. Creating the registration checks
+         * the indices locally; model membership is resolved when the ragdoll is built.
          *
+         * @param rigidBodyIndex nonnegative body index in the skeleton physics definition
+         * @param parentRigidBodyIndex fallback parent body index, distinct from this body, or {@code -1}
+         * @param role anatomical role used to choose profile geometry and default limits
+         * @param rotationMinimum finite lower Euler bounds in radians; the vector is copied
+         * @param rotationMaximum finite upper Euler bounds in radians; the vector is copied
+         * @param swingTwistLimit optional cone and twist limits, or {@code null} to retain the Euler bounds
          * @throws NullPointerException if the role or either Euler limit is null
          * @throws IllegalArgumentException if an index is invalid or an Euler bound is non-finite
          */
@@ -1811,26 +2167,37 @@ public final class SkeletonRagdoll implements AutoCloseable {
             this(rigidBodyIndex, -1, role);
         }
 
-        /** @return an independent copy of the lower Euler bounds in radians */
+        /**
+         * Copies the registration's lower Euler rotation bounds.
+         *
+         * @return independent vector of angular bounds in radians
+         */
         @Override public Vector3f rotationMinimum() { return new Vector3f(rotationMinimum); }
-        /** @return an independent copy of the upper Euler bounds in radians */
+        /**
+         * Copies the registration's upper Euler rotation bounds.
+         *
+         * @return independent vector of angular bounds in radians
+         */
         @Override public Vector3f rotationMaximum() { return new Vector3f(rotationMaximum); }
     }
 
     /**
      * Explicit main-ragdoll selection. PMX profiles may additionally retain
-     * every unregistered authored body/joint as secondary cloth, hair and
-     * accessory motion. glTF profiles ignore that flag because glTF itself
-     * does not define rigid-body physics.
+     * compatible unregistered authored bodies and joints for secondary cloth, hair and
+     * accessory motion. For profile-required definitions, such as generated glTF body
+     * candidates, only selected primary bodies are built. A standalone world also
+     * uses the secondary-body flag when choosing its default subdivision count.
      *
      * @param bodies nonempty list of primary registrations, copied into an unmodifiable list
      * @param includeSecondaryBodies whether to keep compatible unregistered authored bodies and joints
      */
     public record Profile(List<Registration> bodies, boolean includeSecondaryBodies) {
         /**
-         * Copies the registration list; model-specific validation is deferred
-         * until constructing the ragdoll.
+         * Captures an unmodifiable list of the supplied registrations in order. It retains the
+         * registration objects; model-specific validation is deferred until ragdoll construction.
          *
+         * @param bodies nonempty ordered registrations for the primary bodies; no null entries
+         * @param includeSecondaryBodies whether compatible authored secondary bodies and joints may be retained
          * @throws NullPointerException if the list or an entry is null
          * @throws IllegalArgumentException if the list is empty
          */
@@ -1861,7 +2228,9 @@ public final class SkeletonRagdoll implements AutoCloseable {
         }
 
         /**
-         * @return profile retaining compatible secondary bodies, or this instance if already enabled
+         * Selects compatible authored secondary dynamics alongside the registered primary bodies.
+         *
+         * @return a profile enabling secondary bodies, or this instance if they are already enabled
          */
         public Profile withSecondaryBodies() {
             return includeSecondaryBodies ? this : new Profile(bodies, true);
@@ -1939,19 +2308,47 @@ public final class SkeletonRagdoll implements AutoCloseable {
             this.inverseLinearMass = source.mode() == 0 ? 0f : inverseMass;
         }
 
-        /** @return the body definition used to create this simulation body */
+        /**
+         * Reads the definition used to construct this body.
+         *
+         * @return authored definition or the synthesized profile/anchor definition
+         */
         public RigidBody source() { return source; }
-        /** @return the associated skeleton bone, or {@code null} for an unbound body */
+        /**
+         * Looks up the directly associated skeleton bone.
+         *
+         * @return bone reference, or {@code null} for an unbound body or generated secondary anchor
+         */
         public Bone bone() { return bone; }
-        /** @return a copy of the current physics position relative to the simulation origin */
+        /**
+         * Snapshots the current fixed-step position.
+         *
+         * @return independent vector relative to the simulation origin
+         */
         public Vector3f position() { return new Vector3f(pose.position); }
-        /** @return a copy of the current rotation from body-local to simulation axes */
+        /**
+         * Snapshots the current fixed-step orientation.
+         *
+         * @return independent body-local to simulation rotation
+         */
         public Quaternionf rotation() { return new Quaternionf(pose.rotation); }
-        /** @return a copy of the primitive dimensions in the layout described by {@link SimBody#shapeSizeRef()} */
+        /**
+         * Copies the simulation-space dimensions of the collision primitive.
+         *
+         * @return independent vector in the per-shape layout described by {@link SimBody#shapeSizeRef()}
+         */
         public Vector3f shapeSize() { return new Vector3f(shapeSize); }
-        /** @return a copy of the current linear velocity in simulation axes, in simulation units per second */
+        /**
+         * Snapshots the current linear velocity.
+         *
+         * @return independent vector in simulation axes, in world units per second
+         */
         public Vector3f linearVelocity() { return new Vector3f(linearVelocityRef()); }
-        /** @return a copy of the current angular velocity in simulation axes, in radians per second */
+        /**
+         * Snapshots the current angular velocity.
+         *
+         * @return independent vector in simulation axes, in radians per second
+         */
         public Vector3f angularVelocity() { return new Vector3f(angularVelocityRef()); }
 
         /**
@@ -2024,38 +2421,159 @@ public final class SkeletonRagdoll implements AutoCloseable {
             angularVelocity.set(Objects.requireNonNull(velocity, "velocity"));
         }
 
+        /**
+         * Reads the primitive type from the authored or generated definition.
+         *
+         * @return sphere, box or capsule shape identifier from {@link SimBody}
+         */
         @Override public int shape() { return source.shape(); }
+        /**
+         * Exposes the live size used to describe this body's primitive. Use {@link #shapeSize()}
+         * for a copy; changing this vector does not rebuild an already-created native shape.
+         *
+         * @return mutable dimension storage in the per-shape layout of {@link SimBody#shapeSizeRef()}
+         */
         @Override public Vector3f shapeSizeRef() { return shapeSize; }
+        /**
+         * Reads the contact friction from the body definition.
+         *
+         * @return coefficient used when registering native shapes
+         */
         @Override public float friction() { return source.friction(); }
+        /**
+         * Reads the bounce coefficient from the body definition.
+         *
+         * @return coefficient used when registering native shapes
+         */
         @Override public float restitution() { return source.restitution(); }
+        /**
+         * Reads the rolling resistance supplied for native contacts.
+         *
+         * @return 0.2 for a generated primary profile body, zero otherwise
+         */
         @Override public float rollingResistance() { return profiledRagdollBody ? 0.2f : 0f; }
+        /**
+         * Checks whether this is a generated primary body of a ragdoll profile.
+         *
+         * @return true for primary profile capsules
+         */
         @Override public boolean profiledRagdollBody() { return profiledRagdollBody; }
+        /**
+         * Checks whether this body uses the authored secondary collision-filter path.
+         *
+         * @return true for retained authored secondary bodies and their generated kinematic anchors
+         */
         @Override public boolean authoredSecondaryBody() { return authoredSecondaryBody; }
+        /**
+         * Reads the group index assigned when this body participates in a shared world.
+         *
+         * @return negative for a participant-specific exclusion group, or zero to defer to world/body policy
+         */
         @Override public int selfCollisionGroup() { return selfCollisionGroup; }
+        /**
+         * Checks whether this is an auxiliary kinematic anchor that follows a generated primary
+         * body to attach an authored secondary joint. Such bodies are not listed by {@link SkeletonRagdoll#bodies()}.
+         *
+         * @return true for an internal secondary anchor
+         */
         public boolean secondaryAnchorBody() { return secondaryAnchorBody; }
+        /**
+         * Reads the opt-in flag for the native profile alignment spring.
+         *
+         * @return true if this body opts into the spring; generated passive profile capsules leave it disabled
+         */
         @Override public boolean ragdollAlignmentSpring() { return ragdollAlignmentSpring; }
+        /**
+         * Reads the category index used in the native collision filter.
+         *
+         * @return index from the body definition
+         */
         @Override public int collisionGroup() { return source.collisionGroup(); }
+        /**
+         * Reads the body definition's group exclusions.
+         *
+         * @return bit mask of groups excluded from contacts
+         */
         @Override public int nonCollisionMask() { return source.nonCollisionMask(); }
+        /**
+         * Checks the definition's motion mode.
+         *
+         * @return true for mode zero, in which the body follows a supplied target pose
+         */
         @Override public boolean kinematic() { return source.mode() == 0; }
+        /**
+         * Reads the translational damping rate from the body definition.
+         *
+         * @return first-order linear damping rate per second
+         */
         @Override public float linearDamping() { return source.linearDamping(); }
+        /**
+         * Reads the rotational damping rate from the body definition.
+         *
+         * @return first-order angular damping rate per second
+         */
         @Override public float angularDamping() { return source.angularDamping(); }
+        /**
+         * Reads the inverse mass computed at construction from the definition's motion mode and mass.
+         *
+         * @return zero for kinematic bodies or masses at or below the small-mass cutoff; reciprocal mass otherwise
+         */
         @Override public float inverseLinearMass() { return inverseLinearMass; }
 
-        /** @return live solver storage for the body's current origin-relative position */
+        /**
+         * Exposes the current body origin in simulation coordinates, relative to the ragdoll's origin.
+         * Use {@link #position()} when the value must be retained independently.
+         *
+         * @return the mutable position used by the solver, not a copy
+         */
         @Override public Vector3f positionRef() { return pose.position; }
-        /** @return live solver storage for the origin-relative position at the previous physics state */
+        /**
+         * Exposes the saved position from the previous physics state, in the same origin-relative
+         * coordinates as {@link #positionRef()}. Teleporting aligns the history with the new pose.
+         *
+         * @return the mutable previous position, separate from the current position
+         */
         @Override public Vector3f previousPositionRef() { return previousPose.position; }
-        /** @return live solver storage for the current body-to-simulation orientation */
+        /**
+         * Exposes the current rotation from body-local axes to simulation axes.
+         * Use {@link #rotation()} for an independent quaternion.
+         *
+         * @return the mutable orientation used by the solver, not a copy
+         */
         @Override public Quaternionf rotationRef() { return pose.rotation; }
-        /** @return live solver storage for the body-to-simulation orientation at the previous physics state */
+        /**
+         * Exposes the previous body-to-simulation rotation paired with {@link #previousPositionRef()}.
+         *
+         * @return the mutable previous orientation, separate from the current orientation
+         */
         @Override public Quaternionf previousRotationRef() { return previousPose.rotation; }
-        /** @return live storage for the origin-relative position at the start of render interpolation */
+        /**
+         * Exposes the origin-relative position saved at the start of a fixed step for render
+         * interpolation; it is not the interpolated output.
+         *
+         * @return the mutable start position paired with {@link #interpolationRotationRef()}
+         */
         @Override public Vector3f interpolationPositionRef() { return interpolationPose.position; }
-        /** @return live storage for the orientation at the start of render interpolation */
+        /**
+         * Exposes the body-to-simulation rotation saved at the start of a fixed step for render
+         * interpolation; it is not the interpolated output.
+         *
+         * @return the mutable start orientation paired with {@link #interpolationPositionRef()}
+         */
         @Override public Quaternionf interpolationRotationRef() { return interpolationPose.rotation; }
-        /** @return live solver storage for linear velocity in simulation axes */
+        /**
+         * Exposes the solver's current linear velocity in simulation axes. Use
+         * {@link #setLinearVelocity(Vector3f)} to copy a velocity into the body and wake the simulation.
+         *
+         * @return the mutable velocity in simulation units per second
+         */
         @Override public Vector3f linearVelocityRef() { return linearVelocity; }
-        /** @return live solver storage for angular velocity in simulation axes */
+        /**
+         * Exposes the solver's current angular velocity in simulation axes. Use
+         * {@link #setAngularVelocity(Vector3f)} to copy a velocity into the body and wake the simulation.
+         *
+         * @return the mutable angular velocity in radians per second
+         */
         @Override public Vector3f angularVelocityRef() { return angularVelocity; }
 
         void wireWake(Runnable wakeCallback) {
@@ -2079,7 +2597,11 @@ public final class SkeletonRagdoll implements AutoCloseable {
             this.source = source;
         }
 
-        /** The common definition, including synthesized profile joints. */
+        /**
+         * Returns the joint definition from which the native constraint was built.
+         *
+         * @return authored joint definition, or a generated constraint definition for a primary profile connection
+         */
         public SkeletonDynamics.Joint source() { return source; }
     }
 }

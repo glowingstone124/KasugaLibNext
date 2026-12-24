@@ -10,14 +10,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Mutable {@link StateMap} — the FSM analog of Minecraft's {@code PatchedDataComponentMap}, minus the
- * prototype indirection (defaults live on each {@link StateVar}, so a flat map keyed by id is enough).
+ * An id-indexed store of explicit animation values. Reads default through the requested declaration, while stored values retain their references and value class. Writes reject same-id declarations with different classes.
  *
- * <p>Backed by {@code Map<Id, Entry>}. Because {@link StateVar} equality is by id alone, two vars
- * with the same id but different value types would otherwise collide silently and {@code get} would
- * unchecked-cast at the call site; instead {@link #set} detects the type mismatch and throws
- * {@link IllegalStateException} at the offender. {@link #get} returns the var's default (defensively copied for
- * mutable types like {@link org.joml.Vector3f}) when no value is set.
+ * <p>To capture state for a checkpoint, {@link #copy()} copies the map entries and ephemeral tracking; referenced values remain shared.
  */
 public final class MutableStateMap implements StateMap {
 
@@ -28,12 +23,26 @@ public final class MutableStateMap implements StateMap {
     private Id firstEphemeral;
     private boolean multipleEphemerals;
 
+    /**
+     * Creates an empty store. Each key reads its own default until a value is explicitly written.
+     */
     public MutableStateMap() {}
 
+    /**
+     * Creates an empty state store.
+     * @return a new mutable map
+     */
     public static MutableStateMap create() {
         return new MutableStateMap();
     }
 
+    /**
+     * Returns a stored reference, or delegates to {@link StateVar#copyOfDefault()} for an absent entry.
+     * @param <T> requested value type
+     * @param var key whose class is checked against an existing entry
+     * @return the stored value or the key's default
+     * @throws IllegalStateException if an entry with this id has a different value class
+     */
     @Override
     @SuppressWarnings("unchecked")
     public <T> T get(StateVar<? extends T> var) {
@@ -45,6 +54,13 @@ public final class MutableStateMap implements StateMap {
         return (T) entry.value();
     }
 
+    /**
+     * Looks up an explicit entry and checks its declared value class.
+     * @param <T> requested value type
+     * @param var typed lookup key
+     * @return the stored reference, or an empty optional when absent
+     * @throws IllegalStateException if an entry with this id has a different value class
+     */
     @Override
     @SuppressWarnings("unchecked")
     public <T> Optional<T> getOptional(StateVar<? extends T> var) {
@@ -56,11 +72,20 @@ public final class MutableStateMap implements StateMap {
         return Optional.of((T) entry.value());
     }
 
+    /**
+     * Checks the id without reading or type-checking the stored value.
+     * @param var key whose id is tested
+     * @return whether the id has an explicit entry
+     */
     @Override
     public boolean has(StateVar<?> var) {
         return values.containsKey(var.id());
     }
 
+    /**
+     * Copies the declarations attached to current explicit entries. Later writes leave this snapshot unchanged.
+     * @return an unmodifiable snapshot of stored keys
+     */
     @Override
     public Set<StateVar<?>> keySet() {
         Set<StateVar<?>> keys = new HashSet<>();
@@ -71,8 +96,13 @@ public final class MutableStateMap implements StateMap {
     }
 
     /**
-     * Validate and store {@code value} for {@code var}. Returns {@code value}. Throws
-     * {@link IllegalStateException} if a value for the same id is already stored under a different type.
+     * Checks the key's predicate and stores the supplied declaration and value reference under its id. A later write using the same id and class can replace the entry's declaration, including its ephemeral flag.
+     * @param <T> value type
+     * @param var declaration used to store and track the value
+     * @param value value to store
+     * @return the supplied value
+     * @throws IllegalArgumentException if the value is null or fails validation
+     * @throws IllegalStateException if a different value class is already stored under the id
      */
     public <T> T set(StateVar<T> var, T value) {
         if (value == null) {
@@ -95,14 +125,21 @@ public final class MutableStateMap implements StateMap {
         return value;
     }
 
-    /** Remove the explicitly-set value for {@code var} (subsequent {@link #get} returns the default). */
+    /**
+     * Removes the entry by id, restoring default reads. Use the declaration that matches the stored value class: removal itself performs no class check.
+     * @param <T> value type of the stored entry
+     * @param var key whose id should be removed
+     * @return the previous reference, or {@code null} when absent
+     */
     @SuppressWarnings("unchecked")
     public <T> T remove(StateVar<T> var) {
         Entry previous = values.remove(var.id());
         return previous != null ? (T) previous.value() : null;
     }
 
-    /** Remove every explicitly-set value whose var is {@link StateVar#ephemeral()} (tick-scoped). */
+    /**
+     * Clears explicit entries whose current declarations are ephemeral. A formerly ephemeral id rewritten with a persistent declaration keeps its current value.
+     */
     public void removeEphemeral() {
         if (firstEphemeral == null) return;
         if (multipleEphemerals) {
@@ -115,19 +152,29 @@ public final class MutableStateMap implements StateMap {
         multipleEphemerals = false;
     }
 
+    /**
+     * Discards all explicit values and ephemeral bookkeeping. Subsequent reads consult each requested declaration's default.
+     */
     public void clear() {
         values.clear();
         firstEphemeral = null;
         multipleEphemerals = false;
     }
 
+    /**
+     * Copies entries and ephemeral bookkeeping into an independent map. Both maps refer to the same declarations and stored value objects.
+     * @return a shallow checkpoint of this map
+     */
     public MutableStateMap copy() {
         MutableStateMap clone = new MutableStateMap();
         clone.copyFrom(this);
         return clone;
     }
 
-    /** Replaces all explicit values with a previously captured checkpoint. */
+    /**
+     * Replaces this store's entries and ephemeral tracking with those of the source, retaining its declaration and value references. Copying from this store itself preserves its contents.
+     * @param source checkpoint to copy
+     */
     public void copyFrom(MutableStateMap source) {
         if (this == source) return;
         values.clear();

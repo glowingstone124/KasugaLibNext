@@ -9,5 +9,11 @@ package cn.kycraft.lattice.rendering.effect;
 @FunctionalInterface
 public interface WorldRenderPipeline {
 
+    /**
+     * Renders the registered pass at the current world stage. Finish any buffer batch opened by
+     * this callback before returning.
+     *
+     * @param context current view, stage and world rendering state
+     */
     void render(WorldRenderPipelineContext context);
 }

@@ -61,11 +61,34 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
+/**
+ * Reads one PMX 2.0 or 2.1 model from a little-endian buffer and converts its geometry,
+ * materials, skeleton and supported morphs through backend hooks. The input adapter supplies
+ * the buffer and manages any stream or archive used to obtain it. Chunk readers advance that
+ * buffer's position; return a separate view to preserve the caller's position.
+ *
+ * <p>Run PMX loads sequentially, including across instances: the header reader is shared and
+ * holds temporary decoding state. Each invocation has its own serial context, while the parsed
+ * sections on the loader are replaced as the corresponding chunks are read.
+ *
+ * @param <InputType> format or container from which the adapter obtains the model buffer
+ * @param <OutputIdentifier> key under which the converted model is published
+ * @param <TextureIdentifier> backend key used to load and register a texture
+ * @param <M> backend data type carried by the per-load serial context
+ */
 public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, M extends ContextData<M>>
         extends ByteStreamLoader<InputType, OutputIdentifier, TextureIdentifier, M> {
 
+    /**
+     * Shared reader for the header's global settings, including the text encoding and index
+     * widths in bytes. The header configures it with the current global-data length.
+     */
     public static final HeaderInfoChunk HEADER_INFO_CHUNK = new HeaderInfoChunk();
 
+    /**
+     * Shared first stage of the PMX pipeline. It reads the signature, version, global settings
+     * and localized model names and descriptions before the section readers are configured.
+     */
     public static final HeaderChunk HEADER_CHUNK = new HeaderChunk(HEADER_INFO_CHUNK);
 
     private final MeshSetChunk meshSetChunk;
@@ -108,6 +131,12 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
     @Getter
     private PmxTail tail;
 
+    /**
+     * Sets up the header, vertex, face, texture, material, bone and tail readers in file order.
+     * The input is read later, when the adapter is asked to load a model.
+     *
+     * @param name loader name exposed to callers
+     */
     public PMXLoader(String name) {
         this.name = name;
         this.textLoader = new TextLoader(StandardCharsets.UTF_8);
@@ -127,6 +156,15 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         textureLoading = false;
     }
 
+    /**
+     * Retains each recognized section's parsed result. After reading the header, it configures
+     * text decoding and installs readers for the subsequent sections.
+     *
+     * @param loader reader that just finished
+     * @param buffer active input buffer positioned after that section
+     * @param result object returned by the reader
+     * @param context serial context for this load
+     */
     @Override
     public void afterLoader(StreamLoader loader, ByteBuffer buffer, Object result, SerialContext<M> context) {
         if (loader == HEADER_CHUNK) {
@@ -152,6 +190,20 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         }
     }
 
+    /**
+     * Publishes the assembled triangle model after all sections have been read. Equal source
+     * vertices share a model vertex; the original face corners supply material-specific UVs
+     * and normals. Bone conversion precedes binding and morph construction. Models with zero
+     * or multiple root bones receive a synthetic root.
+     *
+     * @param map destination updated under the supplied key after assembly
+     * @param outputIdentifier key for the converted model
+     * @param buffer input buffer after the tail reader; assembly uses the retained sections
+     * @param context serial context for this load
+     * @throws IllegalStateException if the number of named materials differs from the source table
+     * @throws PmxFormatException if face indices, material surface ranges or bone parent indices
+     *         are inconsistent with the parsed tables
+     */
     @Override
     public void build(Map<OutputIdentifier, Model> map, OutputIdentifier outputIdentifier, ByteBuffer buffer, SerialContext<M> context) {
         MaterialSetBuilder builder = materialSetBuilder();
@@ -360,6 +412,15 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         map.put(outputIdentifier, model);
     }
 
+    /**
+     * Creates an unrotated local bind transform from absolute PMX bone positions. An in-range
+     * parent's position is subtracted from the child's; otherwise the current position is used
+     * directly. Both positions are interpreted at their current scale.
+     *
+     * @param bones source bones in file-index order
+     * @param current bone whose local bind translation is needed
+     * @return a new transform containing the local translation
+     */
     public Transform calculateBoneTransform(List<PmxBone> bones, PmxBone current) {
         Transform transform = new Transform();
         Vector3f localPosition = new Vector3f(current.position);
@@ -382,6 +443,14 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         normalMap.put(mesh, new Vector3f(pmxVertex.normal));
     }
 
+    /**
+     * Enters the texture-loading phase. In file order, each path is resolved to a backend key,
+     * loaded, and registered on the builder under that key. Paths are passed unchanged to the
+     * resolver, so the adapter chooses how to interpret them.
+     *
+     * @param builder material builder receiving the texture mappings
+     * @param texturePaths PMX texture-table paths in file order
+     */
     public void registerTextures(MaterialSetBuilder builder, List<String> texturePaths) {
         textureLoading = true;
         for (String str : texturePaths) {
@@ -391,6 +460,13 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         }
     }
 
+    /**
+     * Ends the texture-loading phase and passes each source material, in table order, to
+     * {@link #buildMaterial(MaterialSetBuilder, PmxMaterial)}.
+     *
+     * @param builder material builder already populated with the model's texture mappings
+     * @param materials PMX material table in file order
+     */
     public void registerMaterials(MaterialSetBuilder builder, List<PmxMaterial> materials) {
         textureLoading = false;
         for (PmxMaterial material : materials) {
@@ -398,22 +474,85 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         }
     }
 
+    /**
+     * Adds one material to the builder. Supply at least one sprite for the material and finish
+     * it under the supplied PMX material object so assembly can assign it to its consecutive
+     * run of triangles.
+     *
+     * @param builder destination for the material, its textures and sprites
+     * @param material source table entry to use as the material lookup key
+     */
     public abstract void buildMaterial(MaterialSetBuilder builder, PmxMaterial material);
 
+    /**
+     * Resolves a path in the PMX texture table to the key accepted by this backend's texture
+     * loader. The same key is used to register the returned texture on the material builder.
+     *
+     * @param texturePath path as decoded from the current model
+     * @return the backend lookup key passed to texture loading and registration
+     */
     public abstract TextureIdentifier getTextureIdentifier(String texturePath);
 
+    /**
+     * Converts one group of PMX vertices with equal position and binding into a model vertex.
+     * Assembly later attaches the binding and records each source corner's UV and normal.
+     *
+     * @param first first source vertex encountered in this group
+     * @param vertex nonempty collection of equal source entries, including the representative
+     * @return vertex shared by the group's face corners
+     */
     public abstract Vertex getVertex(PmxVertex first, Collection<PmxVertex> vertex);
 
+    /**
+     * Creates one triangle from mapped vertices in PMX face order. Supply a writable first
+     * material slot so assembly can assign the material covering this triangle.
+     *
+     * @param v1 converted vertex for the first source index
+     * @param v2 converted vertex for the second source index
+     * @param v3 converted vertex for the third source index
+     * @param mesh source triangle and its original indices
+     * @return triangle mesh for the converted model
+     */
     public abstract Mesh getMesh(Vertex v1, Vertex v2, Vertex v3, PmxMesh mesh);
 
+    /**
+     * Creates a runtime bone from the converted bind positions. All source bones have already
+     * passed through {@link #scaleBone(PmxBone)}; assembly connects parents and children later.
+     *
+     * @param bones complete source skeleton in PMX index order
+     * @param bone source bone to convert
+     * @return runtime counterpart at this bone's PMX index
+     */
     public abstract Bone getBone(List<PmxBone> bones, PmxBone bone);
 
+    /**
+     * Supplies model metadata from the file header. This is the fallback for adapters that
+     * do not need the tail sections to produce metadata.
+     *
+     * @param header parsed header, including both sets of names and descriptions
+     * @return backend model metadata, or {@code null} when none is needed
+     */
     public abstract @Nullable ModelData getModelData(PmxHeader header);
 
+    /**
+     * Supplies the metadata attached to the assembled model. The default delegates to
+     * {@link #getModelData(PmxHeader)}; override this overload to retain tail information.
+     *
+     * @param header parsed model header
+     * @param tail parsed sections following the bone table
+     * @return backend model metadata, or {@code null} when none is needed
+     */
     public @Nullable ModelData getModelData(PmxHeader header, PmxTail tail) {
         return getModelData(header);
     }
 
+    /**
+     * Converts a vertex- or bone-morph displacement from PMX units into the same units as
+     * the converted model geometry. The base implementation returns its argument unchanged.
+     *
+     * @param value mutable copy of the source displacement
+     * @return displacement to apply in model units
+     */
     protected Vector3f scaleMmdTranslation(Vector3f value) {
         return value;
     }
@@ -527,14 +666,37 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         return new Bone("dummy_root", new Transform(), null);
     }
 
+    /**
+     * Prepares a source bone in place before any runtime bones are constructed. Override to
+     * convert the absolute bind position and applicable offsets into the model's units. The
+     * base implementation leaves the source unchanged.
+     *
+     * @param bone parsed source bone for this build
+     */
     public void scaleBone(PmxBone bone) {}
 
+    /**
+     * Selects the parsed header's charset on this instance's reusable text reader.
+     *
+     * @return the instance's reader configured for the current header
+     * @throws IllegalStateException if the header has not been read
+     */
     public TextLoader getTextLoader() {
         checkHeaderLoaded();
         textLoader.setEncoding(header.info.encoding);
         return textLoader;
     }
 
+    /**
+     * Selects the primitive reader for a PMX index. One- and two-byte vertex indices are
+     * unsigned; the other index kinds use signed values. Four-byte indices use the same
+     * 32-bit integer reader for every kind.
+     *
+     * @param isVertex true to use vertex-index signedness
+     * @param index width in bytes from the PMX header (1, 2 or 4); values other than 2 or 4
+     *         select the one-byte reader
+     * @return primitive reader for the requested index representation
+     */
     public StreamLoader getLoaderForIndexType(boolean isVertex, int index) {
         return switch (index) {
             case 2 -> isVertex ? BasicLoaders.USHORT : BasicLoaders.SHORT;
@@ -543,37 +705,78 @@ public abstract class PMXLoader<InputType, OutputIdentifier, TextureIdentifier, 
         };
     }
 
+    /**
+     * Requires the parsed header before accessing its encoding or index widths.
+     *
+     * @throws IllegalStateException if this instance has no parsed header
+     */
     public void checkHeaderLoaded() {
         if (header == null) {
             throw new IllegalStateException("Header must be loaded before accessing index loader");
         }
     }
 
+    /**
+     * Uses the current header's vertex index width to select the primitive reader.
+     *
+     * @return reader for unsigned one- or two-byte vertex indices, or four-byte integer indices
+     * @throws IllegalStateException if the header has not been read
+     */
     public StreamLoader vertexIndexLoader() {
         checkHeaderLoaded();
         return getLoaderForIndexType(true, header.info.vertexIndexSize);
     }
 
+    /**
+     * Uses the current header's material index width to select the primitive reader.
+     *
+     * @return reader for signed material indices at the declared width
+     * @throws IllegalStateException if the header has not been read
+     */
     public StreamLoader materialIndexLoader() {
         checkHeaderLoaded();
         return getLoaderForIndexType(false, header.info.materialIndexSize);
     }
 
+    /**
+     * Uses the current header's texture index width to select the primitive reader.
+     *
+     * @return reader for signed texture indices at the declared width
+     * @throws IllegalStateException if the header has not been read
+     */
     public StreamLoader textureIndexLoader() {
         checkHeaderLoaded();
         return getLoaderForIndexType(false, header.info.textureIndexSize);
     }
 
+    /**
+     * Uses the current header's bone index width to select the primitive reader.
+     *
+     * @return reader for signed bone indices at the declared width
+     * @throws IllegalStateException if the header has not been read
+     */
     public StreamLoader boneIndexLoader() {
         checkHeaderLoaded();
         return getLoaderForIndexType(false, header.info.boneIndexSize);
     }
 
+    /**
+     * Uses the current header's morph index width to select the primitive reader.
+     *
+     * @return reader for signed morph indices at the declared width
+     * @throws IllegalStateException if the header has not been read
+     */
     public StreamLoader morphIndexLoader() {
         checkHeaderLoaded();
         return getLoaderForIndexType(false, header.info.morphIndexSize);
     }
 
+    /**
+     * Uses the current header's rigid-body index width to select the primitive reader.
+     *
+     * @return reader for signed rigid-body indices at the declared width
+     * @throws IllegalStateException if the header has not been read
+     */
     public StreamLoader rigidBodyIndexLoader() {
         checkHeaderLoaded();
         return getLoaderForIndexType(false, header.info.rigidBodyIndexSize);

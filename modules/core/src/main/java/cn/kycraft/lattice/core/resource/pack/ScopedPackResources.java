@@ -11,11 +11,20 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Provides file reads and kind checks within one scoped resource pack. A prefix and a
+ * path identify an entry in the pack; the concrete adapter controls storage and naming.
+ */
 public interface ScopedPackResources {
     /**
      * Normalizes a legacy resource/workspace path into a {@link VfsPath}, stripping only
      * identity {@code .} segments while rejecting traversal ({@code ..}), empty internal
      * segments, backslashes, colons, and control characters.
+     * Leading and trailing slashes are removed; an empty result denotes the logical root.
+     *
+     * @param raw scoped path text
+     * @return the pack-relative logical path
+     * @throws VfsInvalidPathException if the text is not a valid logical path
      */
     public static VfsPath toLogicalPath(String raw) {
         if (raw == null) {
@@ -53,6 +62,15 @@ public interface ScopedPackResources {
         return VfsPath.ofSegments(segments);
     }
 
+    /**
+     * Joins a normalized prefix and subpath. A null or empty part adds no segments; root
+     * as the subpath therefore leaves the prefix unchanged.
+     *
+     * @param prefix pack-relative prefix, or null for root
+     * @param path path relative to the prefix, or null for the prefix itself
+     * @return the combined logical path
+     * @throws VfsInvalidPathException if a nonempty part is not a valid logical path
+     */
     public static VfsPath toLogicalPath(String prefix, String path) {
         VfsPath prefixPath = (prefix == null || prefix.isEmpty()) ? VfsPath.ROOT : toLogicalPath(prefix);
         if (path == null || path.isEmpty()) {
@@ -62,6 +80,15 @@ public interface ScopedPackResources {
         return subPath.isRoot() ? prefixPath : prefixPath.resolve(subPath);
     }
 
+    /**
+     * Resolves portable scoped path components against a filesystem base without opening
+     * the target or creating directories. The returned path need not exist.
+     *
+     * @param first filesystem base directory
+     * @param paths pack-relative components to append in order
+     * @return the normalized absolute path under the base
+     * @throws IllegalArgumentException if the base is null or the path is not permitted
+     */
     public static Path safeResolve(Path first, String... paths) {
         if (first == null) {
             throw new IllegalArgumentException("Base path must not be null");
@@ -95,15 +122,55 @@ public interface ScopedPackResources {
             return null;
         }
     }
+    /**
+     * Removes leading forward slashes; it does not otherwise normalize the text.
+     *
+     * @param path text from which to remove leading slashes
+     * @return the suffix after all leading slashes, possibly empty
+     */
     public static String firstSplash(String path){
         while(path.startsWith("/"))
             path = path.substring(1);
         return path;
     }
+    /**
+     * Opens the selected pack entry for reading. The caller owns the returned stream.
+     *
+     * @param prefix pack-relative prefix
+     * @param path entry path relative to the prefix
+     * @return an input stream positioned at the beginning of the file
+     * @throws IOException if the entry cannot be opened
+     */
     public InputStream open(String prefix, String path) throws IOException;
+    /**
+     * Checks whether the selected entry exists.
+     *
+     * @param prefix pack-relative prefix
+     * @param path entry path relative to the prefix
+     * @return whether the selected entry exists
+     */
     public boolean exists(String prefix, String path);
+    /**
+     * Checks whether the selected entry is a regular file.
+     *
+     * @param prefix pack-relative prefix
+     * @param path entry path relative to the prefix
+     * @return whether the selected entry is a regular file
+     */
     public boolean isRegularFile(String prefix, String path);
+    /**
+     * Checks whether the selected entry is a directory.
+     *
+     * @param prefix pack-relative prefix
+     * @param path entry path relative to the prefix
+     * @return whether the selected entry is a directory
+     */
     public boolean isDirectory(String prefix, String path);
 
+    /**
+     * Returns the name supplied by this pack adapter.
+     *
+     * @return the adapter-provided pack name
+     */
     String getName();
 }

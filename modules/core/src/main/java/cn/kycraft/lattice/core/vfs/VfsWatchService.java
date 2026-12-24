@@ -22,6 +22,12 @@ public final class VfsWatchService implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final ScheduledExecutorService scheduler;
 
+    /**
+     * Starts a background watcher that waits one interval before the first poll and
+     * between the completion of one poll and the start of the next.
+     *
+     * @param pollInterval the requested interval, converted to milliseconds and clamped to at least 10 ms
+     */
     public VfsWatchService(Duration pollInterval) {
         Objects.requireNonNull(pollInterval, "pollInterval");
         long intervalMs = Math.max(10L, pollInterval.toMillis());
@@ -33,10 +39,23 @@ public final class VfsWatchService implements AutoCloseable {
         this.scheduler.scheduleWithFixedDelay(this::pollSafely, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
     }
 
+    /**
+     * Starts a background watcher with a polling interval in milliseconds.
+     *
+     * @param pollIntervalMillis the requested interval, clamped to at least 10 ms
+     */
     public VfsWatchService(long pollIntervalMillis) {
         this(Duration.ofMillis(pollIntervalMillis));
     }
 
+    /**
+     * Registers a mount for polling across its entire virtual path. Close the returned
+     * subscription to remove this registration while keeping the mount open.
+     *
+     * @param vfs the mount to poll
+     * @return the subscription for this registration
+     * @throws IllegalStateException if the service is already closed
+     */
     public VfsSubscription register(VirtualFileSystem vfs) {
         Objects.requireNonNull(vfs, "vfs");
         if (closed.get()) {
@@ -47,6 +66,12 @@ public final class VfsWatchService implements AutoCloseable {
         return mount;
     }
 
+    /**
+     * Polls the registered mounts immediately on the calling thread. This call can
+     * overlap a scheduled poll. A mount that fails to poll is logged and skipped.
+     *
+     * @return the number of registrations that reported external changes, or zero when closed
+     */
     public int pollNow() {
         if (closed.get()) {
             return 0;
@@ -75,14 +100,28 @@ public final class VfsWatchService implements AutoCloseable {
         }
     }
 
+    /**
+     * Returns the current number of registered subscriptions.
+     *
+     * @return the registration count
+     */
     public int watchedCount() {
         return watched.size();
     }
 
+    /**
+     * Reports whether shutdown of this service has begun.
+     *
+     * @return whether the service is closed
+     */
     public boolean isClosed() {
         return closed.get();
     }
 
+    /**
+     * Closes the subscriptions and shuts down the background poller. The registered
+     * mounts remain open and owned by their callers.
+     */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {

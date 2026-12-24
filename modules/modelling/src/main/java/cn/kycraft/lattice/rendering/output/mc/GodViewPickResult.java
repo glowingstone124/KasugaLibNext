@@ -39,39 +39,72 @@ public final class GodViewPickResult {
     }
 
     /**
-     * @return whether the ray hit a block or an entity
+     * Tests whether the selected native result is a block or entity hit.
+     *
+     * @return true for a hit, false for a usable ray that missed
      */
     public boolean isHit() { return hit.getType() != HitResult.Type.MISS; }
     /**
-     * @return the native Minecraft hit result, including a possible MISS
+     * Exposes the native result used to construct this observation.
+     *
+     * @return the original Minecraft hit result, including a possible {@code MISS}
      */
     public HitResult hitResult() { return hit; }
-    /** A miss points at the end of the ray, like a native BlockHitResult.miss. */
+    /**
+     * Returns the world-space intersection, or the ray endpoint for a native miss.
+     *
+     * @return position from the underlying hit result
+     */
     public Vec3 location() { return hit.getLocation(); }
-    /** The selected block, not the adjacent cell on its face. For entities/misses, the cell containing location(). */
+    /**
+     * Returns an immutable copy of the selected voxel for native block results. This is
+     * the selected cell itself, not its neighbor across the hit face. For an entity, the
+     * cell is computed from its intersection position.
+     *
+     * @return voxel of the block hit, entity intersection or native miss
+     */
     public BlockPos blockPos() { return pos; }
     /**
-     * @return the world-space ray start on the near plane, not the camera eye
+     * Returns the near-plane endpoint of the unprojected picking segment.
+     *
+     * @return world-space ray start, which can differ from the detached camera's eye
      */
     public Vec3 rayStart() { return start; }
     /**
-     * @return the world-space segment endpoint, not the hit point
+     * Returns the far endpoint of the original segment, even when an earlier target was hit.
+     *
+     * @return world-space ray end
      */
     public Vec3 rayEnd() { return end; }
-    /** Hit point minus the true player camera, not the detached camera or the player's feet. */
+    /**
+     * Returns the displacement from the player's camera at query time to the reported
+     * location. This uses neither the detached camera as its origin nor the player's feet.
+     *
+     * @return hit or miss position minus the player-camera position, in world-space blocks
+     */
     public Vec3 playerCameraOffset() { return playerOffset; }
     /**
-     * @return the block registry holder or direct live entity holder, or empty for a miss
+     * Returns the holder matching the native result kind.
+     *
+     * @return block registry holder, direct holder of a live entity, or empty for a miss
      */
     public Optional<Holder<?>> holder() { return Optional.ofNullable(block != null ? block : entity); }
     /**
-     * @return the registry holder of the selected block type, or empty for other outcomes
+     * Identifies the selected block's type at query time.
+     *
+     * @return registry holder of the block type for a block hit; empty for entities and misses
      */
     public Optional<Holder<Block>> blockHolder() { return Optional.ofNullable(block); }
-    /** Live instances have no registry entry; the direct holder preserves the exact entity. */
+    /**
+     * Exposes the exact live entity instance. For its registry type, use {@link #entityTypeHolder()}.
+     *
+     * @return a direct entity holder for an entity hit, otherwise empty
+     */
     public Optional<Holder<Entity>> entityHolder() { return Optional.ofNullable(entity); }
     /**
-     * @return the registry holder of the selected entity type, or empty for other outcomes
+     * Looks up the entity-type registry entry for the selected entity.
+     *
+     * @return the entity type's registry holder for an entity hit, otherwise empty
      */
     public Optional<Holder<EntityType<?>>> entityTypeHolder() {
         return entityHolder().map(h -> BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(h.value().getType()));

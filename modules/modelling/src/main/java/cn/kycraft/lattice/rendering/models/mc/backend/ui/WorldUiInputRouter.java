@@ -16,7 +16,16 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
-/** Client-thread input state. Geometry is replaced each frame; button ownership survives hover changes. */
+/**
+ * Routes client-thread input in GUI-screen pixels to the local coordinate systems of world panels.
+ * For each rendered frame, call {@link #beginFrame}, register the panel rectangles using their draw
+ * transforms, then call {@link #endFrame}. Hover selects the nearest eligible surface; the first
+ * registered wins an exact distance tie. A click can give a panel keyboard focus independently
+ * of hover, while each accepted mouse button stays with its own listener through a drag.
+ *
+ * <p>A new router has no panels, focus or captures. Its initial picking reach is five view-space
+ * units from the pointer ray's near-plane origin. Screen coordinates use a top-left origin.
+ */
 public final class WorldUiInputRouter {
     private final Map<GuiEventListener, Surface> surfaces = new LinkedHashMap<>();
     private final Map<Integer, Capture> buttons = new LinkedHashMap<>();
@@ -34,11 +43,32 @@ public final class WorldUiInputRouter {
     private double viewportHeight;
     private float maxDistance = 5;
 
+    /**
+     * Sets the inclusive reach used by hover picking and {@link #distanceOn}. The distance is measured
+     * along the normalized view-space ray from the projection's near plane, including for off-center
+     * picks. Captured drags and {@link #positionOn} continue to use the panel plane beyond this reach.
+     *
+     * @param distance finite, positive maximum distance in view-space units
+     * @throws IllegalArgumentException if the distance is not finite and strictly positive
+     */
     public void setMaxDistance(float distance) {
         if (!(distance > 0) || !Float.isFinite(distance)) throw new IllegalArgumentException("Invalid UI reach");
         maxDistance = distance;
     }
 
+    /**
+     * Starts a new set of surfaces and snapshots the projection actually used to render them.
+     * Initializes the ray from the GUI position; a non-finite pointer yields no valid ray. Hover and captures are
+     * reconciled at {@link #endFrame} after the panels have registered again. An invalid
+     * projection or viewport resets input and balances active captures before reporting the error.
+     *
+     * @param projection finite, invertible view-to-clip matrix for this frame, with a finite inverse
+     * @param width positive, finite viewport width in GUI pixels
+     * @param height positive, finite viewport height in GUI pixels
+     * @param mouseX pointer X from the left edge in GUI pixels
+     * @param mouseY pointer Y from the top edge in GUI pixels
+     * @throws IllegalArgumentException if the viewport or projection cannot define a valid frame
+     */
     public void beginFrame(Matrix4fc projection, double width, double height, double mouseX, double mouseY) {
         surfaces.clear();
         try {
@@ -52,31 +82,75 @@ public final class WorldUiInputRouter {
         updateRay(mouseX, mouseY);
     }
 
-    /** The matrix must include every transform used to draw the UI, including the host model-view. */
+    /**
+     * Registers the zero-origin rectangle of a panel for this frame. Equivalent to
+     * {@code addSurface(listener, localToView, 0, 0, width, height)}.
+     *
+     * @param listener panel receiving input
+     * @param localToView complete local-to-view draw transform, including its host model-view
+     * @param width rectangle width in panel-local pixels
+     * @param height rectangle height in panel-local pixels
+     */
     public void addSurface(GuiEventListener listener, Matrix4fc localToView, int width, int height) {
         addSurface(listener, localToView, 0, 0, width, height);
     }
 
+    /**
+     * Registers a rectangle in its panel's local XY plane using a copy of the draw transform.
+     * The left and top edges are inclusive; the right and bottom are exclusive. Callback
+     * coordinates remain relative to the panel's axes, not the rectangle's upper-left corner.
+     * A valid second registration replaces the same listener's geometry without changing tie order.
+     * An empty rectangle or a non-finite, non-affine or singular matrix leaves registration unchanged.
+     *
+     * @param listener panel receiving input
+     * @param localToView complete local-to-view draw transform, including its host model-view
+     * @param x local X of the inclusive left edge, in pixels
+     * @param y local Y of the inclusive top edge, in pixels
+     * @param width rectangle width in panel-local pixels
+     * @param height rectangle height in panel-local pixels
+     */
     public void addSurface(GuiEventListener listener, Matrix4fc localToView, int x, int y, int width, int height) {
         if (width <= 0 || height <= 0 || !localToView.isFinite() || !localToView.isAffine()
                 || localToView.determinant() == 0) return;
         surfaces.put(listener, new Surface(new Matrix4f(localToView), x, y, width, height));
     }
 
-    /** Current local coordinates, also available outside the rectangle for rendering and dragging. */
+    /**
+     * Intersects the current ray with the listener's plane and returns panel-local coordinates.
+     * This geometric query also works beyond the rectangle, the viewport and the picking reach;
+     * captured drags use it to follow a pointer that has left the panel.
+     *
+     * @param listener panel whose current-frame transform defines the plane
+     * @return a new vector in panel-local pixels, or {@code null} if the panel is absent or the ray
+     *     has no valid forward intersection
+     */
     public @Nullable Vector2f positionOn(GuiEventListener listener) {
         Hit hit = project(surfaces.get(listener));
         return hit == null ? null : hit.position;
     }
 
-    /** Panel-local pixels to screen pixels using its most recent actual render projection. */
+    /**
+     * Projects a point on a registered panel through its current transform and frame projection.
+     * The result can lie outside the panel or viewport; the pointer position and picking reach are
+     * not consulted.
+     *
+     * @param listener panel whose current-frame transform defines the plane
+     * @param localX panel-local horizontal coordinate in pixels
+     * @param localY panel-local vertical coordinate in pixels
+     * @return a new vector in top-left-origin GUI pixels, or {@code null} for missing geometry or
+     *     projection, non-finite input or clip coordinates, or a nonpositive homogeneous clip W
+     */
     public @Nullable Vector2f screenPosition(GuiEventListener listener, float localX, float localY) {
         var surface=surfaces.get(listener);
         if(surface==null||projection==null||!Float.isFinite(localX)||!Float.isFinite(localY))return null;
         return projection.project(surface.transform.transformPosition(new Vector3f(localX,localY,0)));
     }
 
-    /** Call after all surfaces are registered, including when the cursor has not moved this frame. */
+    /**
+     * Finishes registration even if the pointer has not moved. Releases button captures and keyboard
+     * focus for panels omitted from this frame, then recomputes hover and dispatches movement and
+     * captured drag deltas using the newly registered geometry.
+     */
     public void endFrame() {
         for (var entry : Map.copyOf(buttons).entrySet()) {
             if (!surfaces.containsKey(entry.getValue().listener)) releaseCapture(entry.getKey());
@@ -85,6 +159,14 @@ public final class WorldUiInputRouter {
         dispatchMove();
     }
 
+    /**
+     * Updates the ray and dispatches local pointer coordinates. A panel losing hover receives
+     * {@code mouseMoved(-1, -1)}. A captor can still receive deltas outside its rectangle or the
+     * viewport while its plane can be intersected; unchanged local coordinates cause no drag event.
+     *
+     * @param x pointer X from the left edge in GUI pixels
+     * @param y pointer Y from the top edge in GUI pixels
+     */
     public void move(double x, double y) {
         updateRay(x, y);
         dispatchMove();
@@ -124,6 +206,16 @@ public final class WorldUiInputRouter {
         }
     }
 
+    /**
+     * Updates hover at the given position and focuses the hit panel. A hit replaces any previous
+     * capture for this button; the new panel keeps the button for drag and release if it accepts the
+     * click. A miss leaves the existing keyboard focus and button capture in place.
+     *
+     * @param x pointer X from the left edge in GUI pixels
+     * @param y pointer Y from the top edge in GUI pixels
+     * @param button mouse button identifier passed to the listener
+     * @return whether a panel was hit, even if it declined the click or was removed by a callback
+     */
     public boolean press(double x, double y, int button) {
         move(x, y);
         if (hovered == null) return false;
@@ -140,6 +232,15 @@ public final class WorldUiInputRouter {
         return true;
     }
 
+    /**
+     * Updates the pointer, then releases the captured button at its last projectable local position,
+     * regardless of which panel is now hovered. The capture is consumed before calling the listener.
+     *
+     * @param x pointer X from the left edge in GUI pixels
+     * @param y pointer Y from the top edge in GUI pixels
+     * @param button mouse button identifier to release
+     * @return whether the router delivered a release to an existing captor, independently of its reply
+     */
     public boolean release(double x, double y, int button) {
         move(x, y);
         return releaseCapture(button);
@@ -152,6 +253,16 @@ public final class WorldUiInputRouter {
         return true;
     }
 
+    /**
+     * Refreshes hover and sends both scroll deltas to the hit listener at the local pointer position.
+     * Scroll follows hover, independently of the focused panel and any button captures.
+     *
+     * @param x pointer X from the left edge in GUI pixels
+     * @param y pointer Y from the top edge in GUI pixels
+     * @param deltaX horizontal scroll delta forwarded to the panel
+     * @param deltaY vertical scroll delta forwarded to the panel
+     * @return whether the pointer targeted a panel, independently of its scroll callback's reply
+     */
     public boolean scroll(double x, double y, double deltaX, double deltaY) {
         move(x, y);
         if (hovered == null) return false;
@@ -159,6 +270,16 @@ public final class WorldUiInputRouter {
         return true;
     }
 
+    /**
+     * Forwards a key press or repeat to the keyboard-focused panel. The first press for each
+     * {@code (key, scanCode)} pair records an owner for the corresponding release, even if the panel
+     * declines the press; repeats do not replace that record.
+     *
+     * @param key key identifier supplied by the input backend
+     * @param scanCode physical scan code, also distinguishing keys with the same key identifier
+     * @param modifiers modifier flags accompanying this press or repeat
+     * @return the panel's response, or {@code false} if there is no keyboard focus
+     */
     public boolean keyPressed(int key, int scanCode, int modifiers) {
         if (keyboardFocus == null) return false;
         GuiEventListener target = keyboardFocus;
@@ -166,11 +287,28 @@ public final class WorldUiInputRouter {
         return target.keyPressed(key, scanCode, modifiers);
     }
 
+    /**
+     * Removes ownership of the key/scan-code pair and forwards its release to the recorded listener.
+     * A key already released during a focus change has no remaining owner.
+     *
+     * @param key key identifier supplied by the input backend
+     * @param scanCode physical scan code paired with the original press
+     * @param modifiers modifier flags at release time
+     * @return the recorded listener's response, or {@code false} if this pair has no owner
+     */
     public boolean keyReleased(int key, int scanCode, int modifiers) {
         KeyCapture capture = keys.remove(new PhysicalKey(key, scanCode));
         return capture != null && capture.listener.keyReleased(key, scanCode, modifiers);
     }
 
+    /**
+     * Sends one UTF-16 code unit to the keyboard-focused panel. Text input follows keyboard focus,
+     * not mouse hover or an individual physical key's capture.
+     *
+     * @param character UTF-16 code unit supplied by the input backend
+     * @param modifiers modifier flags accompanying the text input
+     * @return the panel's response, or {@code false} if there is no keyboard focus
+     */
     public boolean charTyped(char character, int modifiers) {
         return keyboardFocus != null && keyboardFocus.charTyped(character, modifiers);
     }
@@ -201,11 +339,39 @@ public final class WorldUiInputRouter {
         }
     }
 
+    /**
+     * Returns the panel selected by the most recent hover dispatch.
+     *
+     * @return the nearest in-bounds, in-reach panel while the pointer is inside the viewport, or
+     *     {@code null} when there is no hovered panel
+     */
     public @Nullable GuiEventListener hovered() { return hovered; }
+    /**
+     * Returns the root listener that receives key and character input independently of mouse hover.
+     *
+     * @return the focused panel, or {@code null} when there is no keyboard focus
+     */
     public @Nullable GuiEventListener keyboardFocus() { return keyboardFocus; }
+    /**
+     * Releases tracked keys with their saved press-time modifiers and clears the focused listener
+     * and its nested focus chain. Clearing keyboard focus leaves mouse-button captures untouched.
+     */
     public void clearKeyboardFocus() { setKeyboardFocus(null); }
+    /**
+     * Returns the panel-local pointer position associated with the last hover dispatch.
+     *
+     * @return a copy in local pixels, or {@code null} when no panel is hovered
+     */
     public @Nullable Vector2f hoverPosition() { return hoverPosition == null ? null : new Vector2f(hoverPosition); }
 
+    /**
+     * Measures the forward ray intersection for one registered rectangle using the current projection.
+     * This tests the rectangle and picking reach, independently of the viewport bounds or any nearer panel.
+     *
+     * @param listener panel whose current-frame rectangle is tested
+     * @return distance from the ray origin in view-space units when the rectangle is hit within reach,
+     *     or {@link Float#MAX_VALUE} otherwise
+     */
     public float distanceOn(GuiEventListener listener) {
         Hit hit = project(surfaces.get(listener));
         Surface surface = surfaces.get(listener);
@@ -213,6 +379,12 @@ public final class WorldUiInputRouter {
                 ? hit.distance : Float.MAX_VALUE;
     }
 
+    /**
+     * Unregisters a panel immediately. Releases its held mouse buttons, sends the hover-exit position
+     * if it was hovered, and clears its keyboard focus and tracked keys if it was focused.
+     *
+     * @param listener panel to detach from input routing
+     */
     public void remove(GuiEventListener listener) {
         surfaces.remove(listener);
         for (var entry : Map.copyOf(buttons).entrySet()) {
@@ -226,7 +398,11 @@ public final class WorldUiInputRouter {
         if (keyboardFocus == listener) setKeyboardFocus(null);
     }
 
-    /** Balance releases on Escape, screen replacement, window focus loss, or disconnect. */
+    /**
+     * Clears frame geometry, projection and hover, balances captured button and key releases, and
+     * clears the focused widget chain. Call when a screen is replaced, the window loses focus or the
+     * world disconnects. The configured picking reach is retained for the next frame.
+     */
     public void reset() {
         if (resetting) return;
         resetting = true;

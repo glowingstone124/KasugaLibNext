@@ -7,7 +7,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
-/** Immutable nominal GLSL struct declaration with typed field keys. */
+/**
+ * Immutable nominal GLSL struct declaration with typed field keys.
+ * Use the same type with {@link ShaderStageBuilder#declareStruct(ShaderStructType)}
+ * in each stage that needs it. Declare nested field types before their enclosing type.
+ */
 public final class ShaderStructType implements ShaderValueType {
     private final Object identity;
     private final String name;
@@ -20,23 +24,53 @@ public final class ShaderStructType implements ShaderValueType {
         this.fields = List.copyOf(fields);
     }
 
+    /**
+     * Starts a new named struct. Add its fields in declaration order, then call {@link Builder#build()} once the struct has at least one field.
+     *
+     * @param name GLSL type name accepted by the shader DSL
+     * @return a fresh builder whose field keys belong to this declaration
+     * @throws NullPointerException if the name is null
+     * @throws IllegalArgumentException if the name is invalid or reserved by the DSL
+     */
     public static Builder builder(String name) {
         return new Builder(name);
     }
 
+    /**
+     * Identifies the struct in its stage declaration.
+     *
+     * @return the original case-sensitive type name
+     */
     public String name() {
         return name;
     }
 
+    /**
+     * Supplies the type name to the GLSL emitter.
+     *
+     * @return the same identifier as {@link #name()}
+     */
     @Override
     public String glslName() {
         return name;
     }
 
+    /**
+     * Lists the typed keys in struct-constructor argument order.
+     *
+     * @return the immutable list of keys in the order they were added to the builder
+     */
     public List<ShaderStructField<?>> fields() {
         return fields;
     }
 
+    /**
+     * Tests a key by its originating builder, rather than by its field name and value type.
+     *
+     * @param field key to check for membership
+     * @return true if the key belongs to the builder that produced this type
+     * @throws NullPointerException if the key is null
+     */
     public boolean contains(ShaderStructField<?> field) {
         return Objects.requireNonNull(field, "field").belongsTo(identity);
     }

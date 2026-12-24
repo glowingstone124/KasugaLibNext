@@ -24,6 +24,19 @@ public final class PostProcessGraphRegistry {
 
     private PostProcessGraphRegistry() {}
 
+    /**
+     * Installs a graph as the executable pass for the supplied pipeline descriptor.
+     * Closing an older handle after replacement leaves the replacement registered.
+     *
+     * @param owner resource ID identifying the caller that owns this registration
+     * @param descriptor post-process pipeline descriptor whose ID matches the graph
+     * @param duplicatePolicy whether to reject or replace an existing registration
+     * @param graph validated graph to execute during post-processing
+     * @return the owned handle for the installed graph
+     * @throws NullPointerException if any argument is null
+     * @throws IllegalArgumentException if the IDs differ or the descriptor is not in the post-process phase
+     * @throws IllegalStateException if the ID is already registered and the policy rejects duplicates
+     */
     public static PostProcessGraphRegistration register(
             ResourceLocation owner,
             RenderPipelineDescriptor descriptor,
@@ -61,6 +74,14 @@ public final class PostProcessGraphRegistry {
         return new RegistrationImpl(entry);
     }
 
+    /**
+     * Checks whether an ID has a graph entry in this registry. Use the registration
+     * handle to check whether its backing pipeline is active as well.
+     *
+     * @param id graph ID to look up
+     * @return whether the graph registry contains the ID
+     * @throws NullPointerException if the ID is null
+     */
     public static boolean isRegistered(ResourceLocation id) {
         Objects.requireNonNull(id, "id");
         synchronized (LOCK) {
@@ -68,6 +89,11 @@ public final class PostProcessGraphRegistry {
         }
     }
 
+    /**
+     * Returns the IDs currently tracked by the graph registry.
+     *
+     * @return an unmodifiable snapshot sorted by resource ID
+     */
     public static List<ResourceLocation> registeredIds() {
         synchronized (LOCK) {
             return GRAPHS.keySet().stream().sorted().toList();

@@ -8,6 +8,14 @@ import java.util.Set;
  * 跨模型共享的 IK 资产完整定义。几何单位为 block、角度为 radian；引用在本 record 内自洽，
  * 构造后不可变。生命周期不依赖 Skeleton，不含 Bone；绑定后不得回头修改本定义，也不得用
  * 绑定结果代替它。构造器只校验不依赖 Skeleton 的自洽性，骨骼归属与实际段长交给 binder。
+ *
+ * <p>每条链都必须解析到一个目标；虽然 null 目标列表按空列表处理，它不能满足非空链列表的引用。角色是否属于实际骨架、以及绑定段长，并不在资产构造时判断。</p>
+ *
+ * @param formatVersion 当前资源格式版本，必须为 {@code 1}
+ * @param roles 按声明顺序列出的非空白、互不重复的角色 ID
+ * @param chains 按声明顺序排列的非空链集合；每条链引用一个已声明目标
+ * @param targets 可供链引用的目标定义；每个目标 ID 唯一
+ * @param diamonds 双链闭合组；{@code null} 表示没有此类组
  */
 public record IkAssetDefinition(
         /** 单位：无。恒为受支持的 schema 版本 1；构造后不可变，可跨模型共享，不含 Bone。 */
@@ -21,6 +29,16 @@ public record IkAssetDefinition(
         /** 单位：tolerance 为 block。diamond ID 唯一且只引用已有 chain；缺省空集合，不含 Bone。 */
         List<DiamondDefinition> diamonds) {
 
+    /**
+     * 校验资产内的 ID、引用和角色关系，并按传入顺序复制各列表。
+     *
+     * @param formatVersion 当前资源格式版本，必须为 {@code 1}
+     * @param roles 按声明顺序列出的非空白、互不重复的角色 ID
+     * @param chains 按声明顺序排列的非空链集合；每条链引用一个已声明目标
+     * @param targets 可供链引用的目标定义；每个目标 ID 唯一
+     * @param diamonds 双链闭合组；{@code null} 表示没有此类组
+     * @throws IllegalArgumentException 如果格式版本不受支持，集合或标识无效，或资产内引用/角色关系不成立
+     */
     public IkAssetDefinition {
         /** 单位：无。仅 schema 1 有完整定义；解析入口将未知版本映射为 UNSUPPORTED_VERSION。 */
         if (formatVersion != 1) {
