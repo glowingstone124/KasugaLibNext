@@ -11,13 +11,37 @@ import java.util.*;
 
 /** Fixed physical slots. No implicit devices are manufactured by a host block. */
 public class DeviceInventory {
+    /**
+     * NBT list key for serialized occupied starting slots and their items.
+     */
     public static final String KEY = "Devices";
 
+    /**
+     * Describes one installed item at its starting slot. Device data is copied at construction and on access.
+     *
+     * @param slot zero-based starting slot
+     * @param id persistent identity of the physical device
+     * @param type definition carried by the installed item
+     * @param data snapshot of the item's durable state
+     */
     public record Entry(int slot, UUID id, DeviceReg<?> type, CompoundTag data) {
+        /**
+         * Stores installation metadata with a private copy of the supplied state.
+         *
+         * @param slot zero-based starting slot
+         * @param id device identity
+         * @param type installed definition
+         * @param data durable state to copy
+         */
         public Entry {
             data = data.copy();
         }
 
+        /**
+         * Copies the entry state so callers can edit their own snapshot.
+         *
+         * @return a fresh NBT copy
+         */
         @Override
         public CompoundTag data() {
             return data.copy();
@@ -32,7 +56,15 @@ public class DeviceInventory {
 
     private final Map<UUID, Runtime> stationary = new HashMap<>();
 
-    /** Shared by all menus observing this stationary container. Moving devices belong to TDS. */
+    /**
+     * Shared by all menus observing this stationary container. Moving devices belong to TDS.
+     *
+     * The first lookup creates the runtime from the installed item's definition, identity and saved data.
+     *
+     * @param id identity of an installed device
+     * @return the cached runtime for that physical unit
+     * @throws IllegalArgumentException if no installed entry carries the identity
+     */
     public InstalledDevice stationaryRuntime(UUID id) {
         var entry =
                 entries().stream()
@@ -49,6 +81,9 @@ public class DeviceInventory {
                 .device();
     }
 
+    /**
+     * Saves each cached runtime to its installed stack, closes it, then clears the stationary cache.
+     */
     public void closeRuntimes() {
         stationary.forEach(
                 (id, runtime) -> {
@@ -58,6 +93,12 @@ public class DeviceInventory {
         stationary.clear();
     }
 
+    /**
+     * Creates empty physical slots for one layout.
+     *
+     * @param layout mount definition whose capacity fixes the inventory size
+     * @throws NullPointerException if the layout is null
+     */
     public DeviceInventory(DeviceContainerReg layout) {
         this.layout = Objects.requireNonNull(layout);
         stacks = new ItemStack[layout.capacity()];
@@ -65,20 +106,46 @@ public class DeviceInventory {
         Arrays.fill(starts, -1);
     }
 
+    /**
+     * Returns the layout used to validate device roles, spans and fixed mounts.
+     *
+     * @return the inventory's original mount definition
+     */
     public DeviceContainerReg layout() {
         return layout;
     }
 
+    /**
+     * Resolves any slot covered by an installed unit to its starting slot.
+     *
+     * @param slot zero-based physical slot
+     * @return the start of that unit, or the argument for an empty slot
+     * @throws IllegalArgumentException if the slot is outside the inventory
+     */
     public int origin(int slot) {
         check(slot);
         return starts[slot] < 0 ? slot : starts[slot];
     }
 
+    /**
+     * Tests the physical slot, including continuation slots of a multi-unit device.
+     *
+     * @param slot zero-based physical slot
+     * @return true when an installed device covers the slot
+     * @throws IllegalArgumentException if the slot is outside the inventory
+     */
     public boolean occupied(int slot) {
         check(slot);
         return starts[slot] >= 0;
     }
 
+    /**
+     * Checks role, fixed-definition identity and contiguous free space starting at the given slot.
+     *
+     * @param slot proposed first slot
+     * @param type device definition to mount
+     * @return true when its whole span can be installed there
+     */
     public boolean fits(int slot, DeviceReg<?> type) {
         if (slot < 0
                 || slot >= size()
@@ -90,6 +157,11 @@ public class DeviceInventory {
         return true;
     }
 
+    /**
+     * Checks the carrier definitions in occupied starting slots.
+     *
+     * @return true when any installed item opts into stationary world ticks
+     */
     public boolean needsWorldTick() {
         for (var stack : stacks)
             if (stack != null
@@ -98,6 +170,13 @@ public class DeviceInventory {
         return false;
     }
 
+    /**
+     * Ticks each world-ticking device through its stationary runtime, consuming each device's persistence-dirty signal after its tick.
+     *
+     * @param level server level that owns the host
+     * @param pos host block position
+     * @return true when at least one ticked device reported a persistence change
+     */
     public boolean worldTick(
             net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos) {
         boolean dirty = false;
@@ -112,16 +191,35 @@ public class DeviceInventory {
         return dirty;
     }
 
+    /**
+     * Reads the physical capacity, including empty and continuation slots.
+     *
+     * @return the number of slots in this inventory
+     */
     public int size() {
         return stacks.length;
     }
 
+    /**
+     * Looks up the installed item from any slot it covers.
+     *
+     * @param slot zero-based physical slot
+     * @return a copy of the stored item, or the empty stack for a vacant slot
+     * @throws IllegalArgumentException if the slot is outside the inventory
+     */
     public ItemStack item(int slot) {
         check(slot);
         slot = origin(slot);
         return stacks[slot] == null ? ItemStack.EMPTY : stacks[slot].copy();
     }
 
+    /**
+     * Resolves the device's custom name (up to 80 characters) or its definition title.
+     *
+     * @param slot any slot covered by the device
+     * @return the display name, or an empty string for a vacant slot
+     * @throws IllegalArgumentException if the slot is outside the inventory
+     */
     public String title(int slot) {
         var stack = stacks[origin(slot)];
         if (stack == null) return "";
@@ -131,6 +229,11 @@ public class DeviceInventory {
                 : name.getString(80);
     }
 
+    /**
+     * Lists installed devices in ascending starting-slot order, assigning an identity to an item that lacks one.
+     *
+     * @return an immutable list of entries with copied durable state
+     */
     public List<Entry> entries() {
         var result = new ArrayList<Entry>();
         for (int i = 0; i < stacks.length; i++)
@@ -144,6 +247,13 @@ public class DeviceInventory {
         return List.copyOf(result);
     }
 
+    /**
+     * Copies a single carrier item into a contiguous free span and retains or creates its device identity.
+     *
+     * @param slot first physical slot for the item
+     * @param stack one device carrier item
+     * @throws IllegalArgumentException if the slot, stack, mount, span or device identity cannot be accepted
+     */
     public void insert(int slot, ItemStack stack) {
         check(slot);
         if (stacks[slot] != null && !stacks[slot].isEmpty())
@@ -160,6 +270,13 @@ public class DeviceInventory {
         Arrays.fill(starts, slot, slot + span, slot);
     }
 
+    /**
+     * Removes a whole device from any covered slot. A cached runtime saves its state and receives its removal callback before the span is freed.
+     *
+     * @param slot zero-based physical slot
+     * @return the removed item with durable state, or the empty stack for a vacant slot
+     * @throws IllegalArgumentException if the slot is outside the inventory
+     */
     public ItemStack remove(int slot) {
         check(slot);
         slot = origin(slot);
@@ -175,6 +292,13 @@ public class DeviceInventory {
         return item;
     }
 
+    /**
+     * Writes a copy of durable device state to the matching installed stack.
+     *
+     * @param id physical device identity
+     * @param value state to store
+     * @throws IllegalArgumentException if the device is no longer installed
+     */
     public void state(UUID id, CompoundTag value) {
         for (var stack : stacks)
             if (stack != null && !stack.isEmpty() && DeviceStack.identity(stack).equals(id)) {
@@ -184,6 +308,13 @@ public class DeviceInventory {
         throw new IllegalArgumentException("设备已卸载");
     }
 
+    /**
+     * Assigns a fresh UUID to the installed item. An existing stationary runtime is saved, closed and recreated under the new identity.
+     *
+     * @param slot any slot covered by the device
+     * @return the newly assigned identity
+     * @throws IllegalArgumentException if the slot is out of range or empty
+     */
     public UUID reissueId(int slot) {
         check(slot);
         slot = origin(slot);
@@ -204,6 +335,14 @@ public class DeviceInventory {
         return fresh;
     }
 
+    /**
+     * At a removable mount, transfers an installed unit into the player's inventory or installs one item from their main hand. An occupied unit stays mounted when the inventory is full.
+     *
+     * @param player player exchanging the item
+     * @param slot physical slot to operate
+     * @return the user-facing result of the exchange
+     * @throws IllegalArgumentException if the slot, mount or held device cannot accept the exchange
+     */
     public String exchange(Player player, int slot) {
         check(slot);
         if (layout.fixed() != null) throw new IllegalArgumentException("请拆下整台设备");
@@ -227,6 +366,12 @@ public class DeviceInventory {
         stationary.forEach((id, runtime) -> state(id, runtime.device().save()));
     }
 
+    /**
+     * Flushes cached runtime state, then writes one slot/item row for each occupied start under {@link #KEY}.
+     *
+     * @param root compound receiving the device list
+     * @param registries registry lookup for encoding item stacks
+     */
     public void write(CompoundTag root, HolderLookup.Provider registries) {
         flushStationary();
         var list = new ListTag();
@@ -240,6 +385,13 @@ public class DeviceInventory {
         root.put(KEY, list);
     }
 
+    /**
+     * Builds a replacement layout from serialized rows. Matching cached identities and definition instances are restored from the new state; removed or changed devices receive their removal callback.
+     *
+     * @param root compound containing the device list
+     * @param registries registry lookup for decoding item stacks
+     * @throws IllegalArgumentException if an item cannot be decoded or installed into the layout
+     */
     public void read(CompoundTag root, HolderLookup.Provider registries) {
         var next = new DeviceInventory(layout);
         for (var raw : root.getList(KEY, Tag.TAG_COMPOUND)) {

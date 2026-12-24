@@ -31,6 +31,12 @@ public interface Transformer extends Comparable<Transformer> {
      */
     Set<LoadedResource> transform(Set<LoadedResource> loadedResources);
 
+    /**
+     * Orders stages by ascending priority, then by fully qualified implementation class name. Instances of the same class and priority have equal ordering keys.
+     *
+     * @param other stage to compare
+     * @return negative, zero or positive according to the pipeline ordering
+     */
     @Override
     default int compareTo(Transformer other) {
         int cmp = Integer.compare(this.getPriority(), other.getPriority());

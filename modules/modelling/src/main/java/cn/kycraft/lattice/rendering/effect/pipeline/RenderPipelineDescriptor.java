@@ -23,25 +23,70 @@ public final class RenderPipelineDescriptor {
                 : builder.explicitDrawState;
     }
 
+    /**
+     * Starts a descriptor with priority zero and default draw state. Set a placement before building.
+     * @param id pipeline registration identifier
+     * @return a new builder
+     */
     public static Builder builder(ResourceLocation id) {
         return new Builder(id);
     }
 
+    /**
+     * Starts a descriptor for a Lattice render phase.
+     * @param id pipeline registration identifier
+     * @param phase semantic phase that supplies the native render stage
+     * @return a builder with the phase set
+     */
     public static Builder builder(ResourceLocation id, RenderPhase phase) {
         return new Builder(id).placement(RenderPipelinePlacement.semantic(phase));
     }
 
+    /**
+     * Starts a descriptor directly at a NeoForge render stage.
+     * @param id pipeline registration identifier
+     * @param stage native stage used without assigning a semantic phase
+     * @return a builder with the stage set
+     */
     public static Builder builder(ResourceLocation id, RenderLevelStageEvent.Stage stage) {
         return new Builder(id).placement(RenderPipelinePlacement.nativeStage(stage));
     }
 
+    /**
+     * Returns the pipeline registration identifier.
+     * @return the identifier
+     */
     public ResourceLocation id() { return id; }
+    /**
+     * Returns the declared scheduling placement.
+     * @return the semantic or native placement
+     */
     public RenderPipelinePlacement placement() { return placement; }
+    /**
+     * Resolves the placement to a NeoForge render stage.
+     * @return the native stage used to schedule this pipeline
+     */
     public RenderLevelStageEvent.Stage stage() { return placement.nativeStage(); }
+    /**
+     * Identifies whether this descriptor declared a Lattice render phase.
+     * @return the declared phase, or an empty optional for direct native placement
+     */
     public Optional<RenderPhase> phase() { return placement.semanticPhase(); }
+    /**
+     * Returns the ordering weight used among pipelines in the same dispatch group.
+     * @return priority, with lower values scheduled first
+     */
     public int priority() { return priority; }
+    /**
+     * Exposes the reusable immutable draw-state declaration.
+     * @return the geometry layout and render state
+     */
     public RenderDrawState drawState() { return drawState; }
 
+    /**
+     * Starts an editable copy with the same identifier, placement, priority, and draw state.
+     * @return a builder that leaves this descriptor unchanged
+     */
     public Builder toBuilder() {
         return new Builder(this);
     }

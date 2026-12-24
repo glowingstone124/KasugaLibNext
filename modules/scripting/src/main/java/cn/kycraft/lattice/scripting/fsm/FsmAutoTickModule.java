@@ -16,18 +16,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Per-engine driver for {@code Animator.autoTick}/{@code onTick}/{@code onStateChanged}: advances the
- * registered scripting machines once per server tick and fires their optional JS callbacks. Mirrors
- * {@code TimerModule} — it is a {@link ScriptModule} whose {@link #tick()} runs on the owning script thread
- * (driven by the engine's tick), so it honors the FSM's single-ticker invariant. Removes the "every author
- * hand-rolls {@code timer.setInterval(() => Animator.tick(h), 50)}" friction called out in the round-3
- * review.
- *
- * <p>One module per engine; {@link AnimatorApi} looks its engine's instance up via {@link #forEngine}.
- * Entries are keyed by int handle. A handle may carry an optional no-arg {@code onTick} callback (runs
- * after each advance) and/or an {@code onStateChanged} callback (runs only when the machine's version
- * bumps — i.e. an active state or cross-fade changed). Callbacks are cloned + pinned so they survive
- * across ticks; unpinned + closed on removal or engine close.
+ * Advances enrolled global scripting machines on the engine’s module tick. Each handle has separate
+ * optional slots for an after-tick function and a version-change function. Auto-tick looks up the
+ * current machine by handle at each tick; release a handle’s enrollment when it is no longer needed.
+ * The module manages its own pinned callback clones.
  */
 public final class FsmAutoTickModule implements ScriptModule {
 
@@ -133,11 +125,21 @@ public final class FsmAutoTickModule implements ScriptModule {
         }
     }
 
+    /**
+     * Completes module initialization. The factory has already made the hub discoverable; enrollment
+     * starts through the control API.
+     */
     @Override
     public void init() {
         // no-op
     }
 
+    /**
+     * For each entry that resolves to a live global machine, attempts one normal tick, invokes its
+     * after-tick function, then tests its version for the change callback. A machine exception is
+     * logged and leaves the callback phase in place. A callback exception is logged so other entries
+     * can still run.
+     */
     @Override
     public void tick() {
         if (closed) {
@@ -163,6 +165,10 @@ public final class FsmAutoTickModule implements ScriptModule {
         }
     }
 
+    /**
+     * Disables further enrollments and ticks, detaches this engine’s lookup entry, and releases the
+     * enrolled callback clones. The global machine handles retain their own lifecycle.
+     */
     @Override
     public void close() {
         closed = true;

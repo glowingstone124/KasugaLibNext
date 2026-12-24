@@ -25,6 +25,15 @@ public final class TargetRegistry implements AnimationRenderPort, AutoCloseable 
     private volatile RenderFrameToken lastSampledFrame;
     private boolean closed;
 
+    /**
+     * Adds an endpoint, its output evaluator, and its publication history in registration order.
+     *
+     * <p>The endpoint joins the render batch when its first publication succeeds.
+     *
+     * @param binding binding with a stable, non-null target reference
+     * @throws IllegalArgumentException if the reference is already registered
+     * @throws IllegalStateException if the registry is closed
+     */
     public void register(TargetBinding<?> binding) {
         Objects.requireNonNull(binding, "binding");
         AnimationTargetRef ref = Objects.requireNonNull(binding.ref(), "target ref");
@@ -37,6 +46,17 @@ public final class TargetRegistry implements AnimationRenderPort, AutoCloseable 
         }
     }
 
+    /**
+     * Evaluates and publishes the supplied logical revision in registration order.
+     *
+     * <p>Each binding's output history advances after its endpoint accepts the publication.
+     * If evaluation or publication throws a {@link RuntimeException}, the completed batch
+     * carries that binding's last accepted publication when one exists. A binding without
+     * an accepted publication joins a later batch on success; other bindings continue.
+     *
+     * @param context frozen logical inputs for this publication pass
+     * @throws IllegalStateException if the registry is closed
+     */
     public void publish(TargetEvaluationContext context) {
         Objects.requireNonNull(context, "context");
         synchronized (lock) {
@@ -66,6 +86,7 @@ public final class TargetRegistry implements AnimationRenderPort, AutoCloseable 
      *
      * <p>This method does not take the registry lock. A concurrent publish can complete, but the
      * render call retains the batch captured at entry and therefore cannot observe two revisions.
+     * @param context frame token, interpolation fraction and frame-only inputs
      */
     @Override
     public synchronized void sample(RenderSampleContext context) {
@@ -90,6 +111,7 @@ public final class TargetRegistry implements AnimationRenderPort, AutoCloseable 
 
     /**
      * Returns an immutable snapshot used by the model-level render entry point.
+     * @return unmodifiable list of the registered endpoint references, empty after closing
      */
     public List<AnimationTarget<?>> renderTargets() {
         synchronized (lock) {
@@ -101,6 +123,16 @@ public final class TargetRegistry implements AnimationRenderPort, AutoCloseable 
         }
     }
 
+    /**
+     * Closes registered endpoints in order and empties both registrations and the render batch.
+     *
+     * <p>Every endpoint is given a chance to close when an endpoint throws a
+     * {@link RuntimeException}. Repeated calls leave the registry closed. A render call that
+     * already captured a batch uses that batch for the rest of the call.
+     *
+     * @throws IllegalStateException if endpoint closure fails, with the first failure as its
+     *                               cause and later failures suppressed
+     */
     @Override
     public void close() {
         synchronized (lock) {

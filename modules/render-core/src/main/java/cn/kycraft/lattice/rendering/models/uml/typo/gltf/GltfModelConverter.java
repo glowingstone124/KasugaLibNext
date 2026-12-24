@@ -27,25 +27,62 @@ import org.joml.Vector3f;
 import java.awt.image.BufferedImage;
 import java.util.*;
 
-/** Converts format-level glTF data into the repository's common UML model. */
+/**
+ * Builds a UML triangle model from decoded glTF data. Nodes become bones; node and skin
+ * bindings, material textures and vertex morphs are attached to the resulting model.
+ * The model's glTF data keeps the decoded asset and its node-to-bone mapping.
+ */
 public final class GltfModelConverter {
+    /**
+     * Creates the host texture for an image during model conversion. Conversion calls the factory
+     * in asset image order and uses its result in the material set.
+     */
     @FunctionalInterface
     public interface TextureFactory {
+        /**
+         * Creates a model texture for a decoded image.
+         * @param imageIndex zero-based index in the asset's decoded image list
+         * @param texture source image and its name
+         * @return non-null texture to place at that index in the model material set
+         */
         Texture create(int imageIndex, GltfAsset.Texture texture);
     }
 
     private GltfModelConverter() {}
 
+    /**
+     * Converts an asset at unit scale with image-backed UML textures. Textureless assets receive
+     * a one-pixel opaque white fallback.
+     * @param asset decoded glTF input
+     * @return triangle model with imported bones, materials and glTF metadata
+     */
     public static Model convert(GltfAsset asset) {
         return convert(asset, new Vector3f(1f), (index, texture) -> new Texture(texture.name(),
                 texture.image().getWidth(), texture.image().getHeight(),
                 new GltfModelData.GltfTextureData(texture.name(), texture.image())));
     }
 
+    /**
+     * Converts an asset at unit scale, asking the supplied factory for each decoded image.
+     * @param asset decoded glTF input
+     * @param textureFactory creates each host texture, in image order
+     * @return converted triangle model with its node-to-bone mapping
+     */
     public static Model convert(GltfAsset asset, TextureFactory textureFactory) {
         return convert(asset, new Vector3f(1f), textureFactory);
     }
 
+    /**
+     * Applies per-axis root scale while converting geometry and the node hierarchy. Multiple roots
+     * are grouped under a synthetic root. Each complete index triple becomes one triangle mesh;
+     * images use the factory, or a built-in white texture when the asset has no images.
+     * @param asset decoded glTF input
+     * @param modelScale finite positive scale on all three axes
+     * @param textureFactory creates a non-null host texture for each decoded image
+     * @return converted model with its material set, skeleton and glTF metadata
+     * @throws NullPointerException if an argument or a factory result is null
+     * @throws IllegalArgumentException if a scale component is invalid or a triangle index is out of range
+     */
     public static Model convert(GltfAsset asset, Vector3f modelScale, TextureFactory textureFactory) {
         Objects.requireNonNull(asset, "asset");
         Objects.requireNonNull(modelScale, "modelScale");

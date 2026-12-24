@@ -47,28 +47,38 @@ public final class GeometryBudget {
     }
 
     /**
-     * @return the shared immutable budget using the default limits
+     * Returns the shared policy used by shape operations without an explicit budget.
+     *
+     * @return immutable limits using {@link #DEFAULT_MAX_DEPTH}, {@link #DEFAULT_MAX_WORK} and
+     *         {@link #DEFAULT_MAX_FRAGMENTS}
      */
     public static GeometryBudget standard() {
         return DEFAULT;
     }
 
     /**
-     * @return the inclusive nesting limit
+     * Returns the maximum Boolean-operation nesting; zero admits leaf shapes only.
+     *
+     * @return inclusive nesting limit, with leaves at depth zero
      */
     public int maxDepth() {
         return maxDepth;
     }
 
     /**
-     * @return the inclusive estimated work limit, not a time limit
+     * Returns the maximum estimated work for one evaluation. Grid and boundary processing
+     * consume work units rather than elapsed time.
+     *
+     * @return inclusive limit in deterministic work units
      */
     public long maxWork() {
         return maxWork;
     }
 
     /**
-     * @return the inclusive limit on non-overlapping result boxes
+     * Returns the output-size limit applied to the normalized result.
+     *
+     * @return maximum number of non-overlapping boxes admitted in one result
      */
     public int maxFragments() {
         return maxFragments;
@@ -97,6 +107,12 @@ public final class GeometryBudget {
         }
     }
 
+    /**
+     * Compares all three configured limits.
+     *
+     * @param other object to compare with this budget
+     * @return true for a budget with the same depth, work and fragment limits
+     */
     @Override
     public boolean equals(Object other) {
         if (this == other) return true;
@@ -106,11 +122,21 @@ public final class GeometryBudget {
                 && maxFragments == budget.maxFragments;
     }
 
+    /**
+     * Hashes the depth, work and fragment limits used by {@link #equals(Object)}.
+     *
+     * @return hash code for this budget's three limits
+     */
     @Override
     public int hashCode() {
         return Objects.hash(maxDepth, maxWork, maxFragments);
     }
 
+    /**
+     * Reports the configured depth, work and fragment limits together.
+     *
+     * @return named limit values for diagnostics
+     */
     @Override
     public String toString() {
         return "GeometryBudget[maxDepth=" + maxDepth + ", maxWork=" + maxWork

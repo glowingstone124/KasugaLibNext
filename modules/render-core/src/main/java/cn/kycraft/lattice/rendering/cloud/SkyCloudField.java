@@ -3,22 +3,49 @@ package cn.kycraft.lattice.rendering.cloud;
 import java.util.LinkedHashMap;
 import java.util.Objects;
 
-/** Infinite deterministic weather cells, with a bounded window for each observing camera.
- * Only ticks advance time; sampling additional cameras cannot change the weather or wind. */
+/**
+ * A seed-based world weather field sampled through camera-relative windows. A synchronized
+ * {@link #tick(double)} advances the shared clock and accumulated horizontal wind; sampling
+ * can populate the window cache without moving the field for other cameras.
+ */
 public final class SkyCloudField {
+    /** Number of weather cells along either horizontal axis of a sampled window. */
     public static final int GRID_SIZE = 32;
+    /** Number of layer-control planes packed into each weather window. */
     public static final int MAX_LAYERS = 4;
     private final LinkedHashMap<Key, Window> windows = new LinkedHashMap<>(8, .75f, true);
     private SkyCloudSettings settings;
     private double previousTime, time, previousWindX, previousWindZ, windX, windZ;
 
+    /**
+     * Creates a field with time and horizontal wind displacement initially zero.
+     * @param settings initial world scale, wind, coverage, seed and rendering controls
+     * @throws NullPointerException if the settings are null
+     */
     public SkyCloudField(SkyCloudSettings settings) { this.settings = Objects.requireNonNull(settings); }
+    /**
+     * Returns the configuration used to update and sample this field.
+     * @return current sky settings
+     */
     public synchronized SkyCloudSettings settings() { return settings; }
+    /**
+     * Applies settings to subsequent updates and observations. A change of seed clears generated
+     * windows; the clock and previously accumulated wind displacement are retained.
+     * @param value new field settings
+     * @throws NullPointerException if the settings are null
+     */
     public synchronized void settings(SkyCloudSettings value) {
         Objects.requireNonNull(value);
         if (settings.seed() != value.seed()) windows.clear();
         settings = value;
     }
+    /**
+     * Advances wind along world X and Z at the current settings' velocities. Retains the preceding
+     * time and displacement for interpolation by every observer in the next render.
+     * @param seconds elapsed simulation seconds; zero is permitted
+     * @throws IllegalArgumentException if elapsed time is negative or nonfinite, or accumulated time or
+     * wind displacement would be nonfinite
+     */
     public synchronized void tick(double seconds) {
         if (!Double.isFinite(seconds) || seconds < 0 || !Double.isFinite(time + seconds))
             throw new IllegalArgumentException("Cloud tick must be finite and nonnegative");
@@ -27,7 +54,24 @@ public final class SkyCloudField {
         previousTime = time; time += seconds;
         previousWindX = windX; previousWindZ = windZ; windX = nextX; windZ = nextZ;
     }
+    /**
+     * Reports how many distinct seed-and-origin windows the field currently retains.
+     * @return number of cached CPU windows, up to eight
+     */
     public synchronized int cachedWindowCount() { return windows.size(); }
+    /**
+     * Selects or generates the weather window around the camera in the wind-translated grid,
+     * using the same tick interval for all observers. Interpolates time and wind displacement;
+     * rain raises base coverage by up to 0.25, capped at one.
+     * @param cameraX observer's absolute world X coordinate
+     * @param cameraY observer's absolute world Y coordinate
+     * @param cameraZ observer's absolute world Z coordinate
+     * @param partialTick finite tick fraction, clamped to [0, 1]
+     * @param rain finite rain intensity, clamped to [0, 1]
+     * @return weather window, interpolated time, camera-relative origin and effective coverage
+     * @throws IllegalArgumentException if an argument is nonfinite or the wind-adjusted horizontal
+     * position exceeds the supported cell-coordinate range
+     */
     public synchronized Frame sample(double cameraX, double cameraY, double cameraZ, float partialTick, float rain) {
         for (double v : new double[]{cameraX, cameraY, cameraZ, partialTick, rain})
             if (!Double.isFinite(v)) throw new IllegalArgumentException("Cloud observation must be finite");
@@ -109,31 +153,95 @@ public final class SkyCloudField {
         return value ^ value >>> 31;
     }
     private static float unit(long value) { return (value >>> 40) * 0x1.0p-24f; }
+    /**
+     * Identity of a generated weather window, independent of an individual viewer or world-unit scale.
+     * @param x world grid X coordinate of the first cell in this window
+     * @param z world grid Z coordinate of the first cell in this window
+     * @param seed procedural weather seed
+     */
     public record Key(long x, long z, int seed) {}
+    /**
+     * Immutable CPU weather samples for a square of world-grid cells. Adjacent windows generated
+     * with the same seed agree on their overlapping cells. Use scalar reads for inspection or
+     * request packed copies for texture upload.
+     */
     public static final class Window {
         private final Key key;
         private final float[] layout, dimensions, weatherLayers;
         private Window(Key key, float[] layout, float[] dimensions, float[] weatherLayers) {
             this.key = key; this.layout = layout; this.dimensions = dimensions; this.weatherLayers = weatherLayers;
         }
+        /**
+         * Returns the world-grid origin and seed used to generate these arrays.
+         * @return reusable window identity
+         */
         public Key key() { return key; }
-        /** Upload once per window, never once per frame. */
+        /**
+         * Copies four placement channels per cell: X/Z offsets in cell units, packed kind and base-height
+         * fraction, and the coverage threshold. X varies fastest; offset zero is cell (0, 0).
+         * @return a fresh packed RGBA array for the placement texture
+         */
         public float[] layout() { return layout.clone(); }
+        /**
+         * Copies four shape channels per cell: relative width, height and depth, followed by yaw in
+         * radians. Width and depth scale with cell size, height with the field's maximum height.
+         * @return a fresh packed RGBA array in the same cell order as {@link #layout()}
+         */
         public float[] dimensions() { return dimensions.clone(); }
+        /**
+         * Copies the smooth four-channel weather controls for every layer. Layer planes are contiguous;
+         * within a plane X varies fastest, then Z, with four consecutive channels per cell.
+         * @return a fresh array of {@code MAX_LAYERS * GRID_SIZE * GRID_SIZE * 4} floats
+         */
         public float[] weatherLayers() { return weatherLayers.clone(); }
+        /**
+         * Reads one layer-control component directly from the packed window.
+         * @param layer layer index from 0 inclusive to {@link #MAX_LAYERS} exclusive
+         * @param x local cell X coordinate, 0 inclusive to {@link #GRID_SIZE} exclusive
+         * @param z local cell Z coordinate, 0 inclusive to {@link #GRID_SIZE} exclusive
+         * @param channel component index from 0 through 3
+         * @return the weather-control value at the specified local cell and layer
+         */
         public float weather(int layer, int x, int z, int channel) {
             return weatherLayers[((layer * GRID_SIZE + z) * GRID_SIZE + x) * 4 + channel];
         }
+        /**
+         * Reads one placement component directly from the window represented by {@link #layout()}.
+         * @param x local cell X coordinate, 0 inclusive to {@link #GRID_SIZE} exclusive
+         * @param z local cell Z coordinate, 0 inclusive to {@link #GRID_SIZE} exclusive
+         * @param channel component index from 0 through 3
+         * @return the requested placement component
+         */
         public float value(int x, int z, int channel) { return layout[(z * GRID_SIZE + x) * 4 + channel]; }
-        /** Diagnostic weather-cell occupancy, not an enumeration of continuous cloud bodies. */
+        /**
+         * Counts cells whose stored placement threshold is strictly below the given coverage. This
+         * measures cell occupancy, distinct from the continuous layers' visible area.
+         * @param coverage threshold to compare against the stored placement values
+         * @return count from zero to {@code GRID_SIZE * GRID_SIZE}
+         */
         public int weatherCellCount(float coverage) {
             int count = 0;
             for (int i = 3; i < layout.length; i += 4) if (layout[i] < coverage) count++;
             return count;
         }
     }
+    /**
+     * Inputs for one camera-relative view of the sky field; the weather window can be reused for
+     * another sample with the same grid key.
+     * @param settings field and rendering controls
+     * @param window weather data at the selected grid origin
+     * @param timeSeconds interpolated simulation time in seconds
+     * @param originX world X of the wind-shifted window origin minus the camera X, in world units
+     * @param baseY cloud base height minus the camera Y, in world units
+     * @param originZ world Z of the wind-shifted window origin minus the camera Z, in world units
+     * @param coverage effective coverage for this observation, including the rain adjustment when sampled
+     */
     public record Frame(SkyCloudSettings settings, Window window, double timeSeconds,
                         float originX, float baseY, float originZ, float coverage) {
+        /**
+         * Counts cells below this frame's effective coverage threshold.
+         * @return diagnostic occupancy of the sampled window
+         */
         public int weatherCellCount() { return window.weatherCellCount(coverage); }
     }
 }

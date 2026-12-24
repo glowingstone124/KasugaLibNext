@@ -150,6 +150,12 @@ public final class MinecraftCameras {
         return CAMERAS.get(camera.viewId()) == camera ? MinecraftWorldViews.picking(camera.viewId()) : null;
     }
 
+    /**
+     * Captures picking matrices for the active detached camera at the block-entity stage, or at
+     * the end of the level render when that stage was skipped. The first usable capture supplies that
+     * view's pick projection; other cameras' events are ignored.
+     * @param event Minecraft level render stage and current camera matrices
+     */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void capturePicking(RenderLevelStageEvent event) {
         MinecraftWorldViews.capturePicking(event);
@@ -294,22 +300,60 @@ public final class MinecraftCameras {
         return createDetached(viewId, new CameraSource.Fixed(target, projection, follow), settings, consumer);
     }
 
+    /**
+     * Creates a detached free camera using the default render settings. This is an alias for the corresponding
+     * {@code createFree} overload.
+     * @param viewId unique nonblank view identifier distinct from the main view
+     * @param pose initial world-space pose and output size
+     * @param consumer render-thread consumer of the borrowed completed frame
+     * @return the handle controlling the detached camera
+     * @throws IllegalArgumentException if the view id is blank, reserved or already in use
+     */
     public static CameraHandle create(String viewId, WorldCameraView pose, Consumer<OutputFrame<FrameTexture>> consumer) {
         Objects.requireNonNull(pose);
         return create(viewId, () -> pose, consumer);
     }
 
+    /**
+     * Creates a detached free camera using the default render settings. This is an alias for the corresponding
+     * {@code createFree} overload.
+     * @param viewId unique nonblank view identifier distinct from the main view
+     * @param pose world-space pose and output-size supplier evaluated on the render thread
+     * @param consumer render-thread consumer of the borrowed completed frame
+     * @return the handle controlling the detached camera
+     * @throws IllegalArgumentException if the view id is blank, reserved or already in use
+     */
     public static CameraHandle create(String viewId, Supplier<WorldCameraView> pose,
                                       Consumer<OutputFrame<FrameTexture>> consumer) {
         return create(viewId, pose, CameraRenderSettings.defaults(), consumer);
     }
 
+    /**
+     * Creates a detached free camera using the supplied render settings. This is an alias for the corresponding
+     * {@code createFree} overload.
+     * @param viewId unique nonblank view identifier distinct from the main view
+     * @param pose initial world-space pose and output size
+     * @param settings detached rendering options
+     * @param consumer render-thread consumer of the borrowed completed frame
+     * @return the handle controlling the detached camera
+     * @throws IllegalArgumentException if the view id is blank, reserved or already in use
+     */
     public static CameraHandle create(String viewId, WorldCameraView pose,
                                       CameraRenderSettings settings, Consumer<OutputFrame<FrameTexture>> consumer) {
         Objects.requireNonNull(pose);
         return create(viewId, () -> pose, settings, consumer);
     }
 
+    /**
+     * Creates a detached free camera using the supplied render settings. This is an alias for the corresponding
+     * {@code createFree} overload.
+     * @param viewId unique nonblank view identifier distinct from the main view
+     * @param pose world-space pose and output-size supplier evaluated on the render thread
+     * @param settings detached rendering options
+     * @param consumer render-thread consumer of the borrowed completed frame
+     * @return the handle controlling the detached camera
+     * @throws IllegalArgumentException if the view id is blank, reserved or already in use
+     */
     public static CameraHandle create(String viewId, Supplier<WorldCameraView> pose,
                                       CameraRenderSettings settings, Consumer<OutputFrame<FrameTexture>> consumer) {
         return createFree(viewId, pose, settings, consumer);
@@ -362,11 +406,19 @@ public final class MinecraftCameras {
                 Math.max(1, mc.getWindow().getWidth()), Math.max(1, mc.getWindow().getHeight()));
     }
 
+    /**
+     * Resolves the most recently captured player projection FOV in the open interval (0, 180).
+     * If no usable value was captured, returns the current Minecraft FOV option.
+     * @return player vertical field of view in degrees
+     */
     public static float playerVerticalFov() {
         return playerFov > 0 && playerFov < 180 ? playerFov : Minecraft.getInstance().options.fov().get();
     }
 
-    /** Mixin entry: retain the actual native projection FOV without firing the host's FOV event twice. */
+    /**
+     * Records the player renderer's vertical projection FOV for the next player-view pose.
+     * @param fov FOV in degrees, as computed by the host renderer
+     */
     public static void capturePlayerFov(double fov) { playerFov = (float) fov; }
 
     /** Pausing removes this subscription; it leaves the player's normal presentation running. */
@@ -399,6 +451,11 @@ public final class MinecraftCameras {
         }
     }
 
+    /**
+     * Advances registered detached camera animation by one twentieth of a second after a client
+     * tick while a level is loaded and the client is unpaused.
+     * @param event client post-tick notification
+     */
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.level == null || mc.isPaused()) return;

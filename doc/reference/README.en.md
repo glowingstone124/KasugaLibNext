@@ -5,3 +5,5 @@ Java API documentation is generated from source Javadoc. Open the [Lattice Javad
 Markdown documentation covers environment setup, feature integration, data formats, and system design; it does not duplicate Java API signatures or member descriptions.
 
 Start with the [public API capability catalog](./api-capabilities.en.md) if you are choosing an integration point.
+
+[Train and carriage devices](./train-carriage-devices.en.md) explains when to register a train-wide or carriage-local system and how to hand off devices when the consist changes.

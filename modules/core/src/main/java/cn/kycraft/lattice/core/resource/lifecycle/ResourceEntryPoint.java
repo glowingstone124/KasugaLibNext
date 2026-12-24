@@ -7,6 +7,9 @@ import java.util.concurrent.CompletionStage;
  */
 public interface ResourceEntryPoint {
     /**
+     * Describes the ID, accepted input types, target events and dependencies used to route
+     * and order this consumer's preparations.
+     *
      * @return the routing and lifecycle contract for this consumer
      */
     EntryPointDescriptor descriptor();

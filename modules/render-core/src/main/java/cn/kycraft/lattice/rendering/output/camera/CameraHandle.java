@@ -10,29 +10,46 @@ import java.util.function.Supplier;
 public interface CameraHandle extends AutoCloseable {
     /**
      * Returns the identifier of the view owned by this camera.
+     *
+     * @return the identifier used for this camera’s produced view
      */
     String viewId();
     /**
      * Returns the camera behavior independently of its lifecycle state. The default is free camera.
+     *
+     * @return the camera’s behavior, with {@link CameraType#FREE} as the interface default
      */
     default CameraType type() { return CameraType.FREE; }
     /**
      * Returns the lifecycle state. Implementations can detect a detached producer or output while checking it.
+     *
+     * @return the current camera lifecycle state
      */
     CameraState state();
     /**
      * Returns the recorded camera failure, or an empty optional when none has been recorded.
+     *
+     * @return the recorded cause when one is available
      */
     Optional<Throwable> failure();
-    /** Pose at the current animation tick. */
+    /**
+     * Pose at the current animation tick.
+     *
+     * @return the world-space view at the current animation tick
+     */
     WorldCameraView pose();
     /**
      * Returns the player for the free camera's animation.
      *
+     * @return the player that controls this camera’s animation
      * @throws UnsupportedOperationException if this camera does not support animation
      */
     CameraAnimationPlayer animation();
-    /** Empty for a player view, whose rendering configuration belongs to the host. */
+    /**
+     * Empty for a player view, whose rendering configuration belongs to the host.
+     *
+     * @return the current per-camera settings when the implementation exposes them
+     */
     default Optional<CameraRenderSettings> renderSettings() { return Optional.empty(); }
     /**
      * Replaces per-camera rendering settings without writing the host's options.
@@ -43,15 +60,22 @@ public interface CameraHandle extends AutoCloseable {
     default void updateRenderSettings(CameraRenderSettings settings) {
         throw new UnsupportedOperationException("This camera uses host render settings");
     }
-    /** Free and fixed cameras can change their projection without changing the follow target. */
+    /**
+     * Free and fixed cameras can change their projection without changing the follow target.
+     *
+     * @param projection the new vertical field of view and output size
+     */
     default void setProjection(CameraProjection projection) { updatePose(Objects.requireNonNull(projection).apply(pose())); }
     /**
      * Returns the fixed camera's follow target, or an empty optional when there is no follow target.
+     *
+     * @return the fixed target when this camera has one
      */
     default Optional<CameraTarget> followTarget() { return Optional.empty(); }
     /**
      * Returns world-space offsets and rotation policy for a fixed camera.
      *
+     * @return the camera’s positional and angular offset policy
      * @throws UnsupportedOperationException if this camera does not support following
      */
     default CameraFollowSettings followSettings() { throw new UnsupportedOperationException("Camera is not fixed"); }
@@ -82,7 +106,13 @@ public interface CameraHandle extends AutoCloseable {
      * @param pose non-null view to retain
      */
     default void updatePose(WorldCameraView pose) { Objects.requireNonNull(pose); updatePose(() -> pose); }
-    /** Direct edits capture the current animated pose and replace the provider, stopping its animation. */
+    /**
+     * Direct edits capture the current animated pose and replace the provider, stopping its animation.
+     *
+     * @param x absolute world X coordinate in blocks
+     * @param y absolute world Y coordinate in blocks
+     * @param z absolute world Z coordinate in blocks
+     */
     default void moveTo(double x, double y, double z) { updatePose(pose().withPosition(x, y, z)); }
     /**
      * Captures the current pose and offsets its location along the world axes.
@@ -120,7 +150,12 @@ public interface CameraHandle extends AutoCloseable {
      * @param factor finite positive magnification relative to the current field of view
      */
     default void zoom(double factor) { setProjection(CameraProjection.from(pose()).zoom(factor)); }
-    /** Suspend just the primary output. Animation and other subscribers continue. */
+    /**
+     * Suspend just the primary output. Animation and other subscribers continue.
+     *
+     * @param enabled true to receive primary-output frames, false to suspend them
+     * @throws UnsupportedOperationException if this handle has no detachable primary output
+     */
     default void setOutputEnabled(boolean enabled) {
         throw new UnsupportedOperationException("This camera has no detachable output");
     }

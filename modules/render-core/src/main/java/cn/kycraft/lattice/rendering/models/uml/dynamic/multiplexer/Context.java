@@ -3,22 +3,22 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.multiplexer;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.multiplexer.Blackboard;
 
 /**
- * The input to a {@link Multiplexer}: a read-only snapshot of the world / object being evaluated.
- *
- * <p>It provides two data planes:
- * <ul>
- *   <li><b>Properties</b>: string-keyed string values, analogous to block-state properties.</li>
- *   <li><b>Data</b>: an open {@link Blackboard} for typed or raw extension values.</li>
- * </ul>
- *
- * <p>Minecraft-specific context data (redstone power, neighbors, tags, time-of-day, ...) lives in an
- * implementation such as {@code cn.kycraft.lattice.rendering.models.mc.multiplexer.McContext}.
+ * Provides the inputs a {@link Multiplexer} passes to its guards: named string properties plus a {@link Blackboard} for extension values. The host chooses how values are captured for each evaluation.
  */
 public interface Context {
 
-    /** A string property, or {@code null} when absent (like a missing block-state property). */
+    /**
+     * Reads a named property, such as a block-state value.
+     *
+     * @param name property name
+     * @return string value or {@code null} when absent
+     */
     String property(String name);
 
-    /** The open extension channel. */
+    /**
+     * Provides the extension values for typed and raw guard predicates.
+     *
+     * @return the context’s blackboard
+     */
     Blackboard data();
 }

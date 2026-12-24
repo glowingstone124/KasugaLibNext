@@ -16,6 +16,19 @@ import java.util.Set;
  */
 public record EntryPointDescriptor(String id, Set<String> inputTypes, Set<ResourceEvent> events,
                                    Set<LogicalSide> sides, Set<String> dependencies, boolean reloadable) {
+    /**
+     * Copies the supported input types, events, concrete sides, and dependency IDs into
+     * immutable sets before the descriptor is used for registration.
+     *
+     * @param id entry-point identifier for resource routes and dependencies
+     * @param inputTypes accepted type IDs, or an empty set to accept all
+     * @param events lifecycle events handled by this entry point
+     * @param sides supported concrete sides
+     * @param dependencies IDs of consumers that must prepare first
+     * @param reloadable whether resource-reload invocations may include this consumer
+     * @throws NullPointerException if the ID, any set or any set element is null
+     * @throws IllegalArgumentException if the sides include {@link LogicalSide#BOTH}
+     */
     public EntryPointDescriptor {
         Objects.requireNonNull(id); inputTypes = Set.copyOf(inputTypes); events = Set.copyOf(events);
         sides = Set.copyOf(sides); dependencies = Set.copyOf(dependencies);

@@ -11,10 +11,12 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Render-thread-owned completed-view routing. Each view is captured once per
- * publication and its read-only frame is shared by all synchronous consumers.
- * Capturing does not render another camera or advance simulation. A failed
- * consumer is detached; capture failure detaches the entire affected view.
+ * Fans one completed view out to synchronous consumers on the owning render thread. A view is captured
+ * at most once per publication and all its recipients borrow the same read-only resource. Register an
+ * output in mirror or offscreen-only mode and use the returned {@link Delivery} to decide whether to
+ * present the normal screen.
+ *
+ * @param <T> backend resource exposed by a captured frame
  */
 public final class FrameOutputRouter<T> implements AutoCloseable {
     private final Map<String, View> views = new LinkedHashMap<>();
@@ -25,18 +27,50 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
     private boolean pendingRemoval;
     private boolean closed;
 
+    /**
+     * Creates a router with no thread assertion or default factory. Supply a target factory with each
+     * registration.
+     */
     public FrameOutputRouter() { this(() -> {}); }
 
+    /**
+     * Creates a router with a caller-supplied thread check and per-registration factories.
+     *
+     * @param checkThread assertion invoked before guarded routing operations
+     * @throws NullPointerException if the thread check is null
+     */
     public FrameOutputRouter(Runnable checkThread) { this(checkThread, null); }
 
-    /** The factory creates one lazily allocated target per view, not per consumer. */
+    /**
+     * Creates a router with a thread check and optional default target factory. A view allocates its
+     * target lazily on its first eligible publication.
+     *
+     * @param checkThread assertion invoked before guarded routing operations
+     * @param factory default supplier for registrations without an explicit factory, or null
+     * @throws NullPointerException if the thread check is null
+     */
     public FrameOutputRouter(Runnable checkThread, Supplier<? extends FrameOutputTarget<T>> factory) {
         this.checkThread = Objects.requireNonNull(checkThread);
         this.defaultFactory = factory;
     }
 
+    /**
+     * Outcome used to decide screen presentation after a routing attempt. A router-produced result
+     * contains a read-only list of capture, callback or deferred-cleanup exceptions.
+     *
+     * @param delivered number of registrations still holding this frame after all callbacks
+     * @param suppressScreen true if a surviving offscreen-only registration holds this frame
+     * @param failures exceptions reported during this publication, in collection order
+     */
     public record Delivery(int delivered, boolean suppressScreen, List<Exception> failures) {}
 
+    /**
+     * Checks whether any registration for the view is both open and receiving. Suspended registrations
+     * keep their shared target alive but are not receivers.
+     *
+     * @param viewId id of the completed view
+     * @return true when publication to this view has an eligible recipient
+     */
     public boolean hasOutputs(String viewId) {
         checkThread.run();
         View view = views.get(viewId);
@@ -48,15 +82,36 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
         return false;
     }
 
+    /**
+     * Registers a consumer using the router’s default factory. The first registration for a view
+     * selects the target factory used by all consumers of that view.
+     *
+     * @param viewId id of the completed view
+     * @param mode mirror normal presentation or request offscreen-only presentation
+     * @param consumer synchronous render-thread frame consumer
+     * @return an initially receiving registration, owned by the caller
+     * @throws IllegalStateException if no default factory is configured or the router is closed
+     * @throws IllegalArgumentException if the view id is null or blank
+     * @throws NullPointerException if the mode or consumer is null
+     */
     public Registration register(String viewId, FrameOutputMode mode, Consumer<OutputFrame<T>> consumer) {
         if (defaultFactory == null) throw new IllegalStateException("No default output target factory");
         return register(viewId, mode, defaultFactory, consumer);
     }
 
     /**
-     * The first registration selects the view's factory until its last consumer
-     * closes. Later registrations share that target; their factories are unused.
-     * Registrations added during publication start receiving on the next frame.
+     * Registers a receiving consumer and selects the supplier only when creating a new view. Later
+     * registrations for the same live view share its target. A registration added during publication
+     * begins receiving on a subsequent publication.
+     *
+     * @param viewId id of the completed view
+     * @param mode mirror normal presentation or request offscreen-only presentation
+     * @param factory supplier used to create this view’s target on demand
+     * @param consumer synchronous render-thread frame consumer
+     * @return an initially receiving registration, owned by the caller
+     * @throws IllegalStateException if the router is closed
+     * @throws IllegalArgumentException if the view id is null or blank
+     * @throws NullPointerException if mode, factory or consumer is null
      */
     public Registration register(String viewId, FrameOutputMode mode,
                                  Supplier<? extends FrameOutputTarget<T>> factory,
@@ -73,6 +128,22 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
         return output;
     }
 
+    /**
+     * Captures a source view once and synchronously offers its frame to the receiving registrations
+     * present when publication began. Eligible handles receive their latest-frame reference before the
+     * first callback. A failed consumer is detached; a capture failure detaches that view’s
+     * registrations. Zero or negative dimensions and views without receivers skip capture and
+     * numbering. Each capture attempt increments the per-view frame number, even if capture fails.
+     *
+     * @param viewId id of the completed view
+     * @param width destination width in pixels
+     * @param height destination height in pixels
+     * @param blitter operation that draws the already-completed view into the selected destination
+     * @return surviving delivery count, screen-suppression decision and collected exceptions
+     * @throws IllegalStateException if the router is closed or another publication is in progress
+     * @throws IllegalArgumentException if the view id is null or blank
+     * @throws NullPointerException if the blitter is null
+     */
     public Delivery publish(String viewId, int width, int height, FrameBlitter blitter) {
         checkThread.run();
         if (closed) throw new IllegalStateException("Frame output router is closed");
@@ -143,6 +214,14 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
         }
     }
 
+    /**
+     * Closes every registration, clears frame numbering and retires view-owned storage. During
+     * publication, retirement is deferred until borrowed frames have returned, and cleanup exceptions
+     * are reported by that publication. Subsequent calls perform only the thread check.
+     *
+     * @throws Exception if closing storage outside a publication fails, with later distinct cleanup
+     *     failures suppressed
+     */
     @Override
     public void close() throws Exception {
         checkThread.run();
@@ -176,6 +255,10 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
         }
     }
 
+    /**
+     * One subscription to a view. Use it on the owning render thread to suspend delivery, inspect a
+     * borrowed frame, or close the subscription and release its share of the target.
+     */
     public final class Registration implements AutoCloseable {
         private final View view;
         private final FrameOutputMode mode;
@@ -190,11 +273,35 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
             this.consumer = consumer;
         }
 
+        /**
+         * Reads the id that selected this registration’s shared view.
+         *
+         * @return original view id
+         */
         public String viewId() { return view.id; }
+        /**
+         * Checks whether the registration has been explicitly closed or detached by routing or router
+         * shutdown.
+         *
+         * @return true once the registration has been detached
+         */
         public boolean isClosed() { return closed; }
+        /**
+         * Exposes the latest frame borrowed by this registration. Suspending or closing clears this
+         * reference. To retain pixels across publications or target retirement, copy them into storage
+         * you own.
+         *
+         * @return the current borrowed frame, or an empty value before delivery or after clearing
+         */
         public Optional<OutputFrame<T>> latest() { return Optional.ofNullable(latest); }
 
-        /** Suspend this consumer without affecting other users of the same view. */
+        /**
+         * Suspends or resumes this subscription without closing its view or affecting peers. Suspending
+         * discards its latest-frame reference; resuming waits for another publication.
+         *
+         * @param receiving true to receive future frames, false to suspend delivery
+         * @throws IllegalStateException if this registration is closed
+         */
         public void setReceiving(boolean receiving) {
             checkThread.run();
             if (closed) throw new IllegalStateException("Output closed");
@@ -208,6 +315,13 @@ public final class FrameOutputRouter<T> implements AutoCloseable {
             pendingRemoval = true;
         }
 
+        /**
+         * Detaches this registration and clears its latest frame. The router retires the shared target
+         * after the last registration closes, deferring retirement while callbacks hold a frame.
+         * Closing the same registration again is idempotent after the thread check.
+         *
+         * @throws Exception if immediate retirement of a target fails
+         */
         @Override
         public void close() throws Exception {
             checkThread.run();

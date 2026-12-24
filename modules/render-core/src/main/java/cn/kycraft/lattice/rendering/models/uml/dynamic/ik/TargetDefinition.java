@@ -3,6 +3,19 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.ik;
 /**
  * 目标来源与任务要求；字段按 block/radian/无量纲表示，构造后不变、可跨模型共享、不含 Bone，
  * 绑定后不得回改。mask/weights 缺省值由 mode 决定，source 字段组合由 sourceKind 决定。
+ *
+ * <p>任务 mask 决定哪些通道被求解；constantChannels 决定允许的骨骼来源从何处取值。三个旋转通道整组选择，不能逐个混合四元数分量。</p>
+ *
+ * @param id 资产内的目标 ID
+ * @param mode 目标解释方式，同时决定默认 mask 与 weights
+ * @param sourceKind 目标来自骨骼、固定姿态或外部输入
+ * @param sourceRole 骨骼来源的角色 ID；其他来源不使用
+ * @param sourceOffset 骨骼来源的姿态偏移；null 表示身份姿态，其他来源要求身份偏移
+ * @param constantPose 固定来源在 rig 坐标系中的姿态；骨骼来源的常值通道则使用目标骨父级坐标系
+ * @param fallbackPose 外部来源没有当前输入时可用的回退姿态，仅 EXTERNAL 可提供
+ * @param mask 参与求解的通道；null 时按 mode 选择
+ * @param weights 位置和朝向的任务权重；null 时按 mode 选择
+ * @param constantChannels 骨骼来源的常值通道选择，独立于求解 mask；三个旋转选择必须一致
  */
 public record TargetDefinition(
         /** 单位：无。非空唯一 target ID；定义不存目标实例状态。 */
@@ -39,6 +52,21 @@ public record TargetDefinition(
          */
         IkTaskMask constantChannels) {
 
+    /**
+     * 补全 mode 的默认通道和权重，验证至少有一个正权重的激活分量与合法的来源字段组合。
+     *
+     * @param id 资产内的目标 ID
+     * @param mode 目标解释方式，同时决定默认 mask 与 weights
+     * @param sourceKind 目标来自骨骼、固定姿态或外部输入
+     * @param sourceRole 骨骼来源的角色 ID；其他来源不使用
+     * @param sourceOffset 骨骼来源的姿态偏移；null 表示身份姿态，其他来源要求身份偏移
+     * @param constantPose 固定来源在 rig 坐标系中的姿态；骨骼来源的常值通道则使用目标骨父级坐标系
+     * @param fallbackPose 外部来源没有当前输入时可用的回退姿态，仅 EXTERNAL 可提供
+     * @param mask 参与求解的通道；null 时按 mode 选择
+     * @param weights 位置和朝向的任务权重；null 时按 mode 选择
+     * @param constantChannels 骨骼来源的常值通道选择，独立于求解 mask；三个旋转选择必须一致
+     * @throws IllegalArgumentException 如果必填值缺失、ID 不合法、来源字段或常值选择冲突，或任务没有正权重激活分量
+     */
     public TargetDefinition {
         id = IkValidation.requireIdentifier(id, "target.id");
         if (mode == null) {

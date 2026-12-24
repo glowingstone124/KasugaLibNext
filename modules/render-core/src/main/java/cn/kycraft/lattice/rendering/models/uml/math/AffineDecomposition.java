@@ -28,27 +28,34 @@ public final class AffineDecomposition {
     public AffineDecomposition() {}
 
     /**
-     * Returns independent factors for a finite affine matrix, including rank-deficient matrices.
-     * Prefer {@link #set(Matrix4fc)} when converting a stream of matrices.
+     * Factors a finite affine matrix, including one with a collapsed axis. The source is read but retained by the caller; each invocation creates independent factors.
+     *
+     * @param matrix finite position matrix with affine bottom row {@code (0, 0, 0, 1)}
+     * @return newly allocated factors
+     * @throws IllegalArgumentException if an entry is non-finite or the bottom row is not affine
      */
     public static AffineDecomposition from(Matrix4fc matrix) {
         return new AffineDecomposition().set(matrix);
     }
 
     /**
-     * Overwrites and returns the caller's destination. The source can be reused immediately.
+     * Overwrites a caller-owned factorization with the supplied matrix. A validation failure preserves its previous values.
      *
-     * @throws IllegalArgumentException if the matrix is non-finite or projective
+     * @param matrix finite position matrix with affine bottom row {@code (0, 0, 0, 1)}
+     * @param destination mutable factors to overwrite
+     * @return the supplied destination
+     * @throws IllegalArgumentException if an entry is non-finite or the bottom row is not affine
      */
     public static AffineDecomposition decompose(Matrix4fc matrix, AffineDecomposition destination) {
         return destination.set(matrix);
     }
 
     /**
-     * Reuses these factors for the next matrix. Returns this object and keeps the previous
-     * values on input validation failure.
+     * Reuses these factors for the supplied matrix. Validation precedes mutation, so an invalid matrix preserves the previous factorization.
      *
-     * @throws IllegalArgumentException if the matrix is non-finite or projective
+     * @param matrix finite position matrix with affine bottom row {@code (0, 0, 0, 1)}
+     * @return this factorization
+     * @throws IllegalArgumentException if an entry is non-finite or the bottom row is not affine
      */
     public AffineDecomposition set(Matrix4fc matrix) {
         if (!matrix.isFinite() || matrix.m03() != 0 || matrix.m13() != 0
@@ -151,31 +158,73 @@ public final class AffineDecomposition {
         }
     }
 
-    /** Returns an independent copy of the translation column. */
+    /**
+     * Returns an independent copy of the translation column, in the position matrix’s units.
+     *
+     * @return a new Vector3f containing the translation column
+     */
     public Vector3f translation() { return translation(new Vector3f()); }
 
-    /** Copies the translation into the supplied vector and returns it. */
+    /**
+     * Copies the translation column into a caller-owned destination, in the position matrix’s units.
+     *
+     * @param destination object to overwrite
+     * @return the supplied destination
+     */
     public Vector3f translation(Vector3f destination) { return destination.set(tx, ty, tz); }
 
-    /** Returns an independent copy of the right-handed rotation basis. */
+    /**
+     * Returns an independent copy of the right-handed rotation basis, with orthonormal columns.
+     *
+     * @return a new Matrix3d containing the right-handed rotation basis
+     */
     public Matrix3d rotation() { return rotation(new Matrix3d()); }
 
-    /** Copies the rotation basis into the supplied matrix and returns it. */
+    /**
+     * Copies the right-handed rotation basis into a caller-owned destination, with orthonormal columns.
+     *
+     * @param destination object to overwrite
+     * @return the supplied destination
+     */
     public Matrix3d rotation(Matrix3d destination) { return destination.set(rotation); }
 
-    /** Returns an independent copy of the signed diagonal. */
+    /**
+     * Returns an independent copy of the signed diagonal of the upper triangular factor, in X, Y, Z order.
+     *
+     * @return a new Vector3d containing the signed diagonal of the upper triangular factor
+     */
     public Vector3d scale() { return scale(new Vector3d()); }
 
-    /** Copies the signed diagonal into the supplied vector and returns it. */
+    /**
+     * Copies the signed diagonal of the upper triangular factor into a caller-owned destination, in X, Y, Z order.
+     *
+     * @param destination object to overwrite
+     * @return the supplied destination
+     */
     public Vector3d scale(Vector3d destination) { return destination.set(sx, sy, sz); }
 
-    /** Returns an independent copy of the raw XY, XZ and YZ coefficients. */
+    /**
+     * Returns an independent copy of the raw off-diagonal shear coefficients, in XY, XZ, YZ order.
+     *
+     * @return a new Vector3d containing the raw off-diagonal shear coefficients
+     */
     public Vector3d shear() { return shear(new Vector3d()); }
 
-    /** Copies the raw XY, XZ and YZ coefficients into the supplied vector and returns it. */
+    /**
+     * Copies the raw off-diagonal shear coefficients into a caller-owned destination, in XY, XZ, YZ order.
+     *
+     * @param destination object to overwrite
+     * @return the supplied destination
+     */
     public Vector3d shear(Vector3d destination) { return destination.set(xy, xz, yz); }
 
-    /** Tests off-diagonal terms relative to their own column's length for a finite nonnegative tolerance. */
+    /**
+     * Compares the raw XY coefficient to the magnitude of its basis column and the joint XZ/YZ magnitude to that of the last column. Only a strict excess passes; tolerances at least one always return false.
+     *
+     * @param tolerance finite nonnegative fraction of each column length
+     * @return whether either column’s shear magnitude exceeds its relative threshold
+     * @throws IllegalArgumentException if the tolerance is negative or non-finite
+     */
     public boolean hasShear(double tolerance) {
         if (!Double.isFinite(tolerance) || tolerance < 0) throw new IllegalArgumentException("Invalid tolerance");
         if (tolerance >= 1) return false;
@@ -187,12 +236,21 @@ public final class AffineDecomposition {
                 || last2 > limit * (sz * sz + last2);
     }
 
-    /** Returns XYZ angles in radians. At either pole the remaining rotation is folded into X. */
+    /**
+     * Returns an independent copy of the XYZ Euler angles, in radians; at a pole the remaining rotation is folded into X and Z is zero.
+     *
+     * @return a new Vector3f containing the XYZ Euler angles
+     */
     public Vector3f rotationXYZ() {
         return rotationXYZ(new Vector3f());
     }
 
-    /** Writes XYZ angles in radians into the supplied vector and returns it. */
+    /**
+     * Copies the XYZ Euler angles into a caller-owned destination, in radians; at a pole the remaining rotation is folded into X and Z is zero.
+     *
+     * @param destination object to overwrite
+     * @return the supplied destination
+     */
     public Vector3f rotationXYZ(Vector3f destination) {
         double cosY = Math.sqrt(rotation.m00 * rotation.m00 + rotation.m10 * rotation.m10);
         float y = (float) Math.atan2(rotation.m20, cosY);
@@ -203,25 +261,48 @@ public final class AffineDecomposition {
                 (float) Math.atan2(-rotation.m10, rotation.m00));
     }
 
-    /** Reconstructs a new position matrix with all three shear coefficients. */
+    /**
+     * Reconstructs an independent single-precision position matrix, preserving all raw shear components.
+     *
+     * @return a new affine matrix
+     */
     public Matrix4f toMatrix() {
         return toMatrix(new Matrix4f());
     }
 
-    /** Overwrites and returns the supplied position matrix, retaining shear. */
+    /**
+     * Writes the translation times the rotation basis times its upper triangular factor into the destination matrix.
+     *
+     * @param destination position matrix to overwrite
+     * @return the supplied destination
+     */
     public Matrix4f toMatrix(Matrix4f destination) {
         return compose(tx, ty, tz, rotation, sx, sy, sz, xy, xz, yz, destination);
     }
 
     /**
-     * Builds a matrix from independently editable factors. Shear stores the raw upper
-     * triangle in XY, XZ, YZ order and remains meaningful even with zero diagonal entries.
+     * Builds a new affine matrix from independently edited factors. Shear values are raw matrix coefficients rather than ratios of the scale values.
+     *
+     * @param translation position of the affine origin
+     * @param rotation three-column rotation basis to multiply by the supplied upper triangular factor
+     * @param scale signed X, Y and Z diagonal entries of that factor
+     * @param shear raw XY, XZ and YZ off-diagonal entries, including when a scale axis is zero
+     * @return a new single-precision position matrix
      */
     public static Matrix4f compose(Vector3fc translation, Matrix3dc rotation, Vector3dc scale, Vector3dc shear) {
         return compose(translation, rotation, scale, shear, new Matrix4f());
     }
 
-    /** Writes translation times rotation times the upper triangular factor into destination and returns it. */
+    /**
+     * Writes translation times rotation times the upper triangular scale/shear factor into the supplied destination.
+     *
+     * @param translation position of the affine origin
+     * @param rotation three-column rotation basis to multiply by the supplied upper triangular factor
+     * @param scale signed X, Y and Z diagonal entries of that factor
+     * @param shear raw XY, XZ and YZ off-diagonal entries, including when a scale axis is zero
+     * @param destination position matrix to overwrite
+     * @return the supplied destination
+     */
     public static Matrix4f compose(Vector3fc translation, Matrix3dc rotation, Vector3dc scale, Vector3dc shear,
                                    Matrix4f destination) {
         return compose(translation.x(), translation.y(), translation.z(), rotation,
@@ -244,12 +325,21 @@ public final class AffineDecomposition {
                 tx, ty, tz, 1);
     }
 
-    /** Rebuilds the position and normal matrices using the standard Transform conventions. */
+    /**
+     * Rebuilds the position matrix and derives its normal matrix using the usual {@link Transform} conventions.
+     *
+     * @return an independent transform
+     */
     public Transform toTransform() {
         return toTransform(new Transform());
     }
 
-    /** Replaces the supplied transform's position and normal matrices and returns the same transform. */
+    /**
+     * Reconstructs the complete affine position matrix and updates the destination’s normal matrix through {@link Transform#set(org.joml.Matrix4f)}.
+     *
+     * @param destination transform whose position and normal matrices to overwrite
+     * @return the supplied destination
+     */
     public Transform toTransform(Transform destination) {
         return destination.set(toMatrix(destination.transform()));
     }

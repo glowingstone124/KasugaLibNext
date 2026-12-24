@@ -42,20 +42,10 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
- * Script-facing builder for the data-driven animation state machine. Scripts register guard
- * predicates and action callbacks by {@link Id}, then reference those locations in
- * JSON definitions loaded by {@link cn.kycraft.lattice.rendering.models.mc.dynamic.fsm.StateMachineDefinitionLoader}
- * or registered via {@link #registerDefinition(String)}.
- *
- * <p>Definitions and instances are written to the injected {@link FsmRegistries}; the default instance
- * binds {@link FsmRegistries#GLOBAL} (script machines only &mdash; host-owned machines must use their
- * own registry set). {@link #instantiate(String, Object)} builds a runtime machine from a
- * registered definition and returns the scripting handle.
- *
- * <p><b>Error philosophy (two-tier):</b> this builder API throws {@link IllegalArgumentException} on authoring
- * errors (invalid JSON in {@link #registerDefinition}, unknown id in {@link #instantiate}, invalid namespace)
- * — fail fast at registration time. The control API ({@link AnimatorApi}) is the opposite: it never throws
- * across the script boundary (it logs + no-ops on bad input).
+ * Builds script-owned state machines from definitions and named functions. The {@code AnimatorBuilder}
+ * global writes to {@link FsmRegistries#GLOBAL}; Java integrations can supply independent registries.
+ * Register a condition or action, reference its id from a definition, then call {@link
+ * #instantiate(String, Object)} to obtain a handle for {@link AnimatorApi}.
  */
 public final class AnimatorBuilderApi {
 

@@ -1,13 +1,31 @@
 package cn.kycraft.lattice.rendering.cloud;
 
-/** Periodic RGBA noise: Perlin-Worley, low Worley fBm, high Worley fBm, and Perlin turbulence. */
+/**
+ * Periodic, cubic RGBA noise used by the cloud shaders. The packed channels combine a
+ * Perlin–Worley density field, two Worley detail bands and Perlin fBm.
+ */
 public final class CloudNoise {
     private final int size;
     private final byte[] pixels;
     private CloudNoise(int size, byte[] pixels) { this.size = size; this.pixels = pixels; }
+    /**
+     * Returns the common side length of the cubic noise texture.
+     * @return number of voxels on each axis
+     */
     public int size() { return size; }
+    /**
+     * Copies the packed noise bytes in RGBA order, with X varying fastest, then Y and Z.
+     * The four unsigned channels hold the Perlin–Worley blend, low and high Worley fBm, and Perlin fBm.
+     * @return a fresh array of four unsigned byte samples per voxel
+     */
     public byte[] pixels() { return pixels.clone(); }
 
+    /**
+     * Bakes a deterministic periodic noise volume on the calling thread.
+     * @param size number of voxels per side, from 4 through 128 inclusive
+     * @return the baked RGBA noise data
+     * @throws IllegalArgumentException if the size is outside that range
+     */
     public static CloudNoise generate(int size) {
         if (size < 4 || size > 128) throw new IllegalArgumentException("Noise size must be 4..128");
         byte[] pixels = new byte[size * size * size * 4];
@@ -44,6 +62,17 @@ public final class CloudNoise {
     }
     private static double fade(double t) { return t * t * t * (t * (t * 6 - 15) + 10); }
 
+    /**
+     * Samples the separate scalar value-noise field using smooth interpolation between wrapped
+     * lattice corners. For positive periods, coordinates traverse one tile per unit; use coordinates
+     * whose scaled lattice cell indices fit in an integer.
+     * @param u normalized X coordinate, allowed to extend across tiles
+     * @param v normalized Y coordinate
+     * @param w normalized Z coordinate
+     * @param period number of lattice intervals per tile; use a positive value
+     * @return the interpolated corner value for the sample
+     * @throws ArithmeticException if the period is zero
+     */
     public static double value(double u, double v, double w, int period) {
         double x = u * period, y = v * period, z = w * period;
         int ix = (int) Math.floor(x), iy = (int) Math.floor(y), iz = (int) Math.floor(z);

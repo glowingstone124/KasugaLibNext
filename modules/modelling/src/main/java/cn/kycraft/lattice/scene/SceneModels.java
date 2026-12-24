@@ -84,9 +84,14 @@ public final class SceneModels implements AutoCloseable {
     public static SceneModels open(ClientLevel level) { RenderSystem.assertOnRenderThread(); return new SceneModels(level); }
 
     /**
-     * Draws this scene in the main view out to the supplied distance using the terrain's depth projection.
-     * Static placements can remain visible after the surrounding client chunks are unloaded. Zero restores
-     * the default world range. A placement that borrows a host still expires when its host is removed.
+     * Draws static placements in the main view out to the supplied range, sharing the
+     * terrain depth projection. Static models can remain visible beyond loaded chunks;
+     * placements that borrow hosts still expire when those hosts disappear.
+     *
+     * @param blocks finite, nonnegative distance in world blocks; zero restores the default range
+     * @return this scene
+     * @throws IllegalArgumentException if the distance is negative or non-finite
+     * @throws IllegalStateException if this scene is closed
      */
     public SceneModels distantRange(float blocks) {
         if (closed) throw new IllegalStateException("Model scene is closed");
@@ -95,13 +100,25 @@ public final class SceneModels implements AutoCloseable {
         return this;
     }
 
-    /** Controls whether geometry in this scene automatically occludes rain and snow. Enabled by default. */
+    /**
+     * Sets whether this scene contributes geometry to rain and snow occlusion. New
+     * scenes participate by default; the setting applies to all their visible entries.
+     *
+     * @param value true to include this scene in weather depth and roof queries
+     * @return this scene
+     * @throws IllegalStateException if this scene is closed
+     */
     public SceneModels occludeWeather(boolean value) {
         if (closed) throw new IllegalStateException("Model scene is closed");
         occludeWeather = value;
         return this;
     }
 
+    /**
+     * Reads this scene's configured participation in rain and snow occlusion.
+     *
+     * @return the configured flag, independent of whether any entries are currently visible
+     */
     public boolean occludesWeather() {
         return occludeWeather;
     }
@@ -177,6 +194,17 @@ public final class SceneModels implements AutoCloseable {
                 && renderLevel.dimension().equals(sceneLevel.dimension()));
     }
 
+    /**
+     * Checks whether a visible model snapshot in a weather-enabled scene has a transformed
+     * bounding box overlapping the horizontal square around the camera. This broad-phase
+     * test does not establish that a particular rain column hits solid geometry.
+     *
+     * @param level client world for the weather pass
+     * @param camera center of the square in world coordinates; height is not used for overlap
+     * @param radius horizontal half-extent of the square, in blocks
+     * @param partialTick interpolation fraction used when sampling an uncached placement
+     * @return true when at least one eligible model's X/Z bounds overlap that square
+     */
     public static boolean hasWeatherOccluders(ClientLevel level, Vec3 camera, double radius, float partialTick) {
         for (SceneModels scene : List.copyOf(ACTIVE)) {
             if (scene.closed || !scene.occludeWeather || !sameWorld(scene.level, level)) continue;
@@ -188,6 +216,13 @@ public final class SceneModels implements AutoCloseable {
         return false;
     }
 
+    /**
+     * Draws eligible model snapshots into the weather pass using its camera-relative pose
+     * stack, projection and buffers. Visible models are selected by horizontal bounds;
+     * each draw restores the caller's pose-stack depth.
+     *
+     * @param context active weather depth pass providing the level, camera, bounds and draw state
+     */
     public static void renderWeatherDepth(WeatherDepthPassContext context) {
         Vec3 camera = context.camera();
         float partialTick = context.partialTick();
@@ -221,6 +256,19 @@ public final class SceneModels implements AutoCloseable {
         }
     }
 
+    /**
+     * Finds the highest exact model hit on a vertical segment inside the requested
+     * world-height interval. World-space bounds filter candidates before each snapshot is
+     * picked in its own model coordinates.
+     *
+     * @param level client world to query for weather-enabled scenes
+     * @param worldX world X of the column
+     * @param minY lower world Y endpoint, inclusive
+     * @param maxY upper world Y endpoint, inclusive
+     * @param worldZ world Z of the column
+     * @param partialTick interpolation fraction used when sampling an uncached placement
+     * @return greatest world Y of an eligible surface hit, or empty for an unobstructed column
+     */
     public static java.util.OptionalDouble sampleWeatherRoof(ClientLevel level, double worldX, double minY, double maxY,
                                                               double worldZ, float partialTick) {
         double best = Double.NEGATIVE_INFINITY;
@@ -314,6 +362,13 @@ public final class SceneModels implements AutoCloseable {
         }
         return LevelRenderer.getLightColor(level, pos);
     }
+    /**
+     * Handles the client post-tick event: retires scenes from previous levels and advances
+     * display subtrees in the current level once per unpaused tick. Entries whose borrowed
+     * host has expired are closed during that update.
+     *
+     * @param event NeoForge's client post-tick notification
+     */
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         for (var scene : List.copyOf(ACTIVE)) {
             if (Minecraft.getInstance().level != scene.level) scene.close();

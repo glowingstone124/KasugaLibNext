@@ -4,43 +4,71 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Read-only, strongly-typed view over a state machine's value store — the FSM analog of Minecraft's
- * {@code DataComponentMap}. Values are addressed by typed {@link StateVar} keys (no string keys, no casts).
- *
- * <p>{@link #get} returns the set value, or the var's {@link StateVar#defaultValue()} if absent — so a
- * registered var never reads as {@code null}. The type parameter on {@code StateVar<T>} makes the return type
- * concrete at the call site: {@code float speed = ctx.vars().get(SPEED);} compiles with no cast. Type safety
- * is by construction: {@link MutableStateMap#set(StateVar, Object)} only accepts a value of the var's own type.
+ * Read-only access to typed animation values by variable id. Use {@link #get} to include declaration defaults, or {@link #getOptional} to distinguish a stored value from an absent one.
  */
 public interface StateMap {
 
     /**
-     * Read the value of {@code var}, or its {@link StateVar#defaultValue()} if not set. Never {@code null} for a
-     * registered var.
+     * Reads an explicit value, falling back to the supplied declaration's default.
+     * @param <T> requested value type
+     * @param var typed key, which supplies the default
+     * @return the explicit value, or the default when absent
      */
     <T> T get(StateVar<? extends T> var);
 
-    /** Like {@link #get} but distinguishes "absent" (empty) from the default. */
+    /**
+     * Reads only an explicit value, even when it happens to equal the default.
+     * @param <T> requested value type
+     * @param var typed key
+     * @return the stored value, or an empty optional when absent
+     */
     <T> Optional<T> getOptional(StateVar<? extends T> var);
 
-    /** True iff a value is explicitly set for {@code var} (a default value does not count). */
+    /**
+     * Tests whether the variable has an explicitly stored value.
+     * @param var key whose id is tested
+     * @return whether the store contains the id
+     */
     boolean has(StateVar<?> var);
 
-    /** The vars with an explicitly-set value (defaults are not included). */
+    /**
+     * Lists the declarations represented by explicit values.
+     * @return keys of the stored entries
+     */
     Set<StateVar<?>> keySet();
 
+    /**
+     * Reads and unboxes the boolean returned by {@link #get}.
+     * @param var typed key to read
+     * @return the stored boolean, or the declaration's default
+     */
     default boolean getBool(StateVar<Boolean> var) {
         return get(var);
     }
 
+    /**
+     * Reads and unboxes the integer returned by {@link #get}.
+     * @param var typed key to read
+     * @return the stored integer, or the declaration's default
+     */
     default int getInt(StateVar<Integer> var) {
         return get(var);
     }
 
+    /**
+     * Reads and unboxes the float returned by {@link #get}.
+     * @param var typed key to read
+     * @return the stored float, or the declaration's default
+     */
     default float getFloat(StateVar<Float> var) {
         return get(var);
     }
 
+    /**
+     * Reads a string using {@link #get}.
+     * @param var typed key to read
+     * @return the stored string, or the declaration's default
+     */
     default String getString(StateVar<String> var) {
         return get(var);
     }

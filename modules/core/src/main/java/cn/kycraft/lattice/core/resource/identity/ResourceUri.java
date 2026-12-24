@@ -19,6 +19,15 @@ import java.util.Objects;
  */
 public record ResourceUri(String sourceId, String rootId, String path, String childKey)
         implements Comparable<ResourceUri> {
+    /**
+     * Creates a concrete file or child identity from unencoded components. Construction
+     * validates the names and paths but does not look up a pack or read any bytes.
+     *
+     * @param sourceId provider source identifier
+     * @param rootId provider root identifier
+     * @param path unencoded relative file path
+     * @param childKey unencoded child path, or the empty string for the file
+     */
     public ResourceUri {
         ResourcePaths.id(sourceId);
         ResourcePaths.id(rootId);
@@ -29,6 +38,14 @@ public record ResourceUri(String sourceId, String rootId, String path, String ch
             throw new IllegalArgumentException("URI_INVALID: nested escape-looking provider name");
     }
 
+    /**
+     * Creates a concrete file identity without a child fragment or resource lookup.
+     *
+     * @param source provider source identifier
+     * @param root provider root identifier
+     * @param path unencoded relative file path
+     * @return a URI whose child key is empty
+     */
     public static ResourceUri file(String source, String root, String path) {
         return new ResourceUri(source, root, path, "");
     }
@@ -46,6 +63,8 @@ public record ResourceUri(String sourceId, String rootId, String path, String ch
     }
 
     /**
+     * Returns the provider file which contains the addressed resource.
+     *
      * @return the file identity with no child fragment, also when called on a file identity
      */
     public ResourceUri parent() { return file(sourceId, rootId, path); }
@@ -119,10 +138,22 @@ public record ResourceUri(String sourceId, String rootId, String path, String ch
         return encoded.toString();
     }
 
+    /**
+     * Formats the canonical URI, encoding path and child text as UTF-8 and omitting the
+     * fragment for a file.
+     *
+     * @return the canonical concrete-provider URI text
+     */
     @Override public String toString() {
         return "ksg://" + sourceId + "/roots/" + rootId + "/" + encodePath(path)
                 + (childKey.isEmpty() ? "" : "#" + encodePath(childKey));
     }
 
+    /**
+     * Orders concrete identities by their canonical URI strings, not by provider rank.
+     *
+     * @param other identity to compare with
+     * @return the result of lexicographically comparing the two canonical strings
+     */
     @Override public int compareTo(ResourceUri other) { return toString().compareTo(other.toString()); }
 }

@@ -38,6 +38,8 @@ public final class FsmRegistries {
     /**
      * Create a fresh, fully-wired set of registries. Definition invalidations clear the owning
      * {@link StateVarRegistry}'s inline vars for the invalidated machine id.
+     *
+     * @return an independent set of registries with the definition-invalidation listener installed
      */
     public static FsmRegistries create() {
         FsmDefinitions definitions = new FsmDefinitions();
@@ -46,22 +48,47 @@ public final class FsmRegistries {
         return new FsmRegistries(definitions, new FsmMachines(), vars, new FsmFunctionLibrary(), new FsmAnimationClips());
     }
 
+    /**
+     * Exposes the machine-definition registry for this composition root.
+     *
+     * @return the shared-in-this-root definition registry
+     */
     public FsmDefinitions definitions() {
         return definitions;
     }
 
+    /**
+     * Exposes the instance and handle registry, separate from machine definitions.
+     *
+     * @return the instance registry owned by this root
+     */
     public FsmMachines machines() {
         return machines;
     }
 
+    /**
+     * Exposes typed variable declarations. Definition invalidation clears variables owned inline by that machine id.
+     *
+     * @return this root’s variable registry
+     */
     public StateVarRegistry vars() {
         return vars;
     }
 
+    /**
+     * Exposes the guard and action functions used when instantiating definitions.
+     *
+     * @return this root’s function library
+     */
     public FsmFunctionLibrary functions() {
         return functions;
     }
 
+    /**
+     * Exposes animation clips independently of the machine-definition registry.
+     *
+     * @return this root’s clip registry
+     */
     public FsmAnimationClips clips() {
         return clips;
     }

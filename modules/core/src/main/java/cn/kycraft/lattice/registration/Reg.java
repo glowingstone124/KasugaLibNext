@@ -29,13 +29,27 @@ import java.util.function.Function;
  * @param <T> the value produced by this registration
  */
 public abstract class Reg<S extends Reg<?, ?>, T> implements TransformerProvider, EntrySupplier<T> {
+    /**
+     * Modifiers owned by this node, grouped by channel in the order added within each channel.
+     */
     protected HashMap<ModifierType<?>, List<Modifier<?>>> modifiers = new HashMap<ModifierType<?>, List<Modifier<?>>>();
 
     // Class-keyed property functions, separate from Modifier/transform to avoid codegen coupling
+    /**
+     * Per-key functions registered directly on this node. {@link #applyProperties} applies
+     * inherited functions first, then visits the functions stored here in insertion order.
+     */
     protected Map<Class<?>, List<Function<?, ?>>> propertyFunctions = new HashMap<>();
 
+    /**
+     * Immediate ancestor consulted for inherited modifiers and properties; a root has no parent.
+     */
     protected Reg<?, ?> parent;
 
+    /**
+     * Direct children traversed after this node during stage dispatch. The set deduplicates a
+     * repeated attachment to the same parent and has no defined sibling iteration order.
+     */
     protected Set<Reg<?, ?>> children = ConcurrentHashMap.newKeySet();
 
 
@@ -151,16 +165,27 @@ public abstract class Reg<S extends Reg<?, ?>, T> implements TransformerProvider
         return self();
     }
 
+    /**
+     * Adds a node to this node's direct dispatch set. {@link #setParent} sets the child's
+     * inheritance link before calling this helper on its parent.
+     *
+     * @param child child registration to include during subtree dispatch
+     * @return this registration for chaining
+     */
     protected S addChildrenInternal(Reg<?, ?> child) {
         children.add(child);
         return self();
     }
 
     /**
-     * Attaches this registration to {@code parent}, inheriting its modifiers and properties.
+     * Sets the ancestor for modifier and property lookup and adds this node to that parent's
+     * dispatch set. Attach each node to its intended parent when building the tree: a new
+     * attachment changes the inheritance link while an earlier parent's dispatch set retains
+     * its existing entry.
      *
-     * @param parent the parent registration
+     * @param parent parent registration to attach to
      * @return this registration for chaining
+     * @throws NullPointerException if the parent is null
      */
     public S setParent(Reg<?, ?> parent) {
         this.parent = parent;
@@ -180,16 +205,19 @@ public abstract class Reg<S extends Reg<?, ?>, T> implements TransformerProvider
     }
 
     /**
-     * @return the registration this one is attached to, or {@code null} for a root registration.
+     * Looks up the current direct ancestor used for inherited configuration.
+     *
+     * @return the current parent, or {@code null} for a root
      */
     public Reg<?, ?> getParentReg() {
         return parent;
     }
 
     /**
-     * Returns the live set of child registrations.
+     * Returns the live direct-child set used for stage dispatch. Use {@link #addChild} for
+     * attachments so the child also inherits from this node.
      *
-     * @return the direct children of this node
+     * @return this node's mutable set of direct children
      */
     public Set<Reg<?, ?>> getChildren() {
         return children;

@@ -125,7 +125,19 @@ public final class ShaderIr {
     public sealed interface Statement permits VariableDeclaration, Assignment, IfStatement, ForRange,
             WhileLoop, DoWhileLoop, SwitchStatement, BreakStatement, ContinueStatement, RawStatement {}
 
+    /**
+     * Ordered statements for a shader entry point or a nested control-flow body.
+     *
+     * @param statements statements in execution order
+     */
     public record Block(List<Statement> statements) {
+        /**
+         * Takes an unmodifiable snapshot of the ordered statement references. An empty list
+         * represents an empty block.
+         *
+         * @param statements statements to place in the block
+         * @throws NullPointerException if the list or any statement is null
+         */
         public Block {
             statements = List.copyOf(statements);
         }

@@ -3,7 +3,9 @@ package cn.kycraft.lattice.rendering.models.uml.backend;
 import java.util.Arrays;
 import java.util.BitSet;
 
-/** Independent readers can catch up after any number of skipped frames without consuming changes. */
+/**
+ * Records changed element indices under monotonically advancing versions. Each reader retains its own last-seen version and collects changes without consuming another reader’s history.
+ */
 public final class ElementChanges {
     // Cover two rotations of a three-slot upload ring. Eight masks cost at most
     // one extra byte per element (plus BitSet headers and word rounding).
@@ -17,13 +19,30 @@ public final class ElementChanges {
     private BitSet[] recent;
     private int batchCount;
 
+    /**
+     * Starts an empty change history at version zero for a fixed element count.
+     *
+     * @param size number of indexable elements
+     * @throws NegativeArraySizeException if the count is negative
+     */
     public ElementChanges(int size) {
         if (size < 0) throw new NegativeArraySizeException();
         this.size = size;
     }
 
+    /**
+     * Returns the most recently published change version.
+     *
+     * @return current version, initially zero
+     */
     public long version() { return version; }
 
+    /**
+     * Publishes a change to one element. Repeated writes to the same index each advance the version.
+     *
+     * @param index zero-based element index
+     * @throws IndexOutOfBoundsException if the index falls outside the configured element count
+     */
     public void mark(int index) {
         if (index < 0 || index >= size) throw new IndexOutOfBoundsException(index);
         if (changedAt == null) changedAt = new long[size];
@@ -32,6 +51,12 @@ public final class ElementChanges {
         batchCount = 0;
     }
 
+    /**
+     * Publishes all selected elements together as one new version. The input can be reused immediately; an empty mask leaves the version unchanged.
+     *
+     * @param indices zero-based elements changed in this batch
+     * @throws IndexOutOfBoundsException if any set bit exceeds the last element index
+     */
     public void mark(BitSet indices) {
         int end = indices.length();
         if (end == 0) return;
@@ -70,7 +95,13 @@ public final class ElementChanges {
         if (batchCount < RECENT_BATCHES) batchCount++;
     }
 
-    /** Reuses the reader's bitset. Readers can skip arbitrarily many versions. */
+    /**
+     * Replaces the destination with the union of element changes after the supplied version and returns the new reader cursor. A negative initial cursor requests all elements; a current or later cursor produces an empty mask.
+     *
+     * @param previous version previously returned to this reader
+     * @param destination reusable mask, cleared before the result is written
+     * @return current version to retain for the next read
+     */
     public long collectSince(long previous, BitSet destination) {
         destination.clear();
         if (previous >= version) return version;

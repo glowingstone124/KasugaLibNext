@@ -19,18 +19,36 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.*;
 
-/** glTF 2.0 / GLB parser used by the modelling pipeline. */
+/**
+ * Reads glTF 2.0 or GLB into format-level node, triangle, material, image and skin data.
+ * Animation decoding is opt-in: choose named clips or request all. Use a file path to
+ * resolve referenced resources and a stream for a self-contained model.
+ */
 public final class GltfLoader {
     private static final int TRIANGLES = 4;
 
     private GltfLoader() {}
 
-    /** Loads geometry, materials and skins without decoding animation tracks. */
+    /**
+     * Loads the file's model and skin data with an empty animation selection. The file location
+     * provides the base for referenced buffers and images.
+     * @param file path to the glTF or GLB model
+     * @return decoded asset with no animation clips
+     * @throws IOException if the model, a referenced resource or an image cannot be read
+     */
     public static GltfAsset load(Path file) throws IOException {
         return load(file, Set.of());
     }
 
-    /** Loads geometry and only the named animation clips. */
+    /**
+     * Loads a file and the matching animation tracks. Clips retain source order; blank clip
+     * names use {@code animation_} followed by their zero-based animation index.
+     * @param file model path used to resolve referenced resources
+     * @param animationNames names to select; an empty set loads model data alone
+     * @return asset with matching clips that contain supported tracks
+     * @throws IOException if the model, a referenced resource or an image cannot be read
+     * @throws NullPointerException if the file or selection is null
+     */
     public static GltfAsset load(Path file, Set<String> animationNames) throws IOException {
         Objects.requireNonNull(file, "file");
         Objects.requireNonNull(animationNames, "animationNames");
@@ -39,7 +57,14 @@ public final class GltfLoader {
         return build(raw, model, animationNames);
     }
 
-    /** Loads an embedded glTF or GLB stream (external URI references are not resolved). */
+    /**
+     * Consumes a self-contained glTF or GLB stream with the requested clip selection. Supply
+     * embedded buffers and images; the caller retains responsibility for closing the stream.
+     * @param input stream positioned at the start of the model
+     * @param animationNames names to select; an empty set omits animation tracks
+     * @return decoded asset with supported tracks from matching clips
+     * @throws IOException if reading the stream or decoding the model's images fails
+     */
     public static GltfAsset load(InputStream input, Set<String> animationNames) throws IOException {
         Objects.requireNonNull(input, "input");
         byte[] bytes = input.readAllBytes();
@@ -50,10 +75,23 @@ public final class GltfLoader {
         return build(raw, model, animationNames);
     }
 
+    /**
+     * Consumes an embedded model without loading any animation clips. The caller owns the stream.
+     * @param input stream positioned at the start of the self-contained glTF or GLB
+     * @return decoded model data with no animation clips
+     * @throws IOException if reading the stream or decoding the model's images fails
+     */
     public static GltfAsset load(InputStream input) throws IOException {
         return load(input, Set.of());
     }
 
+    /**
+     * Consumes an embedded model and selects every named or unnamed animation in the source.
+     * The caller owns the input stream.
+     * @param input stream positioned at the start of the self-contained glTF or GLB
+     * @return decoded asset with every clip that has supported tracks
+     * @throws IOException if reading the stream or decoding the model's images fails
+     */
     public static GltfAsset loadAllAnimations(InputStream input) throws IOException {
         byte[] bytes = Objects.requireNonNull(input, "input").readAllBytes();
         GlTF raw = (GlTF)new GltfAssetReader()
@@ -71,7 +109,13 @@ public final class GltfLoader {
         return new GltfAsset(primitives, textures, skins, hierarchy, animations);
     }
 
-    /** Convenience path for tools that intentionally need every clip. */
+    /**
+     * Reads the file and selects every source animation, resolving referenced resources relative
+     * to the model path.
+     * @param file path to the glTF or GLB model
+     * @return decoded asset with every clip that has supported tracks
+     * @throws IOException if the model, a referenced resource or an image cannot be read
+     */
     public static GltfAsset loadAllAnimations(Path file) throws IOException {
         GlTF raw = (GlTF)new GltfAssetReader().read(file).getGltf();
         return load(file, animationNames(raw));

@@ -17,8 +17,19 @@ import java.util.Objects;
  * @param ragdollConfig optional ragdoll configuration id
  */
 public record GltfModelManifest(Vector3f modelScale, ResourceLocation ragdollConfig) {
+    /**
+     * Shared default for missing scale settings, initially one on each axis. Constructing a
+     * manifest takes a copy of its component values.
+     */
     public static final Vector3f DEFAULT_MODEL_SCALE = new Vector3f(1f);
 
+    /**
+     * Copies and validates the three scale components.
+     * @param modelScale finite positive scale on every axis
+     * @param ragdollConfig ragdoll resource location, or null
+     * @throws NullPointerException if the scale is null
+     * @throws IllegalArgumentException if a scale component is non-finite or not positive
+     */
     public GltfModelManifest {
         modelScale = new Vector3f(Objects.requireNonNull(modelScale, "modelScale"));
         if (!modelScale.isFinite() || modelScale.x <= 0f || modelScale.y <= 0f || modelScale.z <= 0f) {
@@ -26,8 +37,21 @@ public record GltfModelManifest(Vector3f modelScale, ResourceLocation ragdollCon
         }
     }
 
+    /**
+     * Provides scale values the caller can adjust independently of the manifest.
+     * @return a new vector containing this manifest's scale
+     */
     @Override public Vector3f modelScale() { return new Vector3f(modelScale); }
 
+    /**
+     * Reads the sidecar located by {@link #locationFor}. A missing resource yields the default
+     * scale and no ragdoll; an existing resource is read and closed before returning.
+     * @param manager Minecraft resource manager used for the sidecar lookup
+     * @param modelLocation model whose sidecar is requested
+     * @return parsed settings, or default settings when no sidecar is present
+     * @throws IOException if the resource cannot be read or its JSON, scale or ragdoll ID is invalid
+     * @throws NullPointerException if the manager or model location is null
+     */
     public static GltfModelManifest load(ResourceManager manager,
                                          ResourceLocation modelLocation) throws IOException {
         Objects.requireNonNull(manager, "manager");
@@ -44,6 +68,13 @@ public record GltfModelManifest(Vector3f modelScale, ResourceLocation ragdollCon
         }
     }
 
+    /**
+     * Builds a sibling resource ID in the same namespace by replacing the model path's last
+     * extension with {@code .gltf.json}, or appending it to an extensionless path.
+     * @param modelLocation original model resource ID
+     * @return location of its optional glTF sidecar
+     * @throws NullPointerException if the model ID is null
+     */
     public static ResourceLocation locationFor(ResourceLocation modelLocation) {
         Objects.requireNonNull(modelLocation, "modelLocation");
         String path = modelLocation.getPath();

@@ -10,8 +10,11 @@ import java.util.Objects;
  * {@link #fromPixels}.</p>
  */
 public final class Transform {
+    /** Default X pivot in block units, at the center of the block along X. */
     public static final float DEFAULT_PIVOT_X = 0.5f;
+    /** Default Y pivot in block units, at the block’s bottom face. */
     public static final float DEFAULT_PIVOT_Y = 0.0f;
+    /** Default Z pivot in block units, at the center of the block along Z. */
     public static final float DEFAULT_PIVOT_Z = 0.5f;
 
     private final float scaleX;
@@ -50,6 +53,8 @@ public final class Transform {
     }
 
     /**
+     * Creates a transform that preserves the geometry.
+     *
      * @return unit scale, zero rotation and translation, with the default pivot
      */
     public static Transform identity() {
@@ -145,6 +150,15 @@ public final class Transform {
         );
     }
 
+    /**
+     * Applies this transform to the solid with {@link GeometryBudget#standard()}. Nonempty results are renormalized at the source operation depth.
+     *
+     * @param shape shape in block coordinates
+     * @return the transformed solid, or the same shape instance if empty
+     * @throws GeometryBudgetException if the standard depth or geometry budget is exceeded
+     * @throws GeometryException if a resulting box collapses or leaves the supported coordinate range
+     * @throws NullPointerException if the shape is null
+     */
     public Shape apply(Shape shape) {
         return Objects.requireNonNull(shape, "shape").transform(this);
     }
@@ -231,6 +245,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the X scale applied around the pivot.
+     *
      * @return the positive multiplier along X before rotation
      */
     public float scaleX() {
@@ -238,6 +254,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the Y scale applied around the pivot.
+     *
      * @return the positive multiplier along Y before rotation
      */
     public float scaleY() {
@@ -245,6 +263,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the Z scale applied around the pivot.
+     *
      * @return the positive multiplier along Z before rotation
      */
     public float scaleZ() {
@@ -252,6 +272,8 @@ public final class Transform {
     }
 
     /**
+     * Reports the blockstate-style Y rotation.
+     *
      * @return the quarter-turn angle around Y in degrees: 0, 90, 180 or 270
      */
     public int rotationY() {
@@ -259,6 +281,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the X coordinate shared by scaling and rotation.
+     *
      * @return the X coordinate of the scale and rotation pivot, in blocks
      */
     public float pivotX() {
@@ -266,6 +290,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the Y coordinate shared by scaling and rotation.
+     *
      * @return the Y coordinate of the scale and rotation pivot, in blocks
      */
     public float pivotY() {
@@ -273,6 +299,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the Z coordinate shared by scaling and rotation.
+     *
      * @return the Z coordinate of the scale and rotation pivot, in blocks
      */
     public float pivotZ() {
@@ -280,6 +308,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the final offset along X.
+     *
      * @return the X translation after scaling and rotation, in blocks
      */
     public float translateX() {
@@ -287,6 +317,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the final offset along Y.
+     *
      * @return the Y translation after scaling and rotation, in blocks
      */
     public float translateY() {
@@ -294,6 +326,8 @@ public final class Transform {
     }
 
     /**
+     * Reads the final offset along Z.
+     *
      * @return the Z translation after scaling and rotation, in blocks
      */
     public float translateZ() {

@@ -26,7 +26,10 @@ public final class Shape {
     }
 
     /**
-     * @return the empty depth-zero solid
+     * Returns the shared empty leaf. Empty results of earlier Boolean operations may carry
+     * their own nonzero depth; both represent the same empty solid.
+     *
+     * @return the depth-zero shape with no boxes or boundary edges
      */
     public static Shape empty() {
         return EMPTY;
@@ -202,7 +205,12 @@ public final class Shape {
     }
 
     /**
-     * Applies {@code ((this - subtrahends[0]) - subtrahends[1]) ...}.
+     * Removes each operand's occupied volume from this shape in order, under the standard
+     * budget. With no operands this returns the same shape.
+     *
+     * @param subtrahends solids to remove, beginning with the first array element
+     * @return regularized remaining volume, which can be empty
+     * @throws GeometryBudgetException if the operation exceeds the standard limits
      */
     public Shape difference(Shape... subtrahends) {
         return difference(GeometryBudget.standard(), subtrahends);
@@ -263,38 +271,58 @@ public final class Shape {
     }
 
     /**
-     * @return the immutable list of non-overlapping boxes in block units, empty for an empty solid
+     * Exposes the normalized pieces of the solid rather than its enclosing extent. Volumes of
+     * distinct pieces do not overlap, so a caller can sum them without double-counting.
+     *
+     * @return immutable list of component boxes in block units, empty for an empty solid
      */
     public List<Box> boxes() {
         return boxes;
     }
 
-    /** Total extent only; this does not describe holes or disconnected regions. */
+    /**
+     * Returns the enclosing extent for broad-phase queries. This single box may also contain
+     * gaps or holes; use {@link #contains(Point)} to test the occupied solid.
+     *
+     * @return overall block-unit bounds, empty when the solid is empty
+     */
     public Bounds bounds() {
         return bounds;
     }
 
-    /** Final exterior and hole edges, with coplanar internal seams merged away. */
+    /**
+     * Exposes edges of the regularized boundary, including openings. Adjacent coplanar faces
+     * do not introduce an interior seam.
+     *
+     * @return immutable list of exterior and opening boundary segments in block units
+     */
     public List<BoundaryEdge> boundaryEdges() {
         return boundaryEdges;
     }
 
     /**
-     * @return whether this solid contains no nonzero volume
+     * Tests whether the normalized representation contains any occupied box.
+     *
+     * @return true for zero occupied volume, including empty results of Boolean operations
      */
     public boolean isEmpty() {
         return boxes.isEmpty();
     }
 
     /**
-     * @return operation nesting depth; leaf shapes start at zero
+     * Reports Boolean-operation nesting, independently of the number of result boxes.
+     * Construction from boxes starts at zero; a transform preserves the existing depth.
+     *
+     * @return the depth checked against {@link GeometryBudget#maxDepth()}
      */
     public int depth() {
         return depth;
     }
 
     /**
-     * @return the sum of the non-overlapping box volumes in cubic blocks
+     * Sums the actual result boxes, excluding gaps and holes inside the enclosing bounds.
+     *
+     * @return occupied volume in cubic blocks, or zero for an empty shape
      */
     public double volume() {
         double volume = 0.0;
@@ -304,7 +332,15 @@ public final class Shape {
         return volume;
     }
 
-    /** Closed-boundary membership. A point on an exterior or hole face is contained. */
+    /**
+     * Tests the actual boxes with closed boundaries. A point on an exterior or hole face
+     * belongs to the solid; a point strictly inside a cutout does not.
+     *
+     * @param x block-local X coordinate in blocks
+     * @param y block-local Y coordinate in blocks
+     * @param z block-local Z coordinate in blocks
+     * @return true if the point lies in or on one of the result boxes
+     */
     public boolean contains(float x, float y, float z) {
         for (Box box : boxes) {
             if (box.contains(x, y, z)) {
@@ -364,6 +400,13 @@ public final class Shape {
         return depth;
     }
 
+    /**
+     * Compares the ordered normalized box lists. Construction depth and cached boundary data
+     * do not participate; equal shapes may have different operation histories.
+     *
+     * @param other object to compare with this shape
+     * @return true if the other shape has an equal ordered list of result boxes
+     */
     @Override
     public boolean equals(Object other) {
         if (this == other) return true;
@@ -371,11 +414,21 @@ public final class Shape {
         return boxes.equals(shape.boxes);
     }
 
+    /**
+     * Hashes the ordered boxes used by {@link #equals(Object)}.
+     *
+     * @return hash code of the normalized box list
+     */
     @Override
     public int hashCode() {
         return boxes.hashCode();
     }
 
+    /**
+     * Describes the normalized boxes and operation depth for diagnostics.
+     *
+     * @return a diagnostic description of this shape
+     */
     @Override
     public String toString() {
         return "Shape[boxes=" + boxes + ", depth=" + depth + ']';

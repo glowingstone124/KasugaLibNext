@@ -7,9 +7,15 @@ import org.joml.Vector4f;
 import java.util.List;
 
 /**
- * PMX sections following the bone table.  Keeping the lossless PMX data next
- * to the render model lets animation and physics backends opt in without
- * making the binary loader depend on a particular runtime implementation.
+ * Sections following the PMX bone table, in their original order. These are
+ * model descriptions, not live animation or physics objects. The section lists
+ * cannot be modified through the record; vectors inside their elements can.
+ *
+ * @param morphs morph definitions and their offsets, indexed in file order
+ * @param displayFrames frames grouping bone or morph entries for display
+ * @param rigidBodies rigid-body definitions indexed by PMX joints
+ * @param joints constraints referring to the file's rigid-body table
+ * @param softBodies soft-body definitions; empty when the reader loads PMX 2.0
  */
 public record PmxTail(
         List<PmxMorph> morphs,
@@ -18,6 +24,17 @@ public record PmxTail(
         List<PmxJoint> joints,
         List<PmxSoftBody> softBodies
 ) {
+    /**
+     * Takes an unmodifiable, ordered snapshot of each section list. The elements
+     * themselves are retained; mutable vectors inside them are not copied.
+     *
+     * @param morphs morph definitions in source index order
+     * @param displayFrames display frames in source order
+     * @param rigidBodies rigid-body definitions in source index order
+     * @param joints joint definitions in source order
+     * @param softBodies soft-body definitions in source order
+     * @throws NullPointerException if any list or any of its elements is null
+     */
     public PmxTail {
         morphs = List.copyOf(morphs);
         displayFrames = List.copyOf(displayFrames);

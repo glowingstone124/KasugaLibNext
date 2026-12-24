@@ -6,5 +6,11 @@ package cn.kycraft.lattice.create.content.train.security;
  */
 @FunctionalInterface
 public interface TrainMonitoringCore {
+    /**
+     * Consumes an acquisition sample for this host's monitoring logic. A host can submit its
+     * result through its own circuit monitor connection.
+     *
+     * @param input provider snapshot to evaluate
+     */
     void accept(TrainSignalProvider.Input input);
 }

@@ -14,6 +14,9 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Owns transformable instances and performs optional two-phase behavior updates. Instance state is
  * snapshotted first; all controller/behavior results are committed afterward.
+ *
+ * <p>The snapshot and commit described here are the object-level phase. An installed packed-buffer
+ * controller runs and commits before that snapshot.
  */
 public final class ParticleGroup {
     private final Object lock = new Object();
@@ -25,6 +28,13 @@ public final class ParticleGroup {
     private final ParticleInstanceBuffer nextBuffer = new ParticleInstanceBuffer(256);
     private final org.joml.Matrix4f matrixScratch = new org.joml.Matrix4f();
 
+    /**
+     * Adds this exact instance as a new group entry. Adding the same object again creates a
+     * separate membership, not a copy of the particle.
+     *
+     * @param instance live particle to retain
+     * @return the handle for this membership
+     */
     public ParticleHandle add(ParticleInstance instance) {
         Objects.requireNonNull(instance, "instance");
         long id = nextId.incrementAndGet();
@@ -35,28 +45,58 @@ public final class ParticleGroup {
         return entry;
     }
 
+    /**
+     * Installs the object-level controller. Use {@link ParticleGroupBehavior#NONE} to leave only
+     * per-instance object behaviors active.
+     *
+     * @param value non-null group controller
+     */
     public void controller(ParticleGroupBehavior value) {
         controller = Objects.requireNonNull(value, "value");
     }
 
+    /**
+     * Returns the current object-level controller.
+     *
+     * @return the installed callback, initially {@link ParticleGroupBehavior#NONE}
+     */
     public ParticleGroupBehavior controller() {
         return controller;
     }
 
+    /**
+     * Installs the packed-buffer controller that runs before object-level updates.
+     *
+     * @param value non-null packed controller
+     */
     public void bufferController(ParticleBufferGroupBehavior value) {
         bufferController = Objects.requireNonNull(value, "value");
     }
 
+    /**
+     * Returns the current packed-buffer controller.
+     *
+     * @return the installed callback, or null if none has been installed
+     */
     public ParticleBufferGroupBehavior bufferController() {
         return bufferController;
     }
 
+    /**
+     * Counts memberships currently stored by the group, including invisible particles.
+     *
+     * @return the number of entries
+     */
     public int size() {
         synchronized (lock) {
             return entries.size();
         }
     }
 
+    /**
+     * Invalidates current membership handles and removes their entries without changing the
+     * configured controllers.
+     */
     public void clear() {
         synchronized (lock) {
             entries.values().forEach(entry -> entry.active.set(false));
@@ -64,6 +104,12 @@ public final class ParticleGroup {
         }
     }
 
+    /**
+     * Captures active memberships in insertion order, including invisible instances. Each snapshot
+     * copies particle values rather than retaining live instance state.
+     *
+     * @return a snapshot of the group’s active particles
+     */
     public ParticleGroupSnapshot snapshot() {
         synchronized (lock) {
             List<ParticleSnapshot> snapshots = new ArrayList<>(entries.size());
@@ -83,6 +129,13 @@ public final class ParticleGroup {
         }
     }
 
+    /**
+     * Runs the packed controller first, if installed. In the object phase, the group controller
+     * and individual behaviors read the same snapshot. A non-null per-instance result replaces the
+     * group controller’s result for that ID. Only entries still active at commit are changed.
+     *
+     * @param level client level passed to the callbacks
+     */
     public void update(ClientLevel level) {
         ParticleBufferGroupBehavior packed = bufferController;
         if (packed != null) updateBuffer(packed, level);

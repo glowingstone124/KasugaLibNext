@@ -20,6 +20,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 
+/**
+ * A model face with its boundary vertices, stored normal, local transform and assigned
+ * materials. Visibility queries inspect bindings on the current vertices. The model's
+ * render-mesh array is selected separately when the model is constructed.
+ */
 @Getter
 public class Mesh {
 
@@ -40,6 +45,17 @@ public class Mesh {
     @NonNull
     private Material[] materials;
 
+    /**
+     * Creates a face retaining the supplied arrays, transform and normal vector. It starts
+     * visible and not culled.
+     *
+     * @param vertices face vertices in boundary order
+     * @param normal mutable normal vector stored by this mesh
+     * @param transform local face transform
+     * @param materials materials assigned to the face
+     * @param data optional format-specific mesh metadata
+     * @throws NullPointerException if the transform or material array is null
+     */
     public Mesh(Vertex[] vertices, Vector3f normal, @NonNull Transform transform, @NonNull Material[] materials, @Nullable MeshData data) {
         this.vertices = vertices;
         this.transform = transform;
@@ -48,11 +64,23 @@ public class Mesh {
         this.materials = materials;
     }
 
-    /** Keep a face with mixed weights if any of its contributing bones is visible. */
+    /**
+     * Checks face visibility with each contributing bone's hierarchy visibility.
+     *
+     * @return true when the face is enabled and its binding data permits rendering
+     */
     public boolean isVisibleForRendering() {
         return isVisibleForRendering(Bone::isVisibleInHierarchy);
     }
 
+    /**
+     * Checks the mesh's visible flag, then inspects positive bone weights using the supplied
+     * visibility predicate. An unbound vertex, any visible contributing bone, or a mesh with no
+     * positive influences at all permits rendering. The separate culling flag is not consulted.
+     *
+     * @param boneVisible visibility lookup for bones with positive influence
+     * @return true when the mesh should participate in rendering under this lookup
+     */
     public boolean isVisibleForRendering(Predicate<Bone> boneVisible) {
         if (!visible) return false;
         boolean hasInfluence = false;
@@ -68,6 +96,15 @@ public class Mesh {
         return !hasInfluence;
     }
 
+    /**
+     * Writes the normalized sum of adjacent-edge cross products into the stored normal
+     * vector. The current calculation wraps neighboring vertex indices by material count.
+     * For a nondegenerate triangle with a single face material, supply its normal at
+     * construction; the wrapped calculation can produce a non-finite vector for that layout.
+     *
+     * @throws ArithmeticException if the mesh has vertices and no materials
+     * @throws IndexOutOfBoundsException if a wrapped neighbor index exceeds the vertex array
+     */
     public void calculateNormal() {
         Vector3f p1 = new Vector3f(),
                  p2 = new Vector3f(),

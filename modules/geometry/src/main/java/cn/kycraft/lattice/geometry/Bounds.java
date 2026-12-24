@@ -47,6 +47,8 @@ public final class Bounds {
     }
 
     /**
+     * Represents an extent with no occupied boxes.
+     *
      * @return bounds with no occupied extent and no readable coordinates
      */
     public static Bounds empty() {
@@ -54,8 +56,11 @@ public final class Bounds {
     }
 
     /**
+     * Encloses all supplied boxes, including the space between disconnected boxes.
+     *
      * @param boxes boxes in block units
      * @return the enclosing bounds, or empty bounds when no boxes are given
+     * @throws NullPointerException if the input or one of its boxes is null
      */
     public static Bounds of(Box... boxes) {
         Objects.requireNonNull(boxes, "boxes");
@@ -81,8 +86,11 @@ public final class Bounds {
     }
 
     /**
+     * Encloses the supplied collection using the same coordinate rules as the varargs overload.
+     *
      * @param boxes boxes in block units
      * @return the enclosing bounds, or empty bounds when the collection is empty
+     * @throws NullPointerException if the input or one of its boxes is null
      */
     public static Bounds of(Collection<Box> boxes) {
         Objects.requireNonNull(boxes, "boxes");
@@ -90,6 +98,8 @@ public final class Bounds {
     }
 
     /**
+     * Tests whether any extent was established.
+     *
      * @return whether these bounds have no extent
      */
     public boolean isEmpty() {
@@ -97,6 +107,8 @@ public final class Bounds {
     }
 
     /**
+     * Reads the lower X face of the enclosing extent.
+     *
      * @return the lower X extent in blocks
      * @throws IllegalStateException if these bounds are empty
      */
@@ -106,6 +118,8 @@ public final class Bounds {
     }
 
     /**
+     * Reads the lower Y face of the enclosing extent.
+     *
      * @return the lower Y extent in blocks
      * @throws IllegalStateException if these bounds are empty
      */
@@ -115,6 +129,8 @@ public final class Bounds {
     }
 
     /**
+     * Reads the lower Z face of the enclosing extent.
+     *
      * @return the lower Z extent in blocks
      * @throws IllegalStateException if these bounds are empty
      */
@@ -124,6 +140,8 @@ public final class Bounds {
     }
 
     /**
+     * Reads the upper X face of the enclosing extent.
+     *
      * @return the upper X extent in blocks
      * @throws IllegalStateException if these bounds are empty
      */
@@ -133,6 +151,8 @@ public final class Bounds {
     }
 
     /**
+     * Reads the upper Y face of the enclosing extent.
+     *
      * @return the upper Y extent in blocks
      * @throws IllegalStateException if these bounds are empty
      */
@@ -142,6 +162,8 @@ public final class Bounds {
     }
 
     /**
+     * Reads the upper Z face of the enclosing extent.
+     *
      * @return the upper Z extent in blocks
      * @throws IllegalStateException if these bounds are empty
      */
@@ -150,7 +172,11 @@ public final class Bounds {
         return maxZ;
     }
 
-    /** The total extent as a box, or empty for an empty shape. */
+    /**
+     * Represents this extent as one enclosing box.
+     *
+     * @return the enclosing box, or an empty optional for empty bounds
+     */
     public Optional<Box> asBox() {
         return empty ? Optional.empty() : Optional.of(new Box(minX, minY, minZ, maxX, maxY, maxZ));
     }
@@ -170,7 +196,11 @@ public final class Bounds {
                 && z >= minZ && z <= maxZ;
     }
 
-    /** Volume of the total extent in cubic blocks. */
+    /**
+     * Measures the volume of the envelope, including any gaps between source boxes.
+     *
+     * @return the envelope volume in cubic blocks, or zero for empty bounds
+     */
     public double volume() {
         if (empty) return 0.0;
         return (double) (maxX - minX) * (maxY - minY) * (maxZ - minZ);

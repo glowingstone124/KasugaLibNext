@@ -13,25 +13,57 @@ import org.jetbrains.annotations.Nullable;
 import java.util.*;
 
 /**
- * Static morph registry — holds {@link MorphType} definitions and
- * {@link GroupMorph} holders. No dynamic state; pure data structure.
+ * Indexes the morph definitions and weighted groups for a model. Registration order selects the first definition returned for an identifier; one identifier may drive several definitions together. A {@link MorphInstance} holds playback inputs and computed results separately.
+ *
+ * @param <IdType> identifier shared by definitions, groups, and activation calls
  */
 @Getter
 public class Morph<IdType> {
 
+    /**
+     * Model whose geometry, bones and materials the registered definitions target.
+     */
     protected final Model model;
 
+    /**
+     * First definition registered per identifier.
+     */
     protected final Map<IdType, MorphType<?, ?, IdType>> morphMap;
+    /**
+     * All definitions per identifier, in registration order.
+     */
     protected final Map<IdType, List<MorphType<?, ?, IdType>>> morphsById;
+    /**
+     * Groups keyed separately from individual definitions.
+     */
     protected final Map<IdType, GroupMorph<IdType>> groupMorphs;
+    /**
+     * Definitions indexed by the vertex they affect.
+     */
     protected final Map<Vertex, Set<MorphType<Vertex, ?, IdType>>> vertexMorphs;
+    /**
+     * Definitions indexed by the mesh they affect.
+     */
     protected final Map<Mesh, Set<MorphType<Mesh, ?, IdType>>> meshMorphs;
+    /**
+     * Definitions indexed by the bone they affect.
+     */
     protected final Map<Bone, Set<MorphType<Bone, ?, IdType>>> boneMorphs;
+    /**
+     * Definitions indexed by the material they affect.
+     */
     protected final Map<Material, Set<MorphType<Material, ?, IdType>>> materialMorphs;
 
-    /** Number of {@link MorphType} instances registered so far; their ordinals feed MorphInstance arrays. */
+    /**
+     * Next ordinal assigned by this registry to a definition whose ordinal is still negative.
+     */
     protected int morphTypeCounter;
 
+    /**
+     * Creates an empty registry associated with the supplied model.
+     *
+     * @param model model providing the target elements
+     */
     public Morph(Model model) {
         this.model = model;
         this.morphMap = new HashMap<>();
@@ -43,6 +75,12 @@ public class Morph<IdType> {
         this.materialMorphs = new HashMap<>();
     }
 
+    /**
+     * Appends a definition to the identifier’s list and indexes it by target. A definition with a negative ordinal receives the next local ordinal; one already indexed retains its ordinal. A flip definition is indexed by its referenced target.
+     *
+     * @param id activation identifier, shared by every definition in its list
+     * @param morph definition to register
+     */
     @SuppressWarnings("unchecked")
     public void addMorph(IdType id, MorphType<?, ?, IdType> morph) {
         if (morph.getMorphTypeIndex() < 0) {
@@ -72,14 +110,42 @@ public class Morph<IdType> {
                     .add((MorphType<Material, ?, IdType>) morph);
     }
 
+    /**
+     * Stores the group under the given identifier, replacing the prior group for that key. The list of individual definitions at that identifier is retained.
+     *
+     * @param id group activation identifier
+     * @param group group of weighted child holders
+     */
     public void addGroup(IdType id, GroupMorph<IdType> group) { groupMorphs.put(id, group); }
 
-    /** Total registered {@link MorphType} ordinals; sizes the MorphInstance factor/value arrays. */
+    /**
+     * Returns the number of definition ordinals assigned by this registry. Newly constructed instances use it for their indexed activation arrays.
+     *
+     * @return next ordinal this registry will assign
+     */
     public int morphTypeCount() { return morphTypeCounter; }
 
+    /**
+     * Looks up the first individual definition registered with an identifier.
+     *
+     * @param id definition identifier
+     * @return first registered definition, or {@code null} if the identifier has none
+     */
     @Nullable public MorphType<?, ?, IdType> getMorph(IdType id) { return morphMap.get(id); }
+    /**
+     * Looks up all individual definitions with an identifier. For an existing identifier the returned list is the registry’s live list in registration order; an absent identifier returns an immutable empty list.
+     *
+     * @param id definition identifier
+     * @return definitions for the identifier
+     */
     public List<MorphType<?, ?, IdType>> getMorphs(IdType id) {
         return morphsById.getOrDefault(id, List.of());
     }
+    /**
+     * Looks up a named group independently of the individual-definition list.
+     *
+     * @param id group identifier
+     * @return most recently stored group at that key, or {@code null} if absent
+     */
     @Nullable public GroupMorph<IdType> getGroup(IdType id)    { return groupMorphs.get(id); }
 }

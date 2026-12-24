@@ -11,13 +11,10 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * Mutable build-time context shared by {@link cn.kycraft.lattice.registration.data_driven.TypeHandler}s
- * during one registration or reload pass.
- *
- * <p>The context exposes the host mod id, the root registration group, strict-mode state and
- * immutable precompiled artifacts. While a handler applies a definition,
- * {@link #getCurrentDefinition()}, source provenance and JSON pointer are available for
- * diagnostics; {@link #withCurrentDefinition} scopes and restores that state safely.</p>
+ * Mutable state for handlers in one registration or reload pass. The host mod, root
+ * group and prepared-artifact collection belong to the pass. The current definition
+ * and its source location change within {@link #withCurrentDefinition}; metadata
+ * stored with {@link #putMeta} is shared across those scopes.
  */
 public class BuildContext {
 

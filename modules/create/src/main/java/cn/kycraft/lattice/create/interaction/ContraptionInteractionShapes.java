@@ -13,11 +13,23 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Supplier;
 
-/** Selection adaptation for explicitly opted-in blocks, including shapes outside their anchor cell. */
+/**
+ * Resolves a captured block's selection geometry and combines Create's ordinary hit with any nearer opted-in shape. All ray endpoints and hit locations passed here are in contraption-local space.
+ */
 public final class ContraptionInteractionShapes {
     private ContraptionInteractionShapes() {
     }
 
+    /**
+     * Gives a block implementing {@link ContraptionShapeProvider} first choice of geometry. A block with installed shape bindings uses its selection slot with a local-view native fallback. An ordinary block simply returns {@code original.get()}.
+     *
+     * @param state block state to query
+     * @param contraption source of captured states and block entities
+     * @param dimensions supplies height limits for the local view
+     * @param localPos anchor of the queried block in contraption-local coordinates
+     * @param original ordinary Create selection query for a block without an opt-in
+     * @return block-relative selection geometry
+     */
     public static VoxelShape shape(
             BlockState state,
             Contraption contraption,
@@ -42,7 +54,16 @@ public final class ContraptionInteractionShapes {
         );
     }
 
-    /** Create's native search omits anchors below the ray cell; preserve its nearest ordinary hit. */
+    /**
+     * Clips the local ray against the visible captured blocks that provide or bind selection geometry, including shapes extending beyond their anchors. A strictly nearer hit replaces the current result; a native hit wins an exact distance tie.
+     *
+     * @param contraption source of captured blocks and portal visibility
+     * @param dimensions supplies world height bounds to the captured-block view
+     * @param localOrigin local ray start, used to compare hit distances
+     * @param localTarget local ray end
+     * @param nativeHit Create's existing local hit, or {@code null} for a native miss
+     * @return nearest retained block hit, or {@code null} when neither path hits
+     */
     public static @Nullable BlockHitResult pick(
             Contraption contraption,
             BlockGetter dimensions,

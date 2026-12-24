@@ -11,14 +11,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Process-wide registry of {@link StateVar}s by {@link Id} — the FSM's typed-state analog of
- * {@link cn.kycraft.lattice.rendering.models.uml.dynamic.fsm.function.FsmFunctionLibrary}. Java code, JSON definitions
- * and scripting engines resolve vars by id; the data-driven factory registers anonymous vars declared inline.
- *
- * <p>Inline vars are registered with an <b>owner</b> ({@link #registerOwned}) — the machine definition id
- * they were declared by — so {@link #clearForMachine} can drop exactly that machine's vars instead of
- * guessing by id prefix. Shared instances live on the composition root
- * ({@link cn.kycraft.lattice.rendering.models.uml.dynamic.fsm.FsmRegistries}).
+ * Index of typed animation variables shared by the machines that use this registry instance. Java, data-driven definitions and scripts can resolve the same declaration by id. Shared declarations survive per-machine cleanup; inline declarations can be associated with a definition via {@link #registerOwned}.
  */
 public final class StateVarRegistry {
 
@@ -29,11 +22,17 @@ public final class StateVarRegistry {
     /** machineId → the inline var ids that machine's definition registered via {@link #registerOwned}. */
     private final Map<Id, Set<Id>> ownedByMachine = new ConcurrentHashMap<>();
 
+    /**
+     * Creates an empty declaration index with its own ownership records.
+     */
     public StateVarRegistry() {}
 
     /**
-     * Register {@code var} under its id (idempotent overwrite), without an owner. Logs a warning if an
-     * existing entry under the same id had a different type or default.
+     * Installs the declaration, replacing any non-shared declaration of the same id. A change to its value class, default or ephemeral flag is logged. Previously recorded ownership of this id is retained.
+     * @param <T> variable value type
+     * @param var declaration to install
+     * @return {@code var}
+     * @throws IllegalArgumentException if this id is reserved by a shared declaration
      */
     public synchronized <T> StateVar<T> register(StateVar<T> var) {
         if (shared.contains(var.id())) throw new IllegalArgumentException("State var is registered as shared: " + var.id());
@@ -44,7 +43,13 @@ public final class StateVarRegistry {
         return var;
     }
 
-    /** Register a shared reference that survives definition invalidation and cannot be shadowed. */
+    /**
+     * Reserves an unused id for a declaration that stays installed across {@link #clearForMachine} calls.
+     * @param <T> variable value type
+     * @param var shared declaration to install
+     * @return {@code var}
+     * @throws IllegalArgumentException if any declaration already occupies the id
+     */
     public synchronized <T> StateVar<T> registerShared(StateVar<T> var) {
         if (vars.putIfAbsent(var.id(), var) != null) throw new IllegalArgumentException("Duplicate state var: " + var.id());
         shared.add(var.id());
@@ -52,9 +57,12 @@ public final class StateVarRegistry {
     }
 
     /**
-     * Register {@code var} under its id and record {@code machineId} as its owner, so a later
-     * {@link #clearForMachine} drops exactly this var. Used by the data-driven factory for vars
-     * declared inline in a machine definition.
+     * Installs the declaration as in {@link #register} and records its id for later cleanup by the given machine. Ownership tracks ids, not declaration object identities: replacing that id does not invalidate an existing owner's record.
+     * @param <T> variable value type
+     * @param var declaration to install
+     * @param machineId machine definition that owns this id, or {@code null} to omit the ownership record
+     * @return {@code var}
+     * @throws IllegalArgumentException if the id is reserved by a shared declaration
      */
     public synchronized <T> StateVar<T> registerOwned(StateVar<T> var, Id machineId) {
         StateVar<T> registered = register(var);
@@ -64,29 +72,55 @@ public final class StateVarRegistry {
         return registered;
     }
 
-    /** True iff {@code a} and {@code b} share type, default value and ephemeral flag (used for re-register checks). */
+    /**
+     * Compares the three characteristics checked when replacing a declaration: value class, default (by equality), and ephemeral flag.
+     * @param a first declaration
+     * @param b second declaration
+     * @return whether all three characteristics match
+     */
     public static boolean compatible(StateVar<?> a, StateVar<?> b) {
         return a.type().equals(b.type())
                 && a.defaultValue().equals(b.defaultValue())
                 && a.ephemeral() == b.ephemeral();
     }
 
+    /**
+     * Looks up the current declaration for an id.
+     * @param id variable identifier
+     * @return the declaration, or {@code null} when absent
+     */
     public StateVar<?> get(Id id) {
         return vars.get(id);
     }
 
+    /**
+     * Tests membership in this registry.
+     * @param id variable identifier
+     * @return whether the id currently has a declaration
+     */
     public boolean has(Id id) {
         return vars.containsKey(id);
     }
 
+    /**
+     * Exposes the registered identifiers as an unmodifiable live view. Changes to the registry are visible through a previously obtained view.
+     * @return live identifier set
+     */
     public Set<Id> ids() { return Collections.unmodifiableSet(vars.keySet()); }
 
-    /** Resolve a {@code "namespace:path"} string; {@code null} if unparseable or unregistered. */
+    /**
+     * Parses an identifier with {@link Id#tryParse(String)} and looks up the resulting key.
+     * @param id qualified identifier or bare path
+     * @return current declaration, or {@code null} for invalid text or an unregistered id
+     */
     public StateVar<?> resolve(String id) {
         Id loc = Id.tryParse(id);
         return loc == null ? null : vars.get(loc);
     }
 
+    /**
+     * Removes every declaration, shared reservation and machine ownership record from this registry.
+     */
     public synchronized void clear() {
         vars.clear();
         ownedByMachine.clear();
@@ -94,13 +128,8 @@ public final class StateVarRegistry {
     }
 
     /**
-     * Remove every inline var owned by {@code machineId} (registered via {@link #registerOwned}).
-     * Called when a machine definition is cleared or removed so reloads don't leak inline vars.
-     *
-     * <p>Ownership is exact: clearing {@code test:a} never touches {@code test:a/b}'s vars. Vars
-     * registered without an owner (legacy data predating ownership tracking) are not covered by the
-     * ownership table; for those this falls back to the historical prefix match
-     * ({@code <machineId.path>/}), which can over-match sibling paths.
+     * Removes the current declarations for this machine's recorded ids. When a record exists, only those ids are consulted. Without a record, cleanup selects all non-shared ids in the machine's namespace whose path starts with the machine path followed by a slash, including matching nested paths.
+     * @param machineId definition to invalidate; {@code null} leaves the registry unchanged
      */
     public synchronized void clearForMachine(Id machineId) {
         if (machineId == null) {

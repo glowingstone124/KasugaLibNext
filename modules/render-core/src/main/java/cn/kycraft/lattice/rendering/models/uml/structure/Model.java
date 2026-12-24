@@ -24,6 +24,12 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
+/**
+ * Shared model definition from which runtime instances are created. It retains the source
+ * arrays and material/skeleton objects, snapshots the initially renderable meshes and builds
+ * reverse indices from materials and bones to vertices. Build vertex bindings before
+ * constructing the model so these indices describe the completed asset.
+ */
 @Getter
 public class Model {
 
@@ -51,12 +57,32 @@ public class Model {
     private final MeshMode meshMode;
     private final AnimationLibrary animations = new AnimationLibrary();
 
-    /** Whether this asset may create render resources. Transform-only rigs opt out. */
+    /**
+     * Reports whether instances of this asset may create renderer resources. The base model
+     * opts in; transform-only model types can override this independently of mesh count.
+     *
+     * @return true for a render-capable definition
+     */
     public boolean isRenderable() {
         return true;
     }
 
 
+    /**
+     * Constructs the shared definition. Optional format data configures the skeleton first.
+     * The model then selects the render meshes, initializes its morph registry and vertex
+     * indices, and passes the completed definition to the format's model hook. Arrays and
+     * their elements are retained rather than copied.
+     *
+     * @param vertices vertices with their bone bindings already installed
+     * @param meshes all source meshes, including those excluded from rendering
+     * @param bones source bones in the model's order
+     * @param skeleton shared skeleton definition
+     * @param materialSet material and texture definitions
+     * @param meshMode primitive mode for rendering
+     * @param modelData optional format-specific lifecycle hooks
+     * @param morph shared morph definitions, or null to create a registry for this model
+     */
     public Model(Vertex[] vertices,
                  Mesh[] meshes,
                  Bone[] bones,
@@ -82,6 +108,11 @@ public class Model {
         if (modelData != null) modelData.configureModel(this);
     }
 
+    /**
+     * Adds every vertex of every source mesh under each material listed by that mesh.
+     * This constructor hook runs before the bone index is populated. Repeated contributions
+     * collapse into the same set; invoking it again adds entries to the existing index.
+     */
     protected void collectVertexByMaterials() {
         for (Mesh m : meshes) {
             for (Material mat : m.getMaterials()) {
@@ -93,6 +124,11 @@ public class Model {
         }
     }
 
+    /**
+     * Adds each source vertex under every bone listed in its binding, including zero-weight
+     * entries. Called after material indexing and before the format's completed-model hook.
+     * Reinvocation adds to the existing index.
+     */
     protected void collectVertexByBones() {
         for (Vertex v : vertices) {
             BoneBinding binding = v.getBinding();
@@ -103,10 +139,23 @@ public class Model {
         }
     }
 
+    /**
+     * Looks up vertices indexed from all meshes that declare the supplied material.
+     *
+     * @param m material used by one or more source meshes
+     * @return the stored, mutable vertex set for a known key, or an immutable empty set for an unknown key
+     */
     public Set<Vertex> getVertexByMaterial(Material m) {
         return vertexByMaterials.getOrDefault(m, Set.of());
     }
 
+    /**
+     * Looks up vertices whose binding lists the bone, independently of effective weight and
+     * mesh visibility.
+     *
+     * @param b bone referenced by vertex bindings
+     * @return the stored, mutable vertex set for a known key, or an immutable empty set for an unknown key
+     */
     public Set<Vertex> getVertexByBone(Bone b) {
         return vertexByBones.getOrDefault(b, Set.of());
     }

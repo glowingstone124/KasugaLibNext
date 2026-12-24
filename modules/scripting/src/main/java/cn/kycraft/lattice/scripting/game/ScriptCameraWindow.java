@@ -95,10 +95,18 @@ public final class ScriptCameraWindow implements ReusableScriptHandle, ScriptHos
         });
     }
 
+    /**
+     * Checks the preview's state. If the backing window is open but its camera has retired, this
+     * check first closes the window.
+     * @return the window's resulting closed state
+     */
     @Override public boolean isClosed() {
         if (!window.isClosed() && camera.isClosed()) close();
         return window.isClosed();
     }
 
+    /**
+     * Closes the host preview. The owning camera and its other outputs remain independent.
+     */
     @Override public void close() { window.close(); }
 }

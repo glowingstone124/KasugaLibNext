@@ -26,6 +26,15 @@ public class FactoryRegistry {
     /** Creates a block registration from its id and optional JSON parameters. */
     @FunctionalInterface
     public interface BlockFactory {
+        /**
+         * Creates the registration node for a block. The data-driven block handler passes the
+         * path part of the block ID; it attaches the returned node separately. An ordinary
+         * block without factory parameters supplies {@code null}, not an empty object.
+         *
+         * @param id block registration identifier supplied by the caller
+         * @param params factory-specific parameters, or {@code null} when absent
+         * @return the block registration node, or {@code null} to let the handler skip this entry
+         */
         Reg<?, Block> create(String id, @Nullable JsonObject params);
     }
 

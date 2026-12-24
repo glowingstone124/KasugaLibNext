@@ -8,11 +8,21 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.Objects;
 
-/** Converts immutable float block-local geometry to one immutable Minecraft VoxelShape. */
+/**
+ * Converts host-neutral block-local axis-aligned boxes into Minecraft voxel shapes.
+ */
 public final class MinecraftShapeAdapter {
     private MinecraftShapeAdapter() {
     }
 
+    /**
+     * Unions the boxes at their existing block-local coordinates and optimizes the result once at the end. An empty input yields Minecraft's empty shape.
+     *
+     * @param shape geometry in block units
+     * @return voxel shape representing the union
+     * @throws NullPointerException if the shape is null
+     * @throws IllegalArgumentException if Minecraft discretizes a supplied fragment to an empty shape
+     */
     public static VoxelShape toVoxelShape(Shape shape) {
         Objects.requireNonNull(shape, "shape");
         if (shape.isEmpty()) return Shapes.empty();

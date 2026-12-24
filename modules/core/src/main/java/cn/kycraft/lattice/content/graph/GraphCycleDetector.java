@@ -5,37 +5,44 @@ import lombok.Getter;
 import java.util.*;
 
 /**
- * Utility for detecting cycles in directed graphs and performing topological sorting.
- *
- * <p>Uses DFS three-color marking for cycle detection (white/gray/black)
- * and Kahn's algorithm (BFS) for topological sorting.
- *
- * @param <T> the graph node type
+ * Directed-graph traversals for dependency analysis. {@link #dfs} follows outgoing links and records visited-stack back edges. {@link #topologicalSort} interprets neighbors as prerequisites and emits ready nodes first.
+ * @param <T> node type
  */
 public class GraphCycleDetector<T> {
 
     /**
-     * Provides neighbor nodes reachable via directed edges from a given node.
-     * Used by {@link #dfs(Set, GraphAdapter)}.
+     * Supplies outgoing links for cycle scans, or prerequisite nodes for dependency sorting.
+     * @param <T> node type
      */
     @FunctionalInterface
     public interface GraphAdapter<T> {
         /**
-         * Returns the nodes directly reachable from {@code node} via outgoing edges.
+         * Retrieves the neighboring nodes to visit for this node.
+         * @param node node being queried
+         * @return outgoing neighbors or prerequisites, according to the chosen traversal
          */
         List<T> getNeighbors(T node);
     }
 
     /**
-     * Result of a DFS cycle detection scan.
+     * Cycle paths encountered by a depth-first traversal and the union of their nodes. The generated accessors expose the result collections.
+     * @param <T> node type
      */
     @Getter
     public static class CycleResult<T> {
-        /** All detected cycles. Each cycle is a list of nodes forming the cycle path. */
+        /**
+         * Recorded traversal paths; the closing back edge is implied rather than repeated at the end.
+         */
         private final List<List<T>> cycles;
-        /** All nodes that participate in at least one cycle. */
+        /**
+         * Union computed from the paths at construction time.
+         */
         private final Set<T> nodesInCycles;
 
+        /**
+         * Copies the outer path list and computes its node union. Inner path lists remain shared with the caller.
+         * @param cycles paths identifying the nodes from each back-edge target through its current traversal branch
+         */
         public CycleResult(List<List<T>> cycles) {
             this.cycles = new ArrayList<>(cycles);
             this.nodesInCycles = new HashSet<>();
@@ -44,24 +51,35 @@ public class GraphCycleDetector<T> {
             }
         }
 
-        /** Whether any cycle was detected. */
+        /**
+         * Checks whether at least one traversal path was recorded.
+         * @return whether the path list is nonempty
+         */
         public boolean hasCycle() {
             return !cycles.isEmpty();
         }
     }
 
     /**
-     * Result of a topological sort operation.
+     * Dependency-ordered nodes followed conceptually by a separate set of nodes that could not become ready. The residual set can include nodes downstream of a cycle and nodes waiting on prerequisites outside the supplied input set.
+     * @param <T> node type
      */
     public static class TopoResult<T> {
         /** Nodes in topological order (parents before children). */
         @Getter
         private final List<T> sorted;
         private final boolean hasCycle;
-        /** Nodes that could not be sorted because they participate in cycles. */
+        /**
+         * Input nodes omitted from the ordered result, including blocked dependents.
+         */
         @Getter
         private final Set<T> nodesNotSorted;
 
+        /**
+         * Wraps the supplied order in an unmodifiable view, computes the remaining-node set, and records whether that set was nonempty.
+         * @param sorted nodes already placed in dependency order
+         * @param allNodes original input nodes
+         */
         public TopoResult(List<T> sorted, Set<T> allNodes) {
             this.sorted = Collections.unmodifiableList(sorted);
             this.nodesNotSorted = new HashSet<>(allNodes);
@@ -71,22 +89,21 @@ public class GraphCycleDetector<T> {
             this.hasCycle = !nodesNotSorted.isEmpty();
         }
 
-        /** Whether the sort was incomplete due to cycles. */
+        /**
+         * Reports whether any supplied node remained unplaced when the result was built.
+         * @return whether the initial remaining set was nonempty
+         */
         public boolean hasCycle() {
             return hasCycle;
         }
     }
 
     /**
-     * Detects all cycles in a directed graph using DFS three-color marking.
-     *
-     * <p>Nodes in the "visiting" state (gray, on the current DFS path) that are
-     * reached again form a cycle. The method records every such cycle and
-     * continues to find all cycles in the graph.
-     *
-     * @param nodes   all nodes in the graph
-     * @param adapter provides outgoing edges from each node
-     * @return detection result containing all found cycles
+     * Follows outgoing edges with depth-first traversal. A back edge to the current path records the corresponding path suffix, without duplicating its first node at the end. The paths reported follow the traversal order rather than enumerating every possible simple cycle.
+     * @param <T> node type
+     * @param nodes starting vertices
+     * @param adapter outgoing neighbors for each visited vertex
+     * @return the detected back-edge paths and their node union
      */
     public static <T> CycleResult<T> dfs(Set<T> nodes, GraphAdapter<T> adapter) {
         List<List<T>> allCycles = new ArrayList<>();
@@ -131,23 +148,11 @@ public class GraphCycleDetector<T> {
     }
 
     /**
-     * Performs a topological sort using Kahn's algorithm (BFS-based).
-     *
-     * <p>The adapter provides outgoing edges from each node. For topological ordering,
-     * the algorithm internally reverses these edges: if {@code adapter.getNeighbors(X)}
-     * returns {@code [Y]}, Y must appear before X in the result.
-     *
-     * <p>Example — group parent chain:
-     * <pre>{@code
-     *   // Group A has parent B, Group B has parent C
-     *   adapter.getNeighbors(A) = [B]
-     *   adapter.getNeighbors(B) = [C]
-     *   // Result: [C, B, A]  (parents before children)
-     * }</pre>
-     *
-     * @param nodes   all nodes in the graph
-     * @param adapter provides outgoing edges from each node (child → parent direction)
-     * @return sort result containing the topological order and cycle information
+     * Orders supplied vertices after their prerequisites using Kahn's algorithm. If the adapter returns B for A, B must appear before A. A prerequisite outside {@code nodes} cannot be emitted, so its dependents remain blocked. The order among simultaneously ready vertices is unspecified.
+     * @param <T> node type
+     * @param nodes vertices eligible for output
+     * @param adapter prerequisites for each input node
+     * @return ordered vertices and those that never became ready
      */
     public static <T> TopoResult<T> topologicalSort(Set<T> nodes, GraphAdapter<T> adapter) {
         // Build reverse adjacency: for each edge node → neighbor,

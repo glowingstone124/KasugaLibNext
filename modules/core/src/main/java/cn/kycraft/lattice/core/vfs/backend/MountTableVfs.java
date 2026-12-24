@@ -23,6 +23,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class MountTableVfs implements VirtualFileSystem {
 
+    /**
+     * Describes how a virtual path is routed into the selected backend.
+     *
+     * @param mountPoint the backend's location in the unified namespace
+     * @param backend the mounted file system
+     * @param relativePath the path inside that file system, or its root for the mount point itself
+     */
     public record MountResolution(VfsPath mountPoint, VirtualFileSystem backend, VfsPath relativePath) {
     }
 
@@ -32,14 +39,39 @@ public final class MountTableVfs implements VirtualFileSystem {
     private final ThreadLocal<List<VfsChangeEvent.EntryChange>> transactionChanges = new ThreadLocal<>();
     private volatile boolean closed = false;
 
+    /**
+     * Creates an empty mount table with a virtual root directory.
+     *
+     * @param sourceId the identifier reported by this file system and its watch events
+     */
     public MountTableVfs(String sourceId) {
         this.sourceId = Objects.requireNonNull(sourceId, "sourceId");
     }
 
+    /**
+     * Mounts a backend while leaving its ownership with the caller.
+     *
+     * @param mountPoint the path to map to the backend's root
+     * @param backend the file system to mount
+     * @return a subscription that unmounts this binding when closed
+     * @throws IllegalStateException if the table is closed or the mount point is occupied
+     * @throws IllegalArgumentException if the backend is this table
+     */
     public VfsSubscription mount(VfsPath mountPoint, VirtualFileSystem backend) {
         return mount(mountPoint, backend, false);
     }
 
+    /**
+     * Mounts a backend and forwards its watch events with the mount path prepended.
+     * Nested mount points take precedence over their ancestors.
+     *
+     * @param mountPoint the path to map to the backend's root
+     * @param backend the file system to mount
+     * @param closeBackendOnUnmount whether removal also attempts to close the backend
+     * @return a subscription that unmounts this binding when closed
+     * @throws IllegalStateException if the table is closed or the mount point is occupied
+     * @throws IllegalArgumentException if the backend is this table
+     */
     public VfsSubscription mount(VfsPath mountPoint, VirtualFileSystem backend, boolean closeBackendOnUnmount) {
         Objects.requireNonNull(mountPoint, "mountPoint");
         Objects.requireNonNull(backend, "backend");
@@ -81,6 +113,13 @@ public final class MountTableVfs implements VirtualFileSystem {
         return new MountHandle(entry);
     }
 
+    /**
+     * Removes the exact mount point, stops forwarding its events, and honors its close policy.
+     * Any mounts at descendant paths remain active.
+     *
+     * @param mountPoint the mount point to remove
+     * @return whether a binding was removed
+     */
     public boolean unmount(VfsPath mountPoint) {
         Objects.requireNonNull(mountPoint, "mountPoint");
         MountEntry removed = mounts.remove(mountPoint.asString());
@@ -116,6 +155,12 @@ public final class MountTableVfs implements VirtualFileSystem {
         return true;
     }
 
+    /**
+     * Returns an immutable snapshot of the observed mount bindings. The values are the
+     * original backend objects.
+     *
+     * @return mount points and their associated backends
+     */
     public Map<VfsPath, VirtualFileSystem> mounts() {
         Map<VfsPath, VirtualFileSystem> snapshot = new TreeMap<>();
         for (MountEntry entry : mounts.values()) {
@@ -124,6 +169,13 @@ public final class MountTableVfs implements VirtualFileSystem {
         return Map.copyOf(snapshot);
     }
 
+    /**
+     * Finds the most specific mount point at or above the supplied path. Routing is
+     * independent of whether the relative path exists in the selected backend.
+     *
+     * @param path the path in the unified namespace
+     * @return the matching binding and backend-relative path, or empty if none matches
+     */
     public Optional<MountResolution> resolveMount(VfsPath path) {
         Objects.requireNonNull(path, "path");
         String candidate = path.asString();
@@ -164,11 +216,22 @@ public final class MountTableVfs implements VirtualFileSystem {
         return sourceId;
     }
 
+    /**
+     * Reports whether every mounted backend is read-only. An empty table is read-only.
+     *
+     * @return whether the table has no writable mounts
+     */
     @Override
     public boolean isReadOnly() {
         return mounts.values().stream().allMatch(e -> e.backend.isReadOnly());
     }
 
+    /**
+     * Checks the selected backend, then recognizes the virtual root and ancestors of mounts.
+     *
+     * @param path the path in the unified namespace
+     * @return whether the path exists as a backend entry or a synthetic directory
+     */
     @Override
     public boolean exists(VfsPath path) {
         Objects.requireNonNull(path, "path");
@@ -179,6 +242,15 @@ public final class MountTableVfs implements VirtualFileSystem {
         return isVirtualAncestorDirectory(path);
     }
 
+    /**
+     * Reads metadata from the most specific backend and remaps its path to the unified
+     * namespace. If no backend entry exists, returns metadata for a synthetic directory
+     * or a missing entry.
+     *
+     * @param path the path in the unified namespace
+     * @return metadata using the requested virtual path
+     * @throws IOException if the backend cannot read metadata
+     */
     @Override
     public VfsNodeStat stat(VfsPath path) throws IOException {
         Objects.requireNonNull(path, "path");
@@ -202,6 +274,14 @@ public final class MountTableVfs implements VirtualFileSystem {
         return VfsNodeStat.missing(path);
     }
 
+    /**
+     * Queries the selected backend for metadata with a hash. An absent backend or
+     * missing entry is resolved by {@link #stat(VfsPath)}.
+     *
+     * @param path the path in the unified namespace
+     * @return remapped metadata, including a hash when supplied by the backend
+     * @throws IOException if the backend cannot read or hash the entry
+     */
     @Override
     public VfsNodeStat statWithHash(VfsPath path) throws IOException {
         Optional<MountResolution> resolution = resolveMount(path);
@@ -212,6 +292,16 @@ public final class MountTableVfs implements VirtualFileSystem {
         return new VfsNodeStat(path, snapshot.kind(), snapshot.size(), snapshot.lastModifiedMillis(), snapshot.sha256());
     }
 
+    /**
+     * Opens the existing entry in the selected backend for reading. Close the returned
+     * stream after use.
+     *
+     * @param path the path in the unified namespace
+     * @return the backend's input stream
+     * @throws VfsException if the path is a synthetic directory without a backend entry
+     * @throws NoSuchFileException if the path has no entry or synthetic directory
+     * @throws IOException if the backend cannot open the entry
+     */
     @Override
     public InputStream openRead(VfsPath path) throws IOException {
         Objects.requireNonNull(path, "path");
@@ -225,6 +315,15 @@ public final class MountTableVfs implements VirtualFileSystem {
         throw new NoSuchFileException(path.toString());
     }
 
+    /**
+     * Combines immediate backend children with names leading to descendant mounts.
+     *
+     * @param dir the directory in the unified namespace
+     * @return an immutable, sorted list of distinct child names
+     * @throws NoSuchFileException if the path is neither the root, a backend directory,
+     *         nor an ancestor of any mount
+     * @throws IOException if the backend cannot list its children
+     */
     @Override
     public List<String> list(VfsPath dir) throws IOException {
         Objects.requireNonNull(dir, "dir");
@@ -255,6 +354,15 @@ public final class MountTableVfs implements VirtualFileSystem {
         return List.copyOf(children);
     }
 
+    /**
+     * Walks relevant backends and returns their visible paths. Entries shadowed by
+     * a more specific mount are omitted even if the more specific backend has no
+     * entry at the same path.
+     *
+     * @param prefix the subtree in the unified namespace
+     * @return an immutable, sorted list of distinct visible paths
+     * @throws IOException if a backend cannot walk its subtree
+     */
     @Override
     public List<VfsPath> walk(VfsPath prefix) throws IOException {
         Objects.requireNonNull(prefix, "prefix");
@@ -280,24 +388,48 @@ public final class MountTableVfs implements VirtualFileSystem {
         return List.copyOf(result);
     }
 
+    /**
+     * Writes bytes to the most specific writable mount.
+     * @param path the destination in the unified namespace
+     * @param content the bytes to write
+     * @throws IOException if the mount cannot accept the write
+     */
     @Override
     public void writeBytes(VfsPath path, byte[] content) throws IOException {
         MountResolution res = requireWritableMount(path);
         res.backend().writeBytes(res.relativePath(), content);
     }
 
+    /**
+     * Opens a write stream on the most specific writable mount. The caller closes it.
+     * @param path the destination in the unified namespace
+     * @return the stream supplied by the backend
+     * @throws IOException if the mount cannot open a write stream
+     */
     @Override
     public OutputStream openWrite(VfsPath path) throws IOException {
         MountResolution res = requireWritableMount(path);
         return res.backend().openWrite(res.relativePath());
     }
 
+    /**
+     * Creates directories in the selected writable backend.
+     * @param dir the directory in the unified namespace
+     * @throws IOException if the mount cannot create the directory
+     */
     @Override
     public void mkdirs(VfsPath dir) throws IOException {
         MountResolution res = requireWritableMount(dir);
         res.backend().mkdirs(res.relativePath());
     }
 
+    /**
+     * Deletes an entry from the selected writable backend. Active mount points and
+     * their ancestor directories are protected from deletion.
+     * @param path the entry to delete
+     * @return whether the backend removed an entry
+     * @throws IOException if the path is protected or the mount cannot delete it
+     */
     @Override
     public boolean delete(VfsPath path) throws IOException {
         Objects.requireNonNull(path, "path");
@@ -308,6 +440,14 @@ public final class MountTableVfs implements VirtualFileSystem {
         return res.backend().delete(res.relativePath());
     }
 
+    /**
+     * Moves an entry between writable paths, preserving active mount points and their
+     * ancestors. Within one backend the operation delegates directly; across backends
+     * it stages a copy followed by deletion in a write transaction.
+     * @param from the source path
+     * @param to the destination path
+     * @throws IOException if either path is protected or the move cannot be applied
+     */
     @Override
     public void move(VfsPath from, VfsPath to) throws IOException {
         Objects.requireNonNull(from, "from");
@@ -326,6 +466,12 @@ public final class MountTableVfs implements VirtualFileSystem {
         }
     }
 
+    /**
+     * Creates a staged transaction that validates writable mount targets before
+     * applying changes. Close the transaction when finished.
+     * @return the new staged transaction
+     * @throws IOException if the mount table is closed
+     */
     @Override
     public VfsWriteTransaction beginTransaction() throws IOException {
         if (closed) {
@@ -334,11 +480,24 @@ public final class MountTableVfs implements VirtualFileSystem {
         return new MountTableTransaction();
     }
 
+    /**
+     * Subscribes to events under a prefix in the unified namespace. Backend events
+     * are forwarded with their mount path prepended.
+     * @param prefix the virtual path prefix to watch
+     * @param listener the recipient of matching changes
+     * @return a subscription to close when watching is finished
+     */
     @Override
     public VfsSubscription watch(VfsPath prefix, VfsWatchListener listener) {
         return dispatcher.register(prefix, listener);
     }
 
+    /**
+     * Polls mounted backends and summarizes changes with their virtual paths.
+     * Watchers receive individual backend events through the existing subscriptions.
+     * @return a combined event, or empty if no changes are reported or the table is closed
+     * @throws IOException if a backend cannot poll
+     */
     @Override
     public Optional<VfsChangeEvent> pollExternalChanges() throws IOException {
         if (closed) {
@@ -362,6 +521,11 @@ public final class MountTableVfs implements VirtualFileSystem {
         ));
     }
 
+    /**
+     * Closes the mount table and releases watches. Backends marked for closure
+     * when unmounted are closed; other backends remain owned by their callers.
+     * @throws IOException if closing a backend fails
+     */
     @Override
     public void close() throws IOException {
         if (closed) {

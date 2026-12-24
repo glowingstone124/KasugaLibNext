@@ -12,8 +12,11 @@ public record LightColor(float red, float green, float blue) {
     public static final LightColor WHITE = new LightColor(1, 1, 1);
 
     /**
-     * Creates a linear-RGB tint.
+     * Creates a linear-RGB tint. Values above one are retained for high-intensity channels.
      *
+     * @param red finite, non-negative linear red component
+     * @param green finite, non-negative linear green component
+     * @param blue finite, non-negative linear blue component
      * @throws IllegalArgumentException if a component is negative or non-finite
      */
     public LightColor {

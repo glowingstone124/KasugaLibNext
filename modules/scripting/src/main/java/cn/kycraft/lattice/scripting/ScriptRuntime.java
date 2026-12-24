@@ -33,13 +33,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Per-resource-manager owner of script packages, engine threads and game-side scripting.
+ * Owns the game-facing script runtime and the package thread group for one resource manager.
  *
- * <p>Each running server or client resource manager receives its own runtime. Reloads are
- * serialized through {@code reloadTail}: the previous thread group is shut down before a new
- * package scan begins, and superseded scans never clear a newer registry. Package discovery,
- * script execution and timers stay on dedicated script threads while game callbacks are posted
- * back to the owning host.</p>
+ * <p>Reloads scan packs asynchronously after the previous group stops. Host ticks advance the game runtime and signal the active package threads; those threads run their own engines.
  */
 public class ScriptRuntime implements ScopedResourcePackListener {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -76,7 +72,9 @@ public class ScriptRuntime implements ScopedResourcePackListener {
         this.resourceManager = resourceManager;
     }
 
-    /** Stops accepting work, retires the active game runtime and shuts down its script threads. */
+    /**
+     * Retires the current game runtime, invalidates pending reloads, and requests shutdown of the active script thread group. The caller returns without waiting for script threads to terminate.
+     */
     public void close() {
         ScriptThreadGroup old;
         synchronized (this) {
@@ -116,11 +114,9 @@ public class ScriptRuntime implements ScopedResourcePackListener {
     }
 
     /**
-     * Re-scans packages and recreates the script thread group for the reloaded packs.
+     * Snapshots the manager’s current packs and schedules a package rescan after prior reload and thread-shutdown work. A newer reload supersedes an older queued scan. The five-second diagnostic timeout reports slow work while the shutdown barrier continues to protect the next scan.
      *
-     * <p>Work is serialized behind any earlier reload. A reload that has been superseded before
-     * it starts is skipped. Timeouts are observed for logging without unblocking the actual
-     * shutdown barrier, so a stuck old engine cannot overlap the next scan.</p>
+     * @param resourceManager reloaded manager supplying the ordered packs and server-supplied pack set
      */
     @Override
     public void onReloaded(ScopedResourceManager resourceManager) {

@@ -17,7 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Registers and accesses script-defined devices and train devices. */
+/**
+ * A script package's entry point for device handles, named routing graphs, device-type lookup and server operations. Device handles use a bounded reuse cache; graphs belong to this facade rather than to the saved device records.
+ */
 public final class ScriptDevices implements ReusableScriptHandle {
     private record Address(UUID id) {}
     private final ScriptGame game;

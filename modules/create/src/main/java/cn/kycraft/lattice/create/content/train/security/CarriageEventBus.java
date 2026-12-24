@@ -29,6 +29,14 @@ public final class CarriageEventBus {
      * @param <T> payload type
      */
     public record Type<T>(ResourceLocation id, Class<T> payloadClass, boolean retained) {
+        /**
+         * Creates a descriptor with an identifier, runtime payload type and replay policy.
+         *
+         * @throws NullPointerException if the identifier or payload class is null
+         * @param id event identifier
+         * @param payloadClass runtime class used to check payloads
+         * @param retained whether to retain the latest delivered value per source for replay
+         */
         public Type {
             Objects.requireNonNull(id);
             Objects.requireNonNull(payloadClass);
@@ -104,11 +112,30 @@ public final class CarriageEventBus {
     private final ArrayDeque<Replay> replays = new ArrayDeque<>();
     private boolean dispatching;
 
-    /** A short, public diagnostic value. Screens never need to serialize the underlying payload. */
+    /**
+     * A payload may implement this interface to offer concise display text without changing the object
+     * delivered to subscribers.
+     */
     public interface Readout {
+        /**
+         * Produces the diagnostic text for this value.
+         *
+         * @return short human-readable readout
+         */
         String readout();
     }
 
+    /**
+     * Describes one newly dispatched live publication. Scheduled delivery of a retained value is not a
+     * second traffic event.
+     *
+     * @param type event type identifier
+     * @param source emitting device UUID
+     * @param occurred tick supplied by the emitter
+     * @param delivered tick supplied to dispatch
+     * @param sequence sequence assigned by the source port
+     * @param payload the original published payload reference
+     */
     public record Traffic(
             ResourceLocation type,
             UUID source,
@@ -117,6 +144,13 @@ public final class CarriageEventBus {
             long sequence,
             Object payload) {}
 
+    /**
+     * Describes an attached diagnostic endpoint at the time the list was collected.
+     *
+     * @param id port's device UUID
+     * @param position current carriage-local position
+     * @param name display name supplied on attachment, empty if absent
+     */
     public record Endpoint(UUID id, BlockPos position, String name) {}
 
     private final Set<Consumer<Traffic>> taps = new LinkedHashSet<>();
@@ -124,12 +158,22 @@ public final class CarriageEventBus {
     /**
      * A diagnostic tap sees each dispatch once, even when there are zero or many subscribers.
      * Retained replays are deliveries, not new traffic. No history is held by the bus.
+     * <p>Registers a diagnostic observer. A runtime exception detaches that observer; ordinary
+     * subscriptions and retained replays are separate.
+     *
+     * @param tap callback for each live publication that reaches dispatch
+     * @return action that removes this observer
      */
     public Runnable observe(Consumer<Traffic> tap) {
         taps.add(Objects.requireNonNull(tap));
         return () -> taps.remove(tap);
     }
 
+    /**
+     * Lists current ports in attachment order with their names and local block positions.
+     *
+     * @return unmodifiable endpoint snapshot
+     */
     public List<Endpoint> endpoints() {
         return ports.values().stream()
                 .map(p -> new Endpoint(p.id, p.location.position(), p.name))
@@ -160,16 +204,26 @@ public final class CarriageEventBus {
 
     /**
      * Attaches a device and closes any previous port for the same ID on this bus.
+     * <p>Supplies an empty display name for this attachment.
      *
-     * @param location device location within this carriage
+     * @param location location on this physical carriage
      * @param id device identity
-     * @return the attached port
+     * @return the newly attached port
      * @throws IllegalArgumentException if the location belongs to another carriage
      */
     public Port attach(TrainDeviceLocation location, UUID id) {
         return attach(location, id, "");
     }
 
+    /**
+     * Attaches a named port and closes any prior port with the same ID on this bus.
+     *
+     * @param location location on this physical carriage
+     * @param id device identity
+     * @param name diagnostic name, or null for an empty name
+     * @return the newly attached port
+     * @throws IllegalArgumentException if the location belongs to another carriage
+     */
     public Port attach(TrainDeviceLocation location, UUID id, String name) {
         if (!carriageId.equals(location.carriageId()))
             throw new IllegalArgumentException("Wrong carriage");
@@ -196,15 +250,29 @@ public final class CarriageEventBus {
             this.id = Objects.requireNonNull(id);
         }
 
+        /**
+         * Returns the routing metadata most recently assigned to this attachment.
+         *
+         * @return current location, updated by {@link #relocate(TrainDeviceLocation)}
+         */
         public TrainDeviceLocation location() {
             return location;
         }
 
+        /**
+         * Returns the identity stamped on messages from this port.
+         *
+         * @return attachment's device ID within the carriage
+         */
         public UUID deviceId() {
             return id;
         }
 
-        /** @return whether this port remains attached to the bus */
+        /**
+         * Checks whether this attachment can still publish or subscribe.
+         *
+         * @return true until the port is closed or replaced by another attachment with the same ID
+         */
         public boolean active() {
             return active;
         }
@@ -222,13 +290,17 @@ public final class CarriageEventBus {
         }
 
         /**
-         * Queues an event for dispatch. Pass an immutable payload or a snapshot owned by the event.
+         * Queues a payload by reference. Pass an immutable value or a snapshot owned by the
+         * event. Each accepted publication gets the next sequence number on this port, starting
+         * at one; its occurrence tick is metadata, not a sort key.
          *
-         * @param type event type
-         * @param value non-null payload matching the event type
-         * @param occurredTick server tick at which the event originated
+         * @param type carriage event descriptor
+         * @param value non-null payload matching the descriptor's runtime class
+         * @param occurredTick original server tick to carry in the message
          * @param <T> payload type
-         * @throws IllegalStateException if this port has been disconnected
+         * @throws IllegalStateException if the port has closed
+         * @throws NullPointerException if the descriptor or value is null
+         * @throws ClassCastException if a raw call supplies a value of the wrong runtime class
          */
         public <T> void emit(Type<T> type, T value, long occurredTick) {
             if (!active) throw new IllegalStateException("Device disconnected");
@@ -282,9 +354,12 @@ public final class CarriageEventBus {
         }
 
         /**
-         * Discards queued messages, retained samples and scheduled replays from this port for one type.
+         * Removes this source's waiting publications, retained value and waiting replays for one
+         * type. Unlike {@link #invalidate()}, it does not change the source generation checked by
+         * an already-started dispatch batch.
          *
          * @param type event type to discard
+         * @throws NullPointerException if the event type is null
          */
         public void discardQueued(Type<?> type) {
             Objects.requireNonNull(type);
@@ -308,8 +383,11 @@ public final class CarriageEventBus {
     /**
      * Delivers scheduled replays and then queued events. Events emitted by callbacks are queued for
      * the next dispatch.
+     * <p>Takes a snapshot of pending work, handles retained replays before live events, and calls
+     * diagnostic taps only for live publications. Events queued by callbacks wait for the next
+     * non-recursive call.
      *
-     * @param tick server tick recorded as the receipt time
+     * @param tick receipt tick applied to these deliveries
      * @throws IllegalStateException if called recursively
      */
     public void dispatch(long tick) {
@@ -353,7 +431,11 @@ public final class CarriageEventBus {
         }
     }
 
-    /** Mechanical ownership changes transfer valid state, never pending actions or pulses. */
+    /**
+     * Drops waiting publications and waiting replays for this carriage. Ports, subscriptions
+     * and previously delivered retained values remain in place; ownership transfer uses this
+     * to discard pending actions before the next dispatch.
+     */
     public void discardPending() {
         queue.clear();
         replays.clear();

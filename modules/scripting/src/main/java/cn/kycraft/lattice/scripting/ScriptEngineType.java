@@ -113,13 +113,16 @@ public class ScriptEngineType<T extends ScriptEngine> {
     }
 
     /**
-     * Creates an engine and offers it the package registry when supported.
+     * Obtains an engine, supplies the package registry when present, then builds and installs
+     * features, initializes the engine and registers global APIs. If setup throws a
+     * {@link ScriptException} or another runtime exception, the engine is closed before
+     * the original failure is rethrown. A runtime failure from cleanup is suppressed on it.
      *
      * @param console console used for engine output and errors
-     * @param packages discovered package registry; may be null
-     * @return initialized engine instance
-     * @throws ScriptException if engine initialization fails
-     * @throws UnsupportedOperationException if the engine does not support package registries
+     * @param packages discovered package registry, or {@code null} to omit package binding
+     * @return initialized engine; the caller owns the successful instance
+     * @throws ScriptException if the engine reports a checked setup failure
+     * @throws UnsupportedOperationException if the supplied engine declines a non-null package registry
      */
     public T create(ScriptConsole console, cn.kycraft.lattice.scripting.module.PackageRegistry packages) throws ScriptException {
         return create(console, packages, false);

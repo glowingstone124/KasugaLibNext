@@ -15,35 +15,87 @@ import org.slf4j.Logger;
 
 import java.util.*;
 
-/** Local circuit on a CDS, with a train view for shared actuators and old callers. */
+/**
+ * Local circuit on a CDS, with a train view for shared actuators and old callers.
+ * <p>Obtain the train view through {@link TrainDeviceManager#circuit()} and a physical circuit
+ * through {@link CarriageDeviceManager#circuit()}. The former gathers car requests by connected
+ * group for shared actuators; a car keeps its own ports, lines and local output.
+ */
 public final class TrainCircuitSystem extends TrainDeviceSystem
         implements ITrainDeviceRegistration<TrainCircuitSystem.Capability> {
     private static final Logger LOGGER = LogUtils.getLogger();
+    /**
+     * Factory and registry key for the train's circuit system, {@code lattice:train_circuit}.
+     */
     public static final TrainDeviceSystemType<TrainCircuitSystem> TYPE =
             TrainDeviceSystemType.of(
                     ResourceLocation.fromNamespaceAndPath("lattice", "train_circuit"),
                     TrainCircuitSystem::new);
 
+    /**
+     * Selects which drive path supplies traction while the circuit's braking and protection constraints remain active.
+     */
     public enum TractionMode {
+        /**
+         * Use the circuit's resolved cab demand as the requested traction.
+         */
         LATTICE,
+        /**
+         * Let the vehicle's native drive supply traction subject to the circuit's constraints.
+         */
         NATIVE
     }
 
+    /**
+     * Selects which kind of signal a device contributes to its carriage circuit.
+     */
     public enum Role {
+        /**
+         * Publishes driver input; the selected, connected and unbypassed cab supplies the driving command.
+         */
         CAB,
+        /**
+         * Publishes protective restrictions that combine with the cab and other protection sources.
+         */
         MONITOR
     }
 
+    /**
+     * Requested handle positions and emergency level from one cab. The request retains the traction
+     * handle position even in neutral; the resolved execution command removes neutral traction.
+     *
+     * @param reverser requested driving direction
+     * @param traction traction handle position, from zero to one
+     * @param brakeI independent (carriage-local) brake demand, from zero to one
+     * @param brakeD distributed (trainline) brake demand, from zero to one
+     * @param emergency whether the cab is asserting its emergency level
+     */
     public record CabInput(
             CabCommand.Reverser reverser,
             double traction,
             double brakeI,
             double brakeD,
             boolean emergency) {
+        /**
+         * Validates the direction and all three analog handle positions.
+         *
+         * @param reverser requested driving direction
+         * @param traction traction handle position, from zero to one
+         * @param brakeI independent (carriage-local) brake demand, from zero to one
+         * @param brakeD distributed (trainline) brake demand, from zero to one
+         * @param emergency whether the cab is asserting its emergency level
+         * @throws NullPointerException if the reverser is null
+         * @throws IllegalArgumentException if any analog demand is non-finite or outside the closed interval from zero to one
+         */
         public CabInput {
             new CabCommand(reverser, traction, brakeI, brakeD);
         }
 
+        /**
+         * Creates a neutral cab request with all handles at zero.
+         *
+         * @return idle input with no emergency request
+         */
         public static CabInput idle() {
             return new CabInput(CabCommand.Reverser.NEUTRAL, 0, 0, 0, false);
         }
@@ -52,27 +104,68 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     /**
      * Automatic trips may release at a proved standstill after this source withdraws them. Faults
      * and all ordinary three-argument requests still require explicit reset.
+     * <p>A monitor can block traction, set a brake floor or assert an emergency. Only an emergency can
+     * opt into release after the connected source withdraws it at proved standstill.
+     *
+     * @param tractionBlocked whether to block traction
+     * @param minimumBrake finite distributed-brake floor from 0 to 1
+     * @param emergency whether this source asserts emergency
+     * @param releaseAtStop whether this emergency is eligible for automatic release at a proved stop
      */
     public record MonitorOutput(
             boolean tractionBlocked,
             double minimumBrake,
             boolean emergency,
             boolean releaseAtStop) {
+        /**
+         * Creates an ordinary monitor request. This overload never opts into automatic release at a stop.
+         *
+         * @param tractionBlocked whether to block traction
+         * @param minimumBrake finite brake floor from 0 to 1
+         * @param emergency whether to assert emergency
+         * @throws IllegalArgumentException if the brake floor is non-finite or outside the unit interval
+         */
         public MonitorOutput(boolean tractionBlocked, double minimumBrake, boolean emergency) {
             this(tractionBlocked, minimumBrake, emergency, false);
         }
 
+        /**
+         * Validates a monitor request; a release-at-stop request requires emergency to be asserted.
+         *
+         * @param tractionBlocked whether to block traction
+         * @param minimumBrake finite brake floor from 0 to 1
+         * @param emergency whether to assert emergency
+         * @param releaseAtStop whether to permit automatic release of this emergency at standstill
+         * @throws IllegalArgumentException if the brake floor is non-finite or outside the unit interval,
+         * or release at stop is requested without an emergency
+         */
         public MonitorOutput {
             if (releaseAtStop && !emergency) throw new IllegalArgumentException("not an emergency");
             if (!Double.isFinite(minimumBrake) || minimumBrake < 0 || minimumBrake > 1)
                 throw new IllegalArgumentException("brake");
         }
 
+        /**
+         * Creates an ordinary monitor output that requests neither traction inhibition, braking nor
+         * emergency. No release-at-stop policy is set.
+         *
+         * @return a zero brake floor with all three flags clear
+         */
         public static MonitorOutput clear() {
             return new MonitorOutput(false, 0, false);
         }
     }
 
+    /**
+     * Snapshot of one known device, including retained disconnected protection sources.
+     *
+     * @param id device identity within its carriage
+     * @param label display label recorded for the device
+     * @param role cab or monitor input role
+     * @param bypassed whether its contribution is currently bypassed
+     * @param selected whether its ID is the selected cab ID
+     * @param connected whether the circuit currently considers the device connected
+     */
     public record DeviceStatus(
             UUID id,
             String label,
@@ -81,6 +174,17 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
             boolean selected,
             boolean connected) {}
 
+    /**
+     * Resolved execution channels and their protection state. Results created by the circuit use a
+     * read-only list of contributing monitor IDs. The public record constructor stores the list supplied by its caller.
+     *
+     * @param controlled whether circuit control is engaged
+     * @param mode traction authority mode for the drive backend
+     * @param command resolved direction, traction and independent/distributed brakes
+     * @param emergency whether an emergency remains in effect
+     * @param tractionBlocked whether the circuit inhibits traction
+     * @param activeMonitors IDs of contributing protection monitors in encounter order
+     */
     public record Resolution(
             boolean controlled,
             TractionMode mode,
@@ -89,15 +193,45 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
             boolean tractionBlocked,
             List<UUID> activeMonitors) {}
 
+    /**
+     * Registration metadata for {@link #register}. The role chooses the connection type.
+     *
+     * @param label display name recorded in device status
+     * @param role cab-input or protection-monitor role
+     */
     public record Capability(String label, Role role) {}
 
+    /**
+     * Pairs a stable carriage ID with its most recently resolved local circuit state.
+     *
+     * @param carriageId stable carriage identity
+     * @param resolution cached local response, before shared actuator arbitration
+     */
     public record CarriageOutput(UUID carriageId, Resolution resolution) {}
 
+    /**
+     * Physical installation of a cab with the cab's original carriage-local block position.
+     *
+     * @param id cab device identifier
+     * @param location carriage-local installation and current known train route
+     * @param facing physical facing in the carriage coordinate system
+     */
     public record CabPlacement(
             UUID id, TrainDeviceLocation location, net.minecraft.core.Direction facing) {}
 
+    /**
+     * One local execution candidate passed to {@link #combineResolutions}.
+     *
+     * @param cabAuthority whether the carriage has a connected, selected, unbypassed cab
+     * @param resolution local command and protection levels from that carriage
+     */
     public record ArbitratedInput(boolean cabAuthority, Resolution resolution) {}
 
+    /**
+     * Creates the shared arbitration result for a consist without any controlled inputs.
+     *
+     * @return an uncontrolled native-mode result with neutral direction, zero demands, and no active monitors
+     */
     public static Resolution uncontrolledResolution() {
         return new Resolution(
                 false,
@@ -109,10 +243,18 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     }
 
     /**
-     * Combines multiple carriage/body resolutions into one shared actuator/consist resolution:
-     * suppresses traction when cab authority is ambiguous, while OR-ing {@code emergency} and
-     * {@code tractionBlocked} and taking the maximum {@code brakeD} demand across all controlled
-     * inputs.
+     * Combines controlled carriage results for a shared actuator. No controlled input yields
+     * {@link #uncontrolledResolution()}; a single controlled input is returned unchanged. With
+     * multiple inputs, emergency and traction blocks are combined, distributed brake uses the
+     * largest demand, and monitor IDs keep first occurrence. Emergency forces full trainline brake.
+     *
+     * <p>Exactly one authoritative cab supplies mode, direction, independent brake and requested
+     * traction. Multiple authorities block traction and select neutral, retaining the largest independent
+     * brake. With no authority, traction and independent brake are zero. A disagreement among the mode
+     * sources falls back to native in the zero- or multiple-authority cases.
+     *
+     * @param inputs ordered carriage candidates; uncontrolled results do not participate
+     * @return shared result without changing the supplied candidates
      */
     public static Resolution combineResolutions(List<ArbitratedInput> inputs) {
         var controlled = inputs.stream().filter(i -> i.resolution().controlled()).toList();
@@ -170,7 +312,14 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                 List.copyOf(activeMonitors));
     }
 
-    /** Only the selected, connected cab in this carriage; placement is independent of handles. */
+    /**
+     * Looks up the selected cab's physical placement on this carriage. The connection must still be
+     * active, have reported its facing, and be eligible for control.
+     *
+     * @param location carriage-local device position and current train route
+     * @return the current placement, or empty if no eligible selection has a placement
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public Optional<CabPlacement> selectedCab(TrainDeviceLocation location) {
         Context context = context(location);
         var device = context.devices.get(context.selected);
@@ -179,6 +328,14 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return Optional.ofNullable(context.placements.get(device.id));
     }
 
+    /**
+     * Lists connected cab installations with a reported facing on this carriage, including
+     * unselected or bypassed cabs.
+     *
+     * @param location carriage-local device position and current train route
+     * @return a read-only snapshot in device encounter order
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public List<CabPlacement> cabPlacements(TrainDeviceLocation location) {
         Context context = context(location);
         return context.devices.values().stream()
@@ -197,15 +354,32 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     private boolean conflict;
     private Resolution requested = uncontrolledResolution();
 
-    /** Numeric wires are always local. A train has no implicit shared circuit. */
+    /**
+     * Returns the contacts of the single local circuit, not an electrical bus shared by the whole
+     * train.
+     *
+     * @return the local analogue contact bank
+     * @throws IllegalStateException if an explicit carriage is required
+     */
     public CircuitLines lines() {
         return single().lines;
     }
 
+    /**
+     * Reads the last local demand before measured actuator feedback is applied.
+     *
+     * @return requested local resolution
+     * @throws IllegalStateException if an explicit carriage is required
+     */
     public Resolution demand() {
         return single().resolution;
     }
 
+    /**
+     * Refreshes the shared execution result from local applied-brake contacts. Reported positive mass
+     * supplies the weight, otherwise one is used. Without measured feedback the requested result is
+     * retained. This operation does nothing on a local or detached circuit.
+     */
     public void refreshActuators() {
         if (!trainView()) return;
         var cars = manager.carriages();
@@ -262,6 +436,12 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                 demand.activeMonitors());
     }
 
+    /**
+     * Creates a train view backed by the manager's addressed physical cars. Without an attached train,
+     * it instead supports stand-alone and explicitly addressed simulated contexts.
+     *
+     * @param manager train device manager, or null for detached use
+     */
     public TrainCircuitSystem(TrainDeviceManager manager) {
         super(manager);
         cds = null;
@@ -284,6 +464,14 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         rerouted();
     }
 
+    /**
+     * Creates the circuit for a carriage manager, restores its Circuit entry, and installs the
+     * corresponding save callback on its store. Use the manager's circuit accessor for the installed
+     * instance.
+     *
+     * @param cds owner of the physical store
+     * @return new carriage-local circuit
+     */
     public static TrainCircuitSystem local(CarriageDeviceManager cds) {
         return new TrainCircuitSystem(cds, cds.store().saved("Circuit"));
     }
@@ -298,6 +486,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return List.copyOf(simulated.values());
     }
 
+    /**
+     * Retires live local ownership and resets local braking and execution to uncontrolled when the
+     * route is suspended.
+     */
     public void invalidateRoute() {
         local.retireLiveOwnership();
         local.owner = null;
@@ -305,6 +497,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         local.resolution = execution = uncontrolledResolution();
     }
 
+    /**
+     * Rebinds the local context to the physical manager's current route; intended for a carriage-local
+     * circuit.
+     */
     public void rerouted() {
         local.owner = this;
         refreshRouting(local, cds.location(BlockPos.ZERO));
@@ -334,6 +530,16 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return contexts.getFirst();
     }
 
+    /**
+     * Registers a location-bound attachment using a cab or monitor capability. The returned handle
+     * owns this attachment and supersedes a previous handle for the same role and device ID.
+     *
+     * @param location carriage-local device position and current train route
+     * @param id device identifier within the carriage
+     * @param capability device role and display label
+     * @return a cab connection for {@link Role#CAB}, otherwise a monitor connection
+     * @throws IllegalArgumentException if the route is stale or the ID is already recorded with another role
+     */
     @Override
     public ITrainDeviceRegistration.Connection register(
             TrainDeviceLocation location, UUID id, Capability capability) {
@@ -344,11 +550,13 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
 
     /**
      * Connects a cab to the circuit for its carriage.
+     * <p>The train view resolves the address to the currently owned physical carriage before
+     * registering.
      *
-     * @param location cab position and current route
-     * @param id cab device identifier
-     * @param label display label for status queries
-     * @return a connection for submitting cab input and releasing the registration
+     * @param location cab position on its current route
+     * @param id cab identity
+     * @param label display label
+     * @return the current connection for this cab
      */
     public CabConnection registerCab(TrainDeviceLocation location, UUID id, String label) {
         if (trainView())
@@ -360,11 +568,13 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
 
     /**
      * Connects a protection monitor to the circuit for its carriage.
+     * <p>The train view resolves the address to the currently owned physical carriage before
+     * registering.
      *
-     * @param location monitor position and current route
-     * @param id monitor device identifier
-     * @param label display label for status queries
-     * @return a connection for publishing constraints and releasing the registration
+     * @param location monitor position on its current route
+     * @param id monitor identity
+     * @param label display label
+     * @return the current connection for this monitor
      */
     public MonitorConnection registerMonitor(TrainDeviceLocation location, UUID id, String label) {
         if (trainView())
@@ -374,19 +584,40 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return new MonitorConnection(location, id, c, c.registerMonitor(id, label));
     }
 
+    /**
+     * Registers on the sole carriage context; use the location overload for a train with more than one
+     * car. A detached compatibility registration does not require a route.
+     *
+     * @param id cab identity
+     * @param label display label
+     * @return connection for submitting cab input and releasing the registration
+     * @throws IllegalStateException if an explicit carriage location is required
+     */
     public CabConnection registerCab(UUID id, String label) {
         if (cds != null || trainView()) return registerCab(single().location, id, label);
         Context c = single();
         return new CabConnection(null, id, c, c.registerCab(id, label));
     }
 
+    /**
+     * Registers on the sole carriage context; use the location overload for a train with more than one
+     * car. A detached compatibility registration does not require a route.
+     *
+     * @param id monitor identity
+     * @param label display label
+     * @return connection for contributing constraints and releasing the registration
+     * @throws IllegalStateException if an explicit carriage location is required
+     */
     public MonitorConnection registerMonitor(UUID id, String label) {
         if (cds != null || trainView()) return registerMonitor(single().location, id, label);
         Context c = single();
         return new MonitorConnection(null, id, c, c.registerMonitor(id, label));
     }
 
-    /** A cab attachment. Keep the connection open while the cab is available on its carriage. */
+    /**
+     * Owns one cab attachment. A newer registration of the same cab or a transfer of context ownership
+     * supersedes the handle. Keep a live handle for physical placement and input publication.
+     */
     public final class CabConnection implements ITrainDeviceRegistration.Connection {
         private final TrainDeviceLocation location;
         private final UUID id;
@@ -413,23 +644,39 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                     location.position());
         }
 
+        /**
+         * Reports this cab's carriage-local position with the latest known train ID and carriage
+         * index for its context.
+         *
+         * @return the routed location, or null for a location-free registration
+         */
         public TrainDeviceLocation location() {
             return currentLocation();
         }
 
+        /**
+         * Identifies the cab across handle replacement.
+         *
+         * @return the UUID supplied at registration
+         */
         public UUID deviceId() {
             return id;
         }
 
+        /**
+         * Tests whether this handle is still the current cab owner for its registration epoch.
+         *
+         * @return true if open, still current and not retired by a route change
+         */
         public boolean active() {
             return !closed && context.cabOwners.get(id) == this && epoch == context.epoch;
         }
 
         /**
-         * Records the cab's physical facing for the active connection. Call when cab placement is
-         * established or changes so acquisition can determine its longitudinal orientation.
+         * Records or replaces the physical facing of the current location-bound cab. Replaced, closed
+         * and location-free handles leave the placement unchanged.
          *
-         * @param facing cab's facing in the carriage frame
+         * @param facing cab facing in the carriage coordinate system
          */
         public void placement(net.minecraft.core.Direction facing) {
             TrainDeviceLocation current = currentLocation();
@@ -444,14 +691,19 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         /**
          * Publishes a cab request for circuit resolution. Submit through the current connection;
          * calls through expired, closed or replaced connections are ignored.
+         * <p>An active handle updates the local cab directly, without queuing a carriage event.
          *
-         * @param input requested reverser, traction and braking settings
+         * @param input input to store for this cab
          */
         public void submit(CabInput input) {
             if (closed || context.cabOwners.get(id) != this || epoch != context.epoch) return;
             delegate.submit(Objects.requireNonNull(input));
         }
 
+        /**
+         * Releases the placement and attachment only while this handle still owns them. Closing an expired
+         * or superseded handle cannot remove its replacement.
+         */
         @Override
         public void close() {
             if (!closed && epoch == context.epoch && context.cabOwners.remove(id, this)) {
@@ -462,7 +714,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         }
     }
 
-    /** A protection monitor attachment that publishes constraints to its carriage circuit. */
+    /**
+     * Owns one monitor attachment. A newer registration for the same monitor or a transfer of its
+     * carriage context supersedes the handle. Publish protection levels through the current handle.
+     */
     public final class MonitorConnection implements ITrainDeviceRegistration.Connection {
         private final TrainDeviceLocation location;
         private final UUID id;
@@ -490,14 +745,30 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                     location.position());
         }
 
+        /**
+         * Reports this monitor's carriage-local position with the latest known train ID and carriage
+         * index for its context.
+         *
+         * @return the routed location, or null for a location-free registration
+         */
         public TrainDeviceLocation location() {
             return currentLocation();
         }
 
+        /**
+         * Tests whether this handle is still the current monitor owner for its registration epoch.
+         *
+         * @return true if open, still current and not retired by a route change
+         */
         public boolean active() {
             return !closed && context.monitorOwners.get(id) == this && epoch == context.epoch;
         }
 
+        /**
+         * Identifies the monitor across handle replacement.
+         *
+         * @return the UUID supplied at registration
+         */
         public UUID deviceId() {
             return id;
         }
@@ -505,14 +776,19 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         /**
          * Publishes the monitor's latest constraints for circuit resolution. Calls through expired,
          * closed or replaced connections are ignored.
+         * <p>An active handle updates the local monitor directly, without queuing a carriage event.
          *
-         * @param output constraints to contribute from this monitor
+         * @param output constraints to store for this monitor
          */
         public void drive(MonitorOutput output) {
             if (closed || context.monitorOwners.get(id) != this || epoch != context.epoch) return;
             delegate.drive(Objects.requireNonNull(output));
         }
 
+        /**
+         * Releases the attachment only while this handle still owns it. Closing an expired or superseded
+         * handle cannot disconnect its replacement.
+         */
         @Override
         public void close() {
             if (!closed && epoch == context.epoch && context.monitorOwners.remove(id, this)) {
@@ -522,55 +798,151 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         }
     }
 
+    /**
+     * Selects a connected cab and engages this carriage circuit. A bypassed cab can remain
+     * selected; it supplies no authority while bypassed.
+     *
+     * @param l carriage-local device position and current train route
+     * @param id registered, connected cab identifier
+     * @throws IllegalArgumentException if the route is stale or the ID is not a connected cab
+     */
     public void selectCab(TrainDeviceLocation l, UUID id) {
         context(l).selectCab(id);
     }
 
+    /**
+     * Clears the selected cab for the carriage. Its devices stay registered and an already
+     * engaged circuit retains its control state.
+     *
+     * @param l carriage-local device position and current train route
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public void releaseCab(TrainDeviceLocation l) {
         context(l).releaseCab();
     }
 
+    /**
+     * Changes whether the specified device contributes during evaluation. Bypass leaves cab selection
+     * and stored emergency latches intact; restoring participation can reapply a retained fault.
+     *
+     * @param l carriage-local device position and current train route
+     * @param id known cab or monitor identifier
+     * @param value true to bypass the device; false to include it
+     * @throws IllegalArgumentException if the route is stale or the device ID is unknown
+     */
     public void setBypassed(TrainDeviceLocation l, UUID id, boolean value) {
         context(l).setBypassed(id, value);
     }
 
+    /**
+     * Selects the traction backend and engages the carriage circuit. The selected mode is
+     * independent of cab selection and braking constraints.
+     *
+     * @param l carriage-local device position and current train route
+     * @param value requested traction mode
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     * @throws NullPointerException if the mode is null
+     */
     public void setTractionMode(TrainDeviceLocation l, TractionMode value) {
         context(l).setTractionMode(value);
     }
 
+    /**
+     * Selects the registered profile that contributes additional constraints on the next
+     * evaluation of this carriage.
+     *
+     * @param l carriage-local device position and current train route
+     * @param id identifier registered with {@link TrainCircuitProfiles}
+     * @throws IllegalArgumentException if the route is stale or the profile ID is not registered
+     */
     public void selectProfile(TrainDeviceLocation l, ResourceLocation id) {
         context(l).selectProfile(id);
     }
 
+    /**
+     * Reads the selected protection profile for the specified carriage.
+     *
+     * @param l carriage-local device position and current train route
+     * @return the carriage profile identifier, initially {@link TrainCircuitProfiles#BASIC}
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public ResourceLocation profileId(TrainDeviceLocation l) {
         return context(l).profileId();
     }
 
+    /**
+     * Reads the configured traction path for one carriage.
+     *
+     * @param l carriage-local device position and current train route
+     * @return local traction mode, initially {@link TractionMode#LATTICE}
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public TractionMode tractionMode(TrainDeviceLocation l) {
         return context(l).tractionMode();
     }
 
+    /**
+     * Attempts a local manual latch reset at proved standstill with zero selected-cab traction.
+     * Connected devices must withdraw their emergency; eligible automatic trips have a separate
+     * release-at-stop path.
+     *
+     * @param l address of the circuit to reset
+     */
     public void resetEmergency(TrainDeviceLocation l) {
         context(l).resetEmergency();
     }
 
+    /**
+     * Lists the current and retained device records for the carriage.
+     *
+     * @param l carriage-local device position and current train route
+     * @return a read-only status snapshot in device encounter order
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public List<DeviceStatus> devices(TrainDeviceLocation l) {
         return context(l).devices();
     }
 
+    /**
+     * Reads this car's local resolution, including applied-brake feedback if that line is driven.
+     *
+     * @param l address of the physical circuit
+     * @return latest local output, not the train-wide actuator summary
+     */
     public Resolution resolution(TrainDeviceLocation l) {
         return context(l).resolution();
     }
 
+    /**
+     * Checks live cab eligibility, independently of the most recent execution snapshot.
+     *
+     * @param l carriage-local device position and current train route
+     * @return true if the selected device is a connected cab that is not bypassed
+     * @throws IllegalArgumentException if an attached train no longer owns the specified route
+     */
     public boolean hasCabAuthority(TrainDeviceLocation l) {
         return context(l).hasActiveSelectedCab();
     }
 
-    /** A consist summary must never be re-applied to individual physical bodies. */
+    /**
+     * A consist summary must never be re-applied to individual physical bodies.
+     * <p>Returns the addressed circuit's local output, including any applied-brake feedback; it never
+     * substitutes the consist-wide command.
+     *
+     * @param l address of the receiving carriage
+     * @return local execution resolution
+     */
     public Resolution effectiveResolution(TrainDeviceLocation l) {
         return context(l).resolution();
     }
 
+    /**
+     * Looks up a current carriage's output by stable ID. A missing carriage yields an uncontrolled
+     * resolution, not shared brake demand.
+     *
+     * @param id physical carriage identifier
+     * @return the carriage's local resolution or the uncontrolled result
+     */
     public Resolution output(UUID id) {
         if (trainView()) {
             var car = manager.findCarriage(id);
@@ -580,42 +952,107 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return c == null ? uncontrolledResolution() : c.resolution();
     }
 
+    /**
+     * Reads the brake magnitude from the addressed car's own output; an unknown carriage has no brake
+     * demand.
+     *
+     * @param carriageId physical carriage identifier
+     * @return brake magnitude of the local execution command
+     */
     public double carriageBrake(UUID carriageId) {
         return output(carriageId).command().brake();
     }
 
+    /**
+     * Selects a connected cab in the sole circuit and engages that circuit.
+     *
+     * @param id registered, connected cab identifier
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     * @throws IllegalArgumentException if the ID is not a connected cab
+     */
     public void selectCab(UUID id) {
         single().selectCab(id);
     }
 
+    /**
+     * Clears the sole circuit's selection while keeping its registrations and engagement state.
+     *
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     */
     public void releaseCab() {
         single().releaseCab();
     }
 
+    /**
+     * Enables or bypasses a known device in the sole circuit while retaining its stored latches.
+     *
+     * @param id known cab or monitor identifier
+     * @param value true to bypass; false to include
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     * @throws IllegalArgumentException if the device ID is unknown
+     */
     public void setBypassed(UUID id, boolean value) {
         single().setBypassed(id, value);
     }
 
+    /**
+     * Selects the drive path for the sole circuit and engages it.
+     *
+     * @param value requested traction mode
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     * @throws NullPointerException if the mode is null
+     */
     public void setTractionMode(TractionMode value) {
         single().setTractionMode(value);
     }
 
+    /**
+     * Selects the protection profile for the next evaluation of the sole circuit.
+     *
+     * @param id registered profile identifier
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     * @throws IllegalArgumentException if the profile ID is unknown
+     */
     public void selectProfile(ResourceLocation id) {
         single().selectProfile(id);
     }
 
+    /**
+     * Reads the selected protection profile of the sole circuit.
+     *
+     * @return the configured profile identifier
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     */
     public ResourceLocation profileId() {
         return single().profileId();
     }
 
+    /**
+     * Reads the traction backend selected in the sole circuit.
+     *
+     * @return the configured local traction mode
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     */
     public TractionMode tractionMode() {
         return single().tractionMode();
     }
 
+    /**
+     * Attempts the stopped, zero-traction latch reset for the sole circuit using the same
+     * conditions as {@link #resetEmergency(TrainDeviceLocation)}.
+     *
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     */
     public void resetEmergency() {
         single().resetEmergency();
     }
 
+    /**
+     * Lists known devices of the sole circuit, including retained disconnected faults.
+     *
+     * @return a read-only status snapshot in device encounter order
+     * @throws IllegalStateException if the system requires an explicit carriage location
+     */
     public List<DeviceStatus> devices() {
         return single().devices();
     }
@@ -629,32 +1066,70 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                                 .isLoconauticsShadow(manager.getTrain()));
     }
 
+    /**
+     * Offers a fallback speed to the available carriage contexts. External native carriers and
+     * Loconautics shadows supply their own measurement, so the train field is not accepted as proof of
+     * speed there.
+     *
+     * @param speed train speed in blocks per tick
+     */
     public void observeSpeed(double speed) {
         double actual = nativeSpeedRequired() ? Double.NaN : speed;
         if (cds == null && !trainView()) local.observeSpeed(actual);
         for (var c : contexts()) c.observeSpeed(actual);
     }
 
+    /**
+     * Offers a fallback speed to the addressed local circuit. A finite reading on its speed contact
+     * takes precedence when standstill is checked.
+     *
+     * @param l address of the physical circuit
+     * @param speed fallback speed in blocks per tick
+     */
     public void observeSpeed(TrainDeviceLocation l, double speed) {
         context(l).observeSpeed(speed);
     }
 
+    /**
+     * Lists instantiated carriage contexts and their latest local results, not a duplicated shared
+     * actuator command.
+     *
+     * @return unmodifiable list of local results in current context order
+     */
     public List<CarriageOutput> outputs() {
         return contexts().stream()
                 .map(c -> new CarriageOutput(c.location.carriageId(), c.resolution()))
                 .toList();
     }
 
+    /**
+     * Reports conflicts recorded by the last resolve pass. On a train these mean multiple eligible
+     * cabs in a connected control group, not merely cabs on disconnected groups.
+     *
+     * @return whether the most recent pass found a local group conflict
+     */
     public boolean sharedExecutionConflict() {
         return conflict;
     }
 
+    /**
+     * Tests whether a local automatic trip requires the traction handle to return to zero. A train
+     * view reports whether any of its indexed cars requires that reset.
+     *
+     * @return whether a traction reset is outstanding
+     */
     public boolean tractionResetRequired() {
         if (cds != null) return local.tractionResetRequired;
         if (!trainView() && simulated.isEmpty()) return local.tractionResetRequired;
         return contexts().stream().anyMatch(c -> c.tractionResetRequired);
     }
 
+    /**
+     * Reads the last shared execution result on a train view or the car's own result on a physical
+     * circuit.
+     *
+     * @return current execution resolution
+     */
     public Resolution resolution() {
         return cds == null ? execution : local.resolution();
     }
@@ -680,6 +1155,11 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     /**
      * Gather all local requests before resolving any receiver. Only the shared actuator uses the
      * summary.
+     * <p>On a train, adjacent cars form groups through the installed control connections. One group
+     * can share a master; ambiguous masters suppress traction. The shared actuator result is refreshed
+     * from local feedback without copying it to individual carriages.
+     *
+     * @return shared execution on the train view, or the local resolution on a carriage circuit
      */
     public Resolution resolve() {
         if (cds != null) {
@@ -742,6 +1222,12 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         }
     }
 
+    /**
+     * Writes available carriage contexts by stable ID. An unaddressed stand-alone context uses the
+     * flat representation; train saves normally persist physical circuits in their carriage stores.
+     *
+     * @param tag target circuit payload
+     */
     @Override
     protected void writeData(CompoundTag tag) {
         ListTag list = new ListTag();
@@ -755,6 +1241,14 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         if (list.isEmpty() && simulated != null) local.writeData(tag);
     }
 
+    /**
+     * Restores matching physical cars by ID or rebuilds detached simulation contexts. The train view
+     * does not retain unknown car IDs as live circuits. Existing local registrations are retired
+     * before restoration.
+     *
+     * @param tag saved circuit payload
+     * @param version stored circuit schema version
+     */
     @Override
     protected void readData(CompoundTag tag, int version) {
         for (var c : contexts()) c.retireLiveOwnership();

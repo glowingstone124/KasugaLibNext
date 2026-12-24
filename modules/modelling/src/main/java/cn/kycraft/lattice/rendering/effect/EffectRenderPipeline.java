@@ -228,10 +228,35 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
         return current == null ? "-" : current.effect.getClass().getSimpleName();
     }
 
+    /**
+     * Returns the ID under which the world pass is registered.
+     *
+     * @return descriptor ID
+     */
     @Override public ResourceLocation id() { return id; }
+    /**
+     * Returns the owner supplied at registration.
+     *
+     * @return registering owner ID
+     */
     @Override public ResourceLocation owner() { return owner; }
+    /**
+     * Checks both this handle's closure state and the underlying world registration.
+     *
+     * @return true while the pipeline is open and its world registration remains active
+     */
     @Override public boolean isActive() { return !closed.get() && registration.isActive(); }
+    /**
+     * Returns the configuration used to register the pass.
+     *
+     * @return registered descriptor
+     */
     @Override public RenderPipelineDescriptor descriptor() { return descriptor; }
+    /**
+     * Returns the compiled pipeline from the underlying world registration.
+     *
+     * @return compiled draw configuration
+     */
     @Override public CompiledRenderPipeline compiledPipeline() { return registration.compiledPipeline(); }
 
     /**
@@ -252,6 +277,9 @@ public final class EffectRenderPipeline<T extends RenderEffect> implements Pipel
         lastRenderNanos = 0;
     }
 
+    /**
+     * Unregisters the world pass and client tick handler, invalidates its effect handles, and discards queued spawns and clear requests. Repeated calls leave the registration closed.
+     */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;

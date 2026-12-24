@@ -45,13 +45,24 @@ public final class WorldLights {
 
     static final List<ShadowProvider> SHADOW_PROVIDERS = new CopyOnWriteArrayList<>();
 
-    /** Register a moving-structure adapter. Close the returned handle to detach it. */
+    /**
+     * Adds a source of posed moving-block geometry for spotlight shadows. Providers are consulted
+     * in registration order during collection; registering the same provider twice adds two entries.
+     *
+     * @param provider callback that submits intersecting posed meshes for the current view
+     * @return a handle whose close removes the first equal provider from the shared list
+     * @throws NullPointerException if {@code provider} is null
+     */
     public static AutoCloseable registerShadowProvider(ShadowProvider provider) {
         SHADOW_PROVIDERS.add(java.util.Objects.requireNonNull(provider));
         return () -> SHADOW_PROVIDERS.remove(provider);
     }
 
-    /** Borrowed world-view capture, or null outside active world draws. Never retain across frames. */
+    /**
+     * Borrows the geometry batch receiving models for the current shadow capture.
+     *
+     * @return the current capture's batch for immediate use, or null while no capture is active
+     */
     public static ModelShadowBatch shadowBatch() {
         return renderer == null ? null : renderer.shadows.capture();
     }
@@ -147,7 +158,7 @@ public final class WorldLights {
      */
     public static int visibleCount() { return pipeline == null ? 0 : pipeline.lastVisibleCount(); }
     /**
-     * Clears all active effects in the world-light pipeline; does nothing before initialization.
+     * Queues removal of the current pipeline's lights for its next tick or accepted render pass.
      */
     public static void clear() { if (pipeline != null) pipeline.clear(); }
 

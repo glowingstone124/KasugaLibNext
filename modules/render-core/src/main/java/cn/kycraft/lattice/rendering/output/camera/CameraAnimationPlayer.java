@@ -124,20 +124,28 @@ public final class CameraAnimationPlayer {
     public void setSpeed(float speed) { checkAccess.run(); playback.setSpeed(speed); }
     /**
      * Returns whether playback is marked active and playing on its effective clock.
+     *
+     * @return whether the current binding is marked as playing on its effective clock
      */
     public boolean isPlaying() { checkAccess.run(); return playback.isPlaying(); }
     /**
      * Returns elapsed clock seconds, not the wrapped sample position of a looping clip.
      * A followed clock with no snapshot reports zero; stopping standalone playback can retain the last elapsed value.
+     *
+     * @return elapsed clock time in seconds
      */
     public double currentTime() { checkAccess.run(); return playback.currentTime(); }
     /**
      * Returns the bound camera clip, or {@code null} when no clip is bound.
+     *
+     * @return the active clip binding, or {@code null} if unbound
      */
     public CameraAnimationClip currentClip() { checkAccess.run(); return playback.currentData(); }
     /**
      * Returns the external clock when following, the owned clock for standalone playback,
      * or {@code null} when inactive. Use this player to advance its owned clock.
+     *
+     * @return the playback timeline currently exposed by this binding, or {@code null} when inactive
      */
     public AnimationTimeline timeline() { checkAccess.run(); return playback.timeline(); }
 

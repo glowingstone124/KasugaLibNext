@@ -63,7 +63,32 @@ public record LightSource(Type type, double x, double y, double z, float range,
         SPOT
     }
 
-    /** Creates a light with the standard cone profile and a constant medium in all weather. */
+    /**
+     * Creates a light with the standard beam shape and uses the same medium density at every rain strength.
+     *
+     * @param type emitter shape: point, area, volumetric or spot
+     * @param x finite X coordinate in blocks in the containing frame
+     * @param y finite Y coordinate in blocks in the containing frame
+     * @param z finite Z coordinate in blocks in the containing frame
+     * @param range finite, positive influence radius in blocks
+     * @param color linear RGB tint
+     * @param intensity finite, non-negative relative emission strength
+     * @param width finite, positive width in blocks, used as the emitting rectangle width for an area light
+     * @param height finite, positive height in blocks, used as the emitting rectangle height for an area light
+     * @param yaw finite yaw in degrees about the vertical axis
+     * @param pitch finite pitch in degrees, with positive pitch pointing downward
+     * @param twoSided whether both faces of an area light emit
+     * @param density finite, non-negative clear-weather scattering and extinction per block
+     * @param anisotropy scattering anisotropy from -0.9 through 0.9
+     * @param innerAngle inner spot half-angle in degrees, from zero through {@code outerAngle}
+     * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
+     * @param baseRadius finite, non-negative spot aperture radius in blocks; zero places the cone apex at the emitter
+     * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
+     * @param surfaceLighting whether a spot or volumetric light also illuminates surfaces
+     * @param shadows whether a spotlight requests shadow occlusion
+     * @throws NullPointerException if {@code type} or {@code color} is null
+     * @throws IllegalArgumentException if numeric settings are invalid, or the mask does not match the shape
+     */
     public LightSource(Type type, double x, double y, double z, float range, LightColor color,
                        float intensity, float width, float height, float yaw, float pitch,
                        boolean twoSided, float density, float anisotropy, float innerAngle, float outerAngle,
@@ -72,7 +97,30 @@ public record LightSource(Type type, double x, double y, double z, float range,
                 density, anisotropy, innerAngle, outerAngle, baseRadius, mask, surfaceLighting, shadows, false, density);
     }
 
-    /** Creates a shaped light with explicit shadow control; the aperture starts at a point apex and surfaces stay lit. */
+    /**
+     * Creates a light with explicit shadow selection, a point aperture and surface illumination enabled.
+     *
+     * @param type emitter shape: point, area, volumetric or spot
+     * @param x finite X coordinate in blocks in the containing frame
+     * @param y finite Y coordinate in blocks in the containing frame
+     * @param z finite Z coordinate in blocks in the containing frame
+     * @param range finite, positive influence radius in blocks
+     * @param color linear RGB tint
+     * @param intensity finite, non-negative relative emission strength
+     * @param width finite, positive width in blocks, used as the emitting rectangle width for an area light
+     * @param height finite, positive height in blocks, used as the emitting rectangle height for an area light
+     * @param yaw finite yaw in degrees about the vertical axis
+     * @param pitch finite pitch in degrees, with positive pitch pointing downward
+     * @param twoSided whether both faces of an area light emit
+     * @param density finite, non-negative clear-weather scattering and extinction per block
+     * @param anisotropy scattering anisotropy from -0.9 through 0.9
+     * @param innerAngle inner spot half-angle in degrees, from zero through {@code outerAngle}
+     * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
+     * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
+     * @param shadows whether a spotlight requests shadow occlusion
+     * @throws NullPointerException if {@code type} or {@code color} is null
+     * @throws IllegalArgumentException if numeric settings are invalid, or the mask does not match the shape
+     */
     public LightSource(Type type, double x, double y, double z, float range, LightColor color,
                        float intensity, float width, float height, float yaw, float pitch,
                        boolean twoSided, float density, float anisotropy, float innerAngle, float outerAngle,
@@ -81,7 +129,30 @@ public record LightSource(Type type, double x, double y, double z, float range,
                 density, anisotropy, innerAngle, outerAngle, 0, mask, true, shadows);
     }
 
-    /** Creates a shaped light with terrain and model shadows enabled for spotlights. */
+    /**
+     * Creates a shaped light with terrain and model shadows enabled for spotlights.
+     * The aperture starts at a point, and spots and volumes can illuminate surfaces.
+     *
+     * @param type emitter shape: point, area, volumetric or spot
+     * @param x finite X coordinate in blocks in the containing frame
+     * @param y finite Y coordinate in blocks in the containing frame
+     * @param z finite Z coordinate in blocks in the containing frame
+     * @param range finite, positive influence radius in blocks
+     * @param color linear RGB tint
+     * @param intensity finite, non-negative relative emission strength
+     * @param width finite, positive width in blocks, used as the emitting rectangle width for an area light
+     * @param height finite, positive height in blocks, used as the emitting rectangle height for an area light
+     * @param yaw finite yaw in degrees about the vertical axis
+     * @param pitch finite pitch in degrees, with positive pitch pointing downward
+     * @param twoSided whether both faces of an area light emit
+     * @param density finite, non-negative clear-weather scattering and extinction per block
+     * @param anisotropy scattering anisotropy from -0.9 through 0.9
+     * @param innerAngle inner spot half-angle in degrees, from zero through {@code outerAngle}
+     * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
+     * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
+     * @throws NullPointerException if {@code type} or {@code color} is null
+     * @throws IllegalArgumentException if numeric settings are invalid, or the mask does not match the shape
+     */
     public LightSource(Type type, double x, double y, double z, float range, LightColor color,
                        float intensity, float width, float height, float yaw, float pitch,
                        boolean twoSided, float density, float anisotropy, float innerAngle, float outerAngle,
@@ -90,7 +161,26 @@ public record LightSource(Type type, double x, double y, double z, float range,
                 density, anisotropy, innerAngle, outerAngle, 0, mask, true, type == Type.SPOT);
     }
 
-    /** Creates an unmasked light with the default spot half-angles of 15 and 25 degrees. */
+    /**
+     * Creates an unmasked source with 15° inner and 25° outer spot half-angles. Spots request shadows by default.
+     *
+     * @param type emitter shape: point, area, volumetric or spot
+     * @param x finite X coordinate in blocks in the containing frame
+     * @param y finite Y coordinate in blocks in the containing frame
+     * @param z finite Z coordinate in blocks in the containing frame
+     * @param range finite, positive influence radius in blocks
+     * @param color linear RGB tint
+     * @param intensity finite, non-negative relative emission strength
+     * @param width finite, positive width in blocks, used as the emitting rectangle width for an area light
+     * @param height finite, positive height in blocks, used as the emitting rectangle height for an area light
+     * @param yaw finite yaw in degrees about the vertical axis
+     * @param pitch finite pitch in degrees, with positive pitch pointing downward
+     * @param twoSided whether both faces of an area light emit
+     * @param density finite, non-negative clear-weather scattering and extinction per block
+     * @param anisotropy scattering anisotropy from -0.9 through 0.9
+     * @throws NullPointerException if {@code type} or {@code color} is null
+     * @throws IllegalArgumentException if numeric settings are invalid
+     */
     public LightSource(Type type, double x, double y, double z, float range, LightColor color,
                        float intensity, float width, float height, float yaw, float pitch,
                        boolean twoSided, float density, float anisotropy) {
@@ -99,9 +189,34 @@ public record LightSource(Type type, double x, double y, double z, float range,
     }
 
     /**
-     * Validates the immutable light settings.
+     * Creates an immutable source in its containing frame. Range, width and height must be
+     * positive for every shape, even when the renderer uses rectangle dimensions only for an area light.
      *
-     * @throws IllegalArgumentException if a position or setting is non-finite or outside its allowed range
+     * @param type emitter shape: point, area, volumetric or spot
+     * @param x finite X coordinate in blocks in the containing frame
+     * @param y finite Y coordinate in blocks in the containing frame
+     * @param z finite Z coordinate in blocks in the containing frame
+     * @param range finite, positive influence radius in blocks
+     * @param color linear RGB tint
+     * @param intensity finite, non-negative relative emission strength
+     * @param width finite, positive width in blocks, used as the emitting rectangle width for an area light
+     * @param height finite, positive height in blocks, used as the emitting rectangle height for an area light
+     * @param yaw finite yaw in degrees about the vertical axis
+     * @param pitch finite pitch in degrees, with positive pitch pointing downward
+     * @param twoSided whether both faces of an area light emit
+     * @param density finite, non-negative clear-weather scattering and extinction per block
+     * @param anisotropy scattering anisotropy from -0.9 through 0.9
+     * @param innerAngle inner spot half-angle in degrees, from zero through {@code outerAngle}
+     * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
+     * @param baseRadius finite, non-negative spot aperture radius in blocks; zero places the cone apex at the emitter
+     * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
+     * @param surfaceLighting whether a spot or volumetric light also illuminates surfaces
+     * @param shadows whether a spotlight requests shadow occlusion
+     * @param gaussianBeam whether a spot uses the soft radial beam profile; other shapes use false
+     * @param rainDensity finite, non-negative scattering and extinction per block at full rain strength
+     * @throws NullPointerException if {@code type} or {@code color} is null
+     * @throws IllegalArgumentException if numeric settings are invalid, a mask does not match the shape,
+     *         or the Gaussian beam profile is requested for a shape other than a spot
      */
     public LightSource {
         Objects.requireNonNull(type, "type");
@@ -183,7 +298,9 @@ public record LightSource(Type type, double x, double y, double z, float range,
     }
 
     /**
-     * Copies all settings into a mutable builder.
+     * Copies the current settings into a mutable builder. When full-rain and clear-weather
+     * densities are equal, the copied builder lets full-rain density follow subsequent
+     * changes to the clear-weather density. Distinct endpoint densities are preserved separately.
      *
      * @return a builder initialized from this source
      */
@@ -196,7 +313,12 @@ public record LightSource(Type type, double x, double y, double z, float range,
         return builder;
     }
 
-    /** @return whether this source can scatter at any rain strength */
+    /**
+     * Checks the shape and both endpoint densities for participation in volumetric scattering.
+     * This classification is independent of intensity and surface illumination.
+     *
+     * @return true for a spot or volumetric source whose clear-weather or full-rain density is positive
+     */
     public boolean hasVolume() {
         return (type == Type.VOLUMETRIC || type == Type.SPOT) && (density > 0 || rainDensity > 0);
     }

@@ -4,38 +4,49 @@ import com.mojang.serialization.Codec;
 import java.util.Map;
 
 /**
- * Easing function: maps normalized time {@code t ∈ [0,1]} to an eased progress value.
+ * Maps a normalized time fraction to interpolation progress between two keyframes.
+ * Linear, quadratic, cubic and sinusoidal curves stay inside the segment for normalized inputs;
+ * back and elastic curves can pass its endpoints. The bounce curve instead rises
+ * to the endpoint and dips toward the start with successively smaller rebounds.
  *
- * <p>Business meaning: decides how an animated value unfolds over time between two keyframes —
- * constant speed, ease-in/out, or overshooting bounce. The sampler calls
- * {@code value = lerp(a, b, easing.apply(t))} each frame; the easing shapes the time axis, and
- * {@code lerp} only performs the final linear interpolation.
- *
- * <p>Contract: input {@code t} is expected to lie in {@code [0,1]} (caller's responsibility);
- * the output stays within {@code [0,1]} for linear/quad/cubic/sine, while {@code back},
- * {@code elastic} and {@code bounce} may overshoot (outside {@code [0,1]}) before returning to
- * the endpoints.
- *
- * <p>Design: a uniform {@link #apply(float)} contract plus parameterized static factories.
- * No-arg easings return shared singletons (zero allocation); parameterized easings
- * (overshoot / amplitude / period / bounce count) bind their parameters at construction, so the
- * sampler never has to know per-function differences.
+ * <p>The fixed linear, quadratic, cubic and sinusoidal factories return shared instances.
+ * The named codec recognizes registry instances by identity; use {@link #byName(String)}
+ * when a particular wire name must survive encoding.
  */
 @FunctionalInterface
 public interface Easing {
 
+    /**
+     * Maps the caller's normalized position within a segment to the progress used by interpolation.
+     *
+     * @param t input fraction of the segment, normally from zero to one
+     * @return eased progress, which may overshoot the endpoints for some curves
+     */
     float apply(float t);
 
     //region standard easings (no parameters, shared singletons)
 
+    /**
+     * Leaves progress unchanged.
+     *
+     * @return the shared linear curve
+     */
     static Easing linear() {
         return LINEAR;
     }
 
     /**
-     * Quintic segment joining 0 to 1 with prescribed normalized endpoint velocity/acceleration.
-     * Multiply physical derivatives by segment duration (or its square) and divide by value delta.
-     * Shared knot derivatives give continuous velocity and acceleration across adjacent segments.
+     * Builds the quintic from zero to one with prescribed endpoint slopes and accelerations.
+     * Convert physical velocity to normalized slope by multiplying by segment duration and
+     * dividing by value delta; acceleration uses duration squared. Match physical boundary
+     * derivatives across segments to preserve continuity.
+     *
+     * @param startVelocity first derivative at normalized time zero
+     * @param endVelocity first derivative at normalized time one
+     * @param startAcceleration second derivative at normalized time zero
+     * @param endAcceleration second derivative at normalized time one
+     * @return a curve satisfying those endpoint conditions
+     * @throws IllegalArgumentException if any derivative is non-finite
      */
     static Easing quinticHermite(double startVelocity, double endVelocity,
                                  double startAcceleration, double endAcceleration) {
@@ -52,38 +63,83 @@ public interface Easing {
         return t -> (float) (t * (a1 + t * (a2 + t * (a3 + t * (a4 + t * a5)))));
     }
 
+    /**
+     * Accelerates from rest along the quadratic curve {@code t * t}.
+     *
+     * @return the shared quadratic ease-in
+     */
     static Easing easeInQuad() {
         return EASE_IN_QUAD;
     }
 
+    /**
+     * Starts quickly and decelerates to rest, returning {@code 1 - (1 - t)²}.
+     *
+     * @return the shared quadratic ease-out
+     */
     static Easing easeOutQuad() {
         return EASE_OUT_QUAD;
     }
 
+    /**
+     * Accelerates for the first half, then decelerates by the mirrored quadratic curve.
+     *
+     * @return the shared symmetric quadratic ease
+     */
     static Easing easeInOutQuad() {
         return EASE_IN_OUT_QUAD;
     }
 
+    /**
+     * Starts with zero slope and acceleration, then grows as {@code t³}.
+     *
+     * @return the shared cubic ease-in
+     */
     static Easing easeInCubic() {
         return EASE_IN_CUBIC;
     }
 
+    /**
+     * Slows toward the endpoint with cubic remaining distance, {@code (1 - t)³}.
+     *
+     * @return the shared cubic ease-out
+     */
     static Easing easeOutCubic() {
         return EASE_OUT_CUBIC;
     }
 
+    /**
+     * Joins cubic acceleration and deceleration at the middle of the segment.
+     *
+     * @return the shared symmetric cubic ease
+     */
     static Easing easeInOutCubic() {
         return EASE_IN_OUT_CUBIC;
     }
 
+    /**
+     * Starts at rest and accelerates along a quarter cosine.
+     *
+     * @return the shared sinusoidal ease-in
+     */
     static Easing easeInSine() {
         return EASE_IN_SINE;
     }
 
+    /**
+     * Slows to a stop along a rising quarter sine.
+     *
+     * @return the shared sinusoidal ease-out
+     */
     static Easing easeOutSine() {
         return EASE_OUT_SINE;
     }
 
+    /**
+     * Uses half a cosine wave to move smoothly between two resting endpoints.
+     *
+     * @return the shared symmetric sinusoidal ease
+     */
     static Easing easeInOutSine() {
         return EASE_IN_OUT_SINE;
     }
@@ -92,47 +148,95 @@ public interface Easing {
 
     //region parameterized easings
 
-    /** easeInOutBack with the default overshoot of 1.70158. */
+    /**
+     * Uses {@link #DEFAULT_BACK_OVERSHOOT} for a symmetric backward anticipation and overshoot.
+     *
+     * @return the default back curve
+     */
     static Easing back() {
         return easeInOutBack(DEFAULT_BACK_OVERSHOOT);
     }
 
-    /** easeInOutBack; {@code overshoot} controls how far past the endpoint the curve travels. */
+    /**
+     * Uses the symmetric back curve with the supplied coefficient; equivalent to {@link #easeInOutBack(float)}.
+     *
+     * @param overshoot coefficient controlling the backtracking and overshoot
+     * @return the configured back curve
+     */
     static Easing back(float overshoot) {
         return easeInOutBack(overshoot);
     }
 
+    /**
+     * Accelerates away from the starting value and decelerates beyond the end before settling.
+     * A zero coefficient gives a cubic ease-in/out without the excursion.
+     *
+     * @param overshoot coefficient for the excursion around the endpoints
+     * @return the symmetric back curve for this coefficient
+     */
     static Easing easeInOutBack(float overshoot) {
         return t -> backFn(t, overshoot);
     }
 
-    /** easeInOutElastic with the default amplitude of 1 and period of 0.3. */
+    /**
+     * Uses the default spring amplitude and period for a symmetric oscillation around the endpoints.
+     *
+     * @return the default elastic curve
+     */
     static Easing elastic() {
         return easeInOutElastic(DEFAULT_ELASTIC_AMPLITUDE, DEFAULT_ELASTIC_PERIOD);
     }
 
     /**
-     * easeInOutElastic; {@code amplitude} controls the oscillation amplitude (values below 1 are
-     * treated as 1), and {@code period} is the oscillation period — smaller values oscillate denser.
+     * Configures the oscillation used by {@link #easeInOutElastic(float, float)}.
+     *
+     * @param amplitude oscillation amplitude; values below one use one
+     * @param period oscillation period in normalized time; nonpositive values use the default
+     * @return the configured elastic curve
      */
     static Easing elastic(float amplitude, float period) {
         return easeInOutElastic(amplitude, period);
     }
 
+    /**
+     * Oscillates around the endpoints with an exponential envelope. At or before time zero
+     * it returns zero; at or after time one it returns one.
+     *
+     * @param amplitude oscillation amplitude, with one as its lower bound
+     * @param period oscillation period in normalized time; nonpositive values use {@link #DEFAULT_ELASTIC_PERIOD}
+     * @return the symmetric elastic curve
+     */
     static Easing easeInOutElastic(float amplitude, float period) {
         return t -> elasticFn(t, amplitude, period);
     }
 
-    /** easeOutBounce with the default of 4 bounces. */
+    /**
+     * Uses four segments: the initial rise, then three progressively shallower dips.
+     *
+     * @return the default bounce curve
+     */
     static Easing bounce() {
         return easeOutBounce(DEFAULT_BOUNCE_COUNT);
     }
 
-    /** easeOutBounce; {@code bounces} is the bounce count (&ge;1) — more bounces oscillate denser. */
+    /**
+     * Configures the same segmented rebound as {@link #easeOutBounce(float)}.
+     *
+     * @param bounces requested number of segments, rounded to an integer with a minimum of one
+     * @return the configured bounce curve
+     */
     static Easing bounce(float bounces) {
         return easeOutBounce(bounces);
     }
 
+    /**
+     * Rises quadratically to one, then follows successively shallower parabolic dips.
+     * With one segment it is a single quadratic rise. Times at or below zero give zero;
+     * times at or above one give one.
+     *
+     * @param bounces number of equal-duration segments, rounded with {@link Math#round(float)} and bounded below by one
+     * @return the segmented bounce curve
+     */
     static Easing easeOutBounce(float bounces) {
         return t -> bounceFn(t, Math.max(1, Math.round(bounces)));
     }
@@ -141,20 +245,62 @@ public interface Easing {
 
     //region constants and implementations
 
+    /**
+     * Back-curve coefficient used by {@link #back()}.
+     */
     float DEFAULT_BACK_OVERSHOOT = 1.70158f;
+    /**
+     * Amplitude used by {@link #elastic()}.
+     */
     float DEFAULT_ELASTIC_AMPLITUDE = 1f;
+    /**
+     * Default normalized oscillation period, also used when a nonpositive period is supplied.
+     */
     float DEFAULT_ELASTIC_PERIOD = 0.3f;
+    /**
+     * Default number of equal-duration bounce segments, including the initial rise.
+     */
     int DEFAULT_BOUNCE_COUNT = 4;
 
+    /**
+     * Identity curve: output equals the input fraction.
+     */
     Easing LINEAR = Easing::linearFn;
+    /**
+     * Quadratic acceleration from a zero initial slope.
+     */
     Easing EASE_IN_QUAD = Easing::easeInQuadFn;
+    /**
+     * Quadratic deceleration to a zero final slope.
+     */
     Easing EASE_OUT_QUAD = Easing::easeOutQuadFn;
+    /**
+     * Two mirrored quadratic segments meeting at half progress.
+     */
     Easing EASE_IN_OUT_QUAD = Easing::easeInOutQuadFn;
+    /**
+     * Cubic acceleration from a flat start.
+     */
     Easing EASE_IN_CUBIC = Easing::easeInCubicFn;
+    /**
+     * Cubic deceleration to a flat finish.
+     */
     Easing EASE_OUT_CUBIC = Easing::easeOutCubicFn;
+    /**
+     * Two mirrored cubic segments meeting at half progress.
+     */
     Easing EASE_IN_OUT_CUBIC = Easing::easeInOutCubicFn;
+    /**
+     * Rising quarter-cosine offset with a flat start.
+     */
     Easing EASE_IN_SINE = Easing::easeInSineFn;
+    /**
+     * Rising quarter sine with a flat finish.
+     */
     Easing EASE_OUT_SINE = Easing::easeOutSineFn;
+    /**
+     * Half-cosine ramp with zero slope at both endpoints.
+     */
     Easing EASE_IN_OUT_SINE = Easing::easeInOutSineFn;
 
     private static float linearFn(float t) {
@@ -249,12 +395,18 @@ public interface Easing {
 
     //region named registry (AnimationClip codec support)
 
+    /**
+     * Encodes the identity-based registry name as a string. Unknown strings decode to linear;
+     * an unregistered curve also encodes as {@code "linear"}.
+     */
     Codec<Easing> CODEC = Codec.STRING.xmap(name -> {
         Easing easing = byName(name);
         return easing == null ? linear() : easing;
     }, Easing::nameOf);
 
-    /** Canonical snake_case names for the no-arg easings, used by {@code AnimationClip.EASING_CODEC}. */
+    /**
+     * Immutable mapping from canonical snake_case names to the curve instances used by {@link #CODEC}.
+     */
     Map<String, Easing> NAMED = Map.ofEntries(
             Map.entry("linear", linear()),
             Map.entry("ease_in_quad", easeInQuad()),
@@ -271,12 +423,24 @@ public interface Easing {
             Map.entry("bounce", bounce())
     );
 
-    /** Looks up an easing by its canonical name; {@code null} for unknown names. */
+    /**
+     * Looks up a registered curve using its exact, case-sensitive {@link #NAMED} key.
+     *
+     * @param name canonical snake_case name
+     * @return the registered curve, or {@code null} for an unknown name
+     * @throws NullPointerException if the name is null
+     */
     static Easing byName(String name) {
         return NAMED.get(name);
     }
 
-    /** Canonical name of a registered easing; parameterized easings fall back to {@code "linear"}. */
+    /**
+     * Finds the name of an exact registry instance. For a serializable default back,
+     * elastic or bounce curve, use the corresponding entry of {@link #NAMED}.
+     *
+     * @param easing curve to identify
+     * @return the registered key, or {@code "linear"} for any unregistered instance or null
+     */
     static String nameOf(Easing easing) {
         for (Map.Entry<String, Easing> entry : NAMED.entrySet()) {
             if (entry.getValue() == easing) {

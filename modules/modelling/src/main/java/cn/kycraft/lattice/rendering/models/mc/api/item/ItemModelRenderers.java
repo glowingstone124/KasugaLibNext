@@ -50,10 +50,26 @@ public final class ItemModelRenderers {
             @Nullable String modelName,
             float guiScale
     ) {
+        /**
+         * Creates a model reference using the standard GUI scale.
+         *
+         * @param model resource identifier of the pipeline model
+         * @param modelName optional name within that model resource, or {@code null}
+         * @throws NullPointerException if {@code model} is null
+         */
         public Binding(ResourceLocation model, @Nullable String modelName) {
             this(model, modelName, 1.0f);
         }
 
+        /**
+         * Creates a model reference with a GUI-only scale multiplier.
+         *
+         * @param model resource identifier of the pipeline model
+         * @param modelName optional name within that model resource, or {@code null}
+         * @param guiScale finite multiplier greater than zero
+         * @throws NullPointerException if {@code model} is null
+         * @throws IllegalArgumentException if the multiplier is zero, negative or non-finite
+         */
         public Binding {
             Objects.requireNonNull(model, "model");
             if (!Float.isFinite(guiScale) || guiScale <= 0.0f) {
@@ -76,15 +92,30 @@ public final class ItemModelRenderers {
     private ItemModelRenderers() {
     }
 
-    /** Maps an item to a pipeline model. Call before {@code RegisterClientExtensionsEvent}. */
+    /**
+     * Maps an item instance to a pipeline model with the standard GUI scale. Register
+     * its client extension during the client extension registration event.
+     *
+     * @param item Minecraft item instance used as the binding key
+     * @param model pipeline model resource identifier
+     * @param modelName optional name in the model resource, or {@code null}
+     * @throws NullPointerException if the item or model identifier is null
+     */
     public static void register(Item item, ResourceLocation model, @Nullable String modelName) {
         register(item, model, modelName, 1.0f);
     }
 
     /**
-     * Maps an item to a pipeline model with a GUI-only scale multiplier.
+     * Associates an item instance with a model and a GUI-only scale. Registering the same
+     * item object replaces its registry binding. Hand, ground and fixed display transforms
+     * use their normal scale.
      *
-     * @param guiScale multiplier composed with vanilla's block-item {@code 0.625} GUI scale
+     * @param item Minecraft item instance used as the binding key
+     * @param model pipeline model resource identifier
+     * @param modelName optional name in the model resource, or {@code null}
+     * @param guiScale finite positive multiplier for the standard GUI scale
+     * @throws NullPointerException if the item or model identifier is null
+     * @throws IllegalArgumentException if the GUI multiplier is zero, negative or non-finite
      */
     public static void register(
             Item item,
@@ -95,26 +126,44 @@ public final class ItemModelRenderers {
         BINDINGS.put(Objects.requireNonNull(item, "item"), new Binding(model, modelName, guiScale));
     }
 
-    /** The model bound to this item, or {@code null} when it does not use the pipeline. */
+    /**
+     * Looks up the binding by item identity.
+     *
+     * @param item Minecraft item instance to query
+     * @return its current binding, or {@code null} if no mapping has been registered
+     */
     @Nullable
     public static Binding binding(Item item) {
         return BINDINGS.get(item);
     }
 
-    /** Items currently mapped; used by diagnostics and by reload handling. */
+    /**
+     * Returns a live, unmodifiable view of the item keys. Later registrations are visible
+     * through the same view.
+     *
+     * @return item instances currently mapped to the model pipeline
+     */
     public static Set<Item> items() {
         return Collections.unmodifiableSet(BINDINGS.keySet());
     }
 
     /**
-     * The client extension to hand to {@code RegisterClientExtensionsEvent#registerItem}. One shared
-     * instance serves every mapped item; the per-item model comes from {@link #binding}.
+     * Returns the shared extension to register for each mapped item during the client
+     * extension event. When Minecraft requests its custom renderer, the extension delegates
+     * to {@link #renderer()}.
+     *
+     * @return the shared item extension
      */
     public static IClientItemExtensions clientExtensions() {
         return EXTENSION;
     }
 
-    /** The shared renderer; created on first use (render thread). */
+    /**
+     * Gets the renderer shared by all mapped items. Call on the client render thread; the
+     * first call constructs it from the current Minecraft client's render services.
+     *
+     * @return the lazily created shared renderer
+     */
     public static ItemModelRenderer renderer() {
         ItemModelRenderer local = renderer;
         if (local == null) {

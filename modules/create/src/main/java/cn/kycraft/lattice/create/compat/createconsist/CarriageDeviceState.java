@@ -10,28 +10,61 @@ import java.util.function.Supplier;
 
 /** State is owned by the physical Carriage and travels with it, never by a global train table. */
 public interface CarriageDeviceState {
+    /**
+     * Retrieves the live store attached to this physical carriage; it is not a serialized copy.
+     *
+     * @return the currently attached store
+     */
     Store lattice$deviceState();
 
     /**
      * Exchange a live store, including subscriptions and runtime items, when a native mirror
      * changes.
+     *
+     * @param next store to install
+     * @return the previously attached store
      */
     Store lattice$replaceDeviceState(Store next);
 
+    /**
+     * Moves the source's existing store by reference, not by serializing it. The source gets a fresh
+     * empty store and the destination's former store is displaced. Passing the same object leaves it
+     * unchanged.
+     *
+     * @param from old physical carrier
+     * @param to replacement physical carrier
+     */
     static void transfer(CarriageDeviceState from, CarriageDeviceState to) {
         if (from == to) return;
         var moving = from.lattice$replaceDeviceState(new Store());
         to.lattice$replaceDeviceState(moving);
     }
 
+    /**
+     * Retains the manager, keyed runtime objects, save callbacks and loaded NBT for one physical
+     * carriage. Moving this store preserves its live objects; reading a save resets them.
+     */
     final class Store {
         private CarriageDeviceManager manager;
 
+        /**
+         * Returns the cached manager or asks the supplier for one. No manager is retained if the supplier
+         * returns null.
+         *
+         * @param factory supplier used only while this store has no manager
+         * @return the cached or newly supplied manager
+         */
         public CarriageDeviceManager manager(Supplier<CarriageDeviceManager> factory) {
             if (manager == null) manager = factory.get();
             return manager;
         }
 
+        /**
+         * Compares the supplied reference with this store's current manager, without constructing one.
+         *
+         * @param cds manager reference to test
+         * @return true if the two references are identical
+         */
         public boolean owns(CarriageDeviceManager cds) {
             return manager == cds;
         }
@@ -40,31 +73,71 @@ public interface CarriageDeviceState {
         private final Map<String, Supplier<CompoundTag>> writers = new HashMap<>();
         private CompoundTag saved = new CompoundTag();
 
+        /**
+         * Obtains an in-memory value by key and invokes the factory only when no value is present. Callers
+         * sharing a key must agree on its type; a null result leaves the key absent.
+         *
+         * @param <T> type of the value stored under this key
+         * @param key runtime slot independent of the saved NBT
+         * @param factory factory for an empty slot
+         * @return the cached or newly produced value
+         */
         @SuppressWarnings("unchecked")
         public <T> T get(String key, Supplier<T> factory) {
             return (T) runtime.computeIfAbsent(key, k -> factory.get());
         }
 
+        /**
+         * Copies the loaded subcompound for a key; later modifications to the returned compound do not
+         * change the store.
+         *
+         * @param key saved entry key
+         * @return a new copy, or an empty compound if the key has no compound value
+         */
         public CompoundTag saved(String key) {
             return saved.getCompound(key).copy();
         }
 
+        /**
+         * Installs or replaces the supplier used to serialize this key. The supplier is called on write,
+         * not at registration.
+         *
+         * @param key entry to serialize
+         * @param writer supplier of the compound to insert for this key
+         */
         public void persist(String key, Supplier<CompoundTag> writer) {
             writers.put(key, writer);
         }
 
+        /**
+         * Forgets the runtime object, writer and saved entry for a key. No close callback is invoked.
+         *
+         * @param key key to clear
+         */
         public void remove(String key) {
             runtime.remove(key);
             writers.remove(key);
             saved.remove(key);
         }
 
+        /**
+         * Copies the loaded NBT, then overwrites entries for registered writers with the compounds they
+         * return. Unknown saved keys are retained.
+         *
+         * @return a new root containing the current save data
+         */
         public CompoundTag write() {
             CompoundTag result = saved.copy();
             writers.forEach((k, v) -> result.put(k, v.get()));
             return result;
         }
 
+        /**
+         * Replaces the saved root with a copy. The cached manager, runtime objects and writers are
+         * discarded; this is not a live transfer or a request to close them.
+         *
+         * @param tag saved state to copy
+         */
         public void read(CompoundTag tag) {
             manager = null;
             runtime.clear();

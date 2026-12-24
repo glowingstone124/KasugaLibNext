@@ -3,14 +3,13 @@ package cn.kycraft.lattice.rendering.models.uml.dynamic.fsm;
 import com.mojang.serialization.Codec;
 
 /**
- * The FSM identity primitive — a pure-Java {@code namespace:path} identifier mirroring the subset of
- * {@code net.minecraft.resources.ResourceLocation}'s contract that the FSM uses, so the uml.fsm package has
- * zero {@code net.minecraft.*} dependency. Invariants match ResourceLocation: namespace in {@code [a-z0-9_.-]+}
- * (default {@code "minecraft"}), path in {@code [a-z0-9_./-]+}; canonical form {@code "namespace:path"}.
+ * A namespace-qualified identifier used by the animation state machine.
+ * A namespace contains one or more characters from {@code [a-z0-9_.-]}, and path characters
+ * come from {@code [a-z0-9_./-]}. A bare path is parsed in the {@code minecraft} namespace.
  *
- * <p>{@link #CODEC} is a plain string codec ({@code Codec.STRING.xmap(parse, toString)}) so the JSON encoding
- * is byte-identical to {@code ResourceLocation.CODEC} — important because {@code FsmDefinitions.hashOf} hashes
- * the codec-encoded form for sync identity, and the hash must not drift across the RL→Id change.
+ * <p>{@link #fromNamespaceAndPath(String, String)} requires both components to be nonempty.
+ * The string parsers also accept a qualified identifier with an empty path, such as {@code demo:}.
+ * {@link #toString()} and {@link #CODEC} write the qualified spelling.</p>
  */
 public final class Id implements Comparable<Id> {
 
@@ -24,6 +23,14 @@ public final class Id implements Comparable<Id> {
         this.path = path;
     }
 
+    /**
+     * Creates an identifier from two validated, nonempty components.
+     *
+     * @param namespace the namespace to store
+     * @param path the path to store
+     * @return an identifier with the supplied components
+     * @throws IllegalArgumentException if either component is null, empty or contains an invalid character
+     */
     public static Id fromNamespaceAndPath(String namespace, String path) {
         if (namespace == null || namespace.isEmpty() || !isValidNamespace(namespace)) {
             throw new IllegalArgumentException("Invalid id namespace: " + namespace);
@@ -34,7 +41,14 @@ public final class Id implements Comparable<Id> {
         return new Id(namespace, path);
     }
 
-    /** Mirror {@code ResourceLocation.parse} — throws on invalid input. */
+    /**
+     * Parses a qualified identifier or a bare path.
+     * A bare path uses the {@code minecraft} namespace.
+     *
+     * @param input the identifier text
+     * @return the parsed identifier
+     * @throws IllegalArgumentException if the text is null, empty or has invalid components
+     */
     public static Id parse(String input) {
         Id id = tryParse(input);
         if (id == null) {
@@ -43,7 +57,14 @@ public final class Id implements Comparable<Id> {
         return id;
     }
 
-    /** Mirror {@code ResourceLocation.tryParse} — null on invalid input (or null/empty input). */
+    /**
+     * Tries to parse an identifier as written.
+     * A bare path uses the {@code minecraft} namespace; a qualified spelling supplies its own namespace
+     * and can include an empty path.
+     *
+     * @param input the identifier text
+     * @return the parsed identifier, or {@code null} if the text is null, empty or has invalid components
+     */
     public static Id tryParse(String input) {
         if (input == null || input.isEmpty()) {
             return null;
@@ -68,14 +89,29 @@ public final class Id implements Comparable<Id> {
         return new Id(namespace, path);
     }
 
+    /**
+     * Reads the namespace of this identifier.
+     *
+     * @return the explicit namespace, or {@code minecraft} for a parsed bare path
+     */
     public String getNamespace() {
         return namespace;
     }
 
+    /**
+     * Reads the path of this identifier.
+     *
+     * @return the stored path, which may be empty for an explicitly qualified input
+     */
     public String getPath() {
         return path;
     }
 
+    /**
+     * Formats the identifier with its namespace and path separated by a colon.
+     *
+     * @return the qualified spelling, including the trailing colon when the path is empty
+     */
     @Override
     public String toString() {
         return namespace + ":" + path;
@@ -98,6 +134,13 @@ public final class Id implements Comparable<Id> {
         return 31 * (31 + namespace.hashCode()) + path.hashCode();
     }
 
+    /**
+     * Orders identifiers lexicographically by namespace, then by path.
+     *
+     * @param other the identifier to compare with
+     * @return a negative value, zero or a positive value when this identifier sorts before,
+     * equals or sorts after {@code other}, respectively
+     */
     @Override
     public int compareTo(Id other) {
         int c = namespace.compareTo(other.namespace);
@@ -105,8 +148,9 @@ public final class Id implements Comparable<Id> {
     }
 
     /**
-     * DFU codec — a plain string codec so JSON bytes match {@code ResourceLocation.CODEC} exactly (keeps the
-     * sync definition-hash stable across the RL→Id change). Not a structured {@code {namespace,path}} object.
+     * String codec that decodes with {@link #parse(String)} and encodes with {@link #toString()}.
+     * This writes the namespace explicitly, including when the source text was a bare path.
+     * Decoding an invalid identifier string raises {@link IllegalArgumentException}.
      */
     public static final Codec<Id> CODEC = Codec.STRING.xmap(Id::parse, Id::toString);
 

@@ -46,6 +46,12 @@ import java.util.function.Function;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
 
+/**
+ * Adapts Wavefront OBJ text and its MTL definitions to Minecraft resources and Lattice
+ * models. Ordinary textured models use a Minecraft client texture manager. Use
+ * {@link #load} for the ordinary model with materials and a skeleton, or
+ * {@link #loadFlatMesh} to expand triangles into a CPU-side interleaved buffer.
+ */
 public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, String> {
 
     private final HashMap<String, ResourceLocation> loadedModels;
@@ -53,6 +59,11 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
     private final HashMap<String, cn.kycraft.lattice.rendering.models.uml.structure.material.Material> materials;
     private final HashMap<ResourceLocation, TextureAlpha> textureAlphas;
 
+    /**
+     * Creates a named loader with line trimming and the built-in OBJ and MTL processors enabled.
+     *
+     * @param name loader name
+     */
     public KsgObjLoader(String name) {
         super(name, true, true, true);
         loadedModels = new HashMap<>();
@@ -60,13 +71,46 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         textureAlphas = new HashMap<>();
     }
 
-    /** Uses the standard OBJ/MTL processors, exporting a custom interleaved GPU stream. */
+    /**
+     * Parses OBJ and MTL text into an unindexed triangle stream without a live Minecraft
+     * texture manager. Each polygon is expanded as a fan in the order of its face corners.
+     * Positions and UVs use the OBJ coordinates; absent UVs are zero. A usable supplied
+     * normal is normalized, otherwise the triangle's geometric normal is used.
+     *
+     * The 16 floats per corner are position XYZ, normal XYZ, UV, diffuse RGB, dissolve,
+     * length of the emissive RGB vector, roughness, the caller's material kind and a zero
+     * padding slot. Bounds cover the positions actually emitted. Every face must select a
+     * material defined in the MTL text.
+     *
+     * @param objSource full OBJ file text
+     * @param mtlSource full MTL file text, also used to satisfy OBJ material-library references
+     * @param kindResolver maps the active material name to a float once per emitted corner; null stores zero
+     * @return the expanded geometry, bounds and parsed material definitions
+     * @throws IllegalArgumentException if a face is too short or degenerate, there are no surfaces, a face material is undefined, or an emitted position, normal or UV is non-finite
+     * @throws IndexOutOfBoundsException if a referenced position or a nonnegative UV or normal index lies outside its input table
+     */
     public static FlatMesh loadFlatMesh(String objSource, String mtlSource, Function<String, Float> kindResolver) {
         var loader = new FlatLoader(mtlSource, kindResolver);
         loader.load(ResourceLocation.fromNamespaceAndPath("lattice", "flat_mesh"), objSource);
         return loader.result;
     }
 
+    /**
+     * CPU-side geometry returned by {@link #loadFlatMesh}. The array is exposed directly.
+     * The factory returns an unmodifiable material-name map whose values retain their
+     * material data. The record constructor stores the references supplied by its caller.
+     *
+     * @param vertices expanded triangle corners, interleaved at 16 floats per corner
+     * @param triangleCount number of emitted triangles
+     * @param vertexCount number of emitted corners, three per triangle
+     * @param minX minimum emitted X
+     * @param minY minimum emitted Y
+     * @param minZ minimum emitted Z
+     * @param maxX maximum emitted X
+     * @param maxY maximum emitted Y
+     * @param maxZ maximum emitted Z
+     * @param materials parsed MTL definitions keyed by material name
+     */
     public record FlatMesh(float[] vertices, int triangleCount, int vertexCount,
                            float minX, float minY, float minZ, float maxX, float maxY, float maxZ,
                            Map<String, ObjTextureData> materials) {}
@@ -166,6 +210,15 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
     private record FlatFace(List<cn.kycraft.lattice.rendering.models.uml.typo.wavefont_obj.ObjVertexBinding> corners,
                             String material) {}
 
+    /**
+     * Associates the OBJ text with its resource identifier for the duration of the load,
+     * then runs the ordinary build path. The association also supplies the base location
+     * for sibling material libraries; a successful standard build clears the per-load maps.
+     *
+     * @param identifier model resource location
+     * @param input complete OBJ text
+     * @return model results indexed by resource location
+     */
     @Override
     public Map<ResourceLocation, Model> load(
             ResourceLocation identifier, String input
@@ -174,21 +227,53 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         return super.load(identifier, input);
     }
 
+    /**
+     * Uses the standard vertex attributes without attaching extra vertex metadata.
+     *
+     * @param data current OBJ object or group
+     * @param loader OBJ loader requesting metadata
+     * @param boneName name assigned to the output bone
+     * @return null for the standard vertex representation
+     */
     @Override
     public @Nullable VertexData getVertexData(ObjContextData data, ObjModelLoader loader, String boneName) {
         return null;
     }
 
+    /**
+     * Uses the standard face mesh without attaching extra mesh metadata.
+     *
+     * @param data current OBJ object or group
+     * @param loader OBJ loader requesting metadata
+     * @return null for the standard mesh representation
+     */
     @Override
     public @Nullable MeshData getMeshData(ObjContextData data, ObjModelLoader loader) {
         return null;
     }
 
+    /**
+     * Looks up the texture directly in the material-set builder under the supplied MTL key.
+     *
+     * @param data current OBJ object or group
+     * @param loader requesting loader
+     * @param mtlName texture lookup key
+     * @return the registered texture for the key, or null when it has no mapping
+     */
     @Override
     public @NonNull Texture getTexture(ObjContextData data, ObjModelLoader loader, String mtlName) {
         return materialSetBuilder().getTexture(mtlName);
     }
 
+    /**
+     * Returns the cached model material. An unknown name creates a missing-texture material using the registered client texture manager.
+     *
+     * @param data current OBJ object or group
+     * @param loader requesting loader
+     * @param mtlName active MTL name; null selects the default fallback
+     * @return the material used for faces with this name
+     * @throws NullPointerException if a missing-texture material must be created before the client texture manager is available
+     */
     @Override
     public cn.kycraft.lattice.rendering.models.uml.structure.material.@NonNull Material getMaterial(ObjContextData data, ObjModelLoader loader, String mtlName) {
         cn.kycraft.lattice.rendering.models.uml.structure.material.Material material = materials.get(mtlName);
@@ -198,36 +283,89 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         return createFallbackMaterial(mtlName);
     }
 
+    /**
+     * Uses the ordinary OBJ bone without attaching extra metadata.
+     *
+     * @param loader OBJ loader requesting metadata
+     * @param boneName name assigned to the output bone
+     * @return null for the standard bone representation
+     */
     @Override
     public @Nullable BoneData getBoneData(ObjModelLoader loader, String boneName) {
         return null;
     }
 
+    /**
+     * Supplies no additional per-binding payload for OBJ vertices.
+     *
+     * @param loader OBJ loader requesting metadata
+     * @param bone bone to which the vertex is attached
+     * @param vertex vertex being bound
+     * @return null for the standard binding representation
+     */
     @Override
     public @Nullable BoneBindingData getBoneBindingData(ObjModelLoader loader, Bone bone, Vertex vertex) {
         return null;
     }
 
+    /**
+     * Uses the ordinary OBJ skeleton without attaching extra metadata.
+     *
+     * @param loader OBJ loader requesting metadata
+     * @param bones assembled skeleton bones
+     * @return null for the standard skeleton representation
+     */
     @Override
     public @Nullable SkeletonData getSkeletonData(ObjModelLoader loader, Bone[] bones) {
         return null;
     }
 
+    /**
+     * Uses the ordinary OBJ model without attaching extra metadata.
+     *
+     * @param loader OBJ loader requesting metadata
+     * @return null for the standard model representation
+     */
     @Override
     public @Nullable ModelData getModelData(ObjModelLoader loader) {
         return null;
     }
 
+    /**
+     * Looks up the identifier associated with this input during a model load.
+     *
+     * @param loader requesting loader
+     * @param input OBJ text used as the lookup key
+     * @return the associated resource location, or {@code lattice:missingno} when no association exists
+     */
     @Override
     public @NotNull ResourceLocation getIdentifier(ObjModelLoader loader, String input) {
         return loadedModels.getOrDefault(input, ResourceLocation.tryBuild("lattice", "missingno"));
     }
 
+    /**
+     * Produces an empty anchor set for the OBJ skeleton.
+     *
+     * @param loader requesting loader
+     * @param bones assembled skeleton bones
+     * @param rootBone root of the assembled hierarchy
+     * @return a new empty anchor array
+     */
     @Override
     public @NonNull Anchor[] getAnchors(ObjModelLoader loader, Bone[] bones, Bone rootBone) {
         return new Anchor[0];
     }
 
+    /**
+     * Builds a model material from a parsed MTL entry. A resolvable diffuse map is
+     * registered with a V-flipped sprite. Dissolve below one or a partially transparent
+     * texel selects blending; binary transparency selects a mask. An absent or unresolved
+     * diffuse map uses a named missing-texture material from the client texture manager.
+     * A null entry is ignored.
+     *
+     * @param texture parsed MTL entry
+     * @throws NullPointerException if a missing-texture material must be created before the client texture manager is available
+     */
     @Override
     public void consumeTexture(ObjTextureData texture) {
         if (texture == null) return;
@@ -354,6 +492,14 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         return Constants.TEXTURE_BASIC;
     }
 
+    /**
+     * Reads an MTL resource as UTF-8 and closes its stream. A directly resolvable file
+     * or model resource is tried first; an unqualified filename can also resolve next to
+     * the resource location associated with the current OBJ.
+     *
+     * @param mtlUrl material-library token from the OBJ file
+     * @return material-library text, or an empty string when no stream is available or reading it fails
+     */
     @Override
     public String getTextureContent(String mtlUrl) {
         Optional<InputStream> stream = openMtl(mtlUrl);
@@ -409,16 +555,32 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         }
     }
 
+    /**
+     * Passes the supplied OBJ text directly to the text-stream parser.
+     *
+     * @param input OBJ text
+     * @return the same input string
+     */
     @Override
     public String getAsString(String input) {
         return input;
     }
 
+    /**
+     * Tests whether an input is accepted as OBJ text.
+     *
+     * @param input candidate object
+     * @return true for a String, false for other values including null
+     */
     @Override
     public boolean isValidInput(Object input) {
         return input instanceof String;
     }
 
+    /**
+     * Clears the OBJ arrays, input-to-resource associations and named model-material
+     * lookup for the load. The separate texture-alpha cache survives ordinary loads.
+     */
     @Override
     public void clear() {
         super.clear();
@@ -426,7 +588,10 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         materials.clear();
     }
 
-    /** Texture alpha classification is derived from PNG contents, so it must not leak across reloads. */
+    /**
+     * Starts a new resource generation by clearing cached texture-alpha classifications,
+     * per-load OBJ state and the material-set builder, so the next load reads the current assets.
+     */
     @Override
     public void beginResourceReload() {
         textureAlphas.clear();
@@ -434,6 +599,14 @@ public class KsgObjLoader extends ObjModelLoader<String, ResourceLocation, Strin
         materialSetBuilder().clear();
     }
 
+    /**
+     * Resolves a texture by its string name in the current parser context. Call this while
+     * the loader has an active object or group.
+     *
+     * @param textureIdentifier MTL texture lookup key, as a String
+     * @return the texture registered under that key, or null if the key is unmapped
+     * @throws ClassCastException if the identifier is not a String
+     */
     @Override
     public Texture loadTexture(Object textureIdentifier) {
         return getTexture(getContext().peek(), this, (String) textureIdentifier);

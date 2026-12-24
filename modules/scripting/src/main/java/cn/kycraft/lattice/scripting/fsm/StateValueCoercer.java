@@ -10,13 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Marshals script (JS/V8) values to/from typed
- * {@link cn.kycraft.lattice.rendering.models.uml.dynamic.fsm.state.StateVar} values at the scripting boundary.
- *
- * <p>JS numbers arrive as {@code Integer} or {@code Double}; {@link #coerce} widens them safely (integral
- * {@code Double} → {@code int}, any {@code Number} → {@code float}) and returns {@code null} for wrong-kind
- * values so callers can log + no-op rather than throw across the boundary. {@link #box} converts stored
- * values back to script-friendly forms ({@code ResourceLocation} → string, {@code Vector3f} → {@code [x,y,z]}).
+ * Converts between script values and the registered Java types used by the animation machine. {@link
+ * #coerce} handles writes; {@link #box} produces values for script reads.
  */
 public final class StateValueCoercer {
 

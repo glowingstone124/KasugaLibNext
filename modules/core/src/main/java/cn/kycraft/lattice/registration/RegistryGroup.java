@@ -18,13 +18,18 @@ import java.util.function.Function;
  * configuration-gated content.</p>
  */
 public class RegistryGroup extends Reg<RegistryGroup, Void> implements Consumer<Reg<?, ?>>, IModifierConfigure<RegistryGroup> {
+    /**
+     * Structural transforms added through {@link #transform(Function)}, retained in declaration
+     * order. This is distinct from the modifier channels applied by the registration tree.
+     */
     public List<Function<Reg<?, ?>, Reg<?, ?>>> transformation = new ArrayList<>();
     private BooleanSupplier dispatchPredicate = () -> true;
 
     /**
-     * Adds a structural transform used by generated registration code.
+     * Appends a structural transform to this group's ordered {@link #transformation} list.
+     * Registering the function stores it for consumers of the list.
      *
-     * @param function the transform to append
+     * @param function mapping from a registration node to its transformed node
      * @return this group for chaining
      */
     public RegistryGroup transform(Function<Reg<?, ?>, Reg<?, ?>> function) {
@@ -32,7 +37,12 @@ public class RegistryGroup extends Reg<RegistryGroup, Void> implements Consumer<
         return self();
     }
 
-    /** Attaches {@code reg} as a child of this group. */
+    /**
+     * Attaches the supplied registration as a child, equivalent to setting this group as
+     * its parent.
+     *
+     * @param reg child registration to attach
+     */
     @Override
     public void accept(Reg<?, ?> reg) {
         reg.setParent(this);
@@ -58,6 +68,12 @@ public class RegistryGroup extends Reg<RegistryGroup, Void> implements Consumer<
         return dispatchPredicate.getAsBoolean();
     }
 
+    /**
+     * Evaluates this group's predicate for the supplied stage. If enabled, dispatches to
+     * the group before visiting its children; if the predicate is false, skips this subtree.
+     *
+     * @param context current registration-stage context
+     */
     @Override
     public void dispatchRegister(cn.kycraft.lattice.registration.core.RegisterContext<?> context) {
         if (isDispatchEnabled()) {
@@ -65,7 +81,11 @@ public class RegistryGroup extends Reg<RegistryGroup, Void> implements Consumer<
         }
     }
 
-    /** Groups do not produce a registry value themselves. */
+    /**
+     * Represents the group through its children rather than a value of its own.
+     *
+     * @return {@code null} for this grouping node
+     */
     @Override
     public Void getEntry() {
         return null;
