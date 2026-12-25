@@ -67,11 +67,15 @@ A 64³ volume mask takes 65,538 texels including its two-texel header. With one 
 
 ### Terrain, model and train window shadows
 
-Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view assigns 512×512 shadow maps to the first six visible spots that request shadows and have positive intensity. Additional spots still illuminate surfaces and scatter light. For a light that must preserve occlusion, call `setShadowMapRequired(true)` on its `WorldLight`. It uses a spare slot after ordinary shadow casters; if no slot or terrain-shadow resources are available, the whole light is omitted instead of becoming an unshadowed light that leaks through walls.
+Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view has six 512×512 shadow maps. Ordinary visible spots that request shadows and have positive intensity take priority in collection order. Additional ordinary spots still illuminate surfaces and scatter light.
+
+For a spot that must preserve occlusion, call `setShadowMapRequired(true)` on its `WorldLight`. These spots use the remaining slots in order of increasing distance from the camera. If no slot is available or terrain-shadow resources are still loading, the view skips the whole light and keeps its handle alive.
 
 A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect direct light, scattering and extinction along the shaft.
 
 Terrain uses the occlusion shapes of occluding blocks in loaded client chunks. Stone stops the beam, slabs block their occupied half, and ordinary glass and short grass let light through. The shadow camera follows the lens, so a wall outside the player's view still blocks the beam. The same spotlight depth passes run with an Iris shader pack active.
+
+For opaque panels that opt out of vanilla face occlusion (`canOcclude() == false`), add the block to the `lattice:world_light_occluders` block tag. Terrain shadows use the `getOcclusionShape` of tagged `RenderShape.MODEL` blocks. Leave glass and other light-transmitting blocks untagged.
 
 When separate spots represent a projected footprint and a visible shaft, enable shadows on both. These rainy-night captures toggle only the two low-beam shafts' shadow flags. The upper beam clears the wall in both views.
 

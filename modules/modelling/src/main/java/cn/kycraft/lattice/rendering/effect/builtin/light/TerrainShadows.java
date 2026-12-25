@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.rendering.effect.builtin.light;
 
+import cn.kycraft.lattice.Lattice;
 import cn.kycraft.lattice.rendering.effect.RenderPipelineRegistrar;
 import cn.kycraft.lattice.rendering.effect.shader.RenderShaderDescriptor;
 import cn.kycraft.lattice.rendering.effect.shader.RenderShaderHandle;
@@ -16,6 +17,10 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -29,6 +34,8 @@ import org.lwjgl.opengl.GL11;
 /** Draws the occlusion shapes of loaded terrain into a spot's existing solid depth layer. */
 final class TerrainShadows {
     private static final int MAX_RADIUS = 512;
+    private static final TagKey<Block> WORLD_LIGHT_OCCLUDERS = TagKey.create(Registries.BLOCK,
+            ResourceLocation.fromNamespaceAndPath(Lattice.MODID, "world_light_occluders"));
     private final RenderShaderHandle shader;
 
     TerrainShadows(RenderPipelineRegistrar registrar) {
@@ -119,7 +126,9 @@ final class TerrainShadows {
             if (size == 1) {
                 remainingBlocks--;
                 BlockState state = section.getBlockState(x & 15, y & 15, z & 15);
-                if (!state.canOcclude() || state.getRenderShape() != RenderShape.MODEL) return;
+                if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) return;
+                // Thin opaque models can disable vanilla face culling but still cast shadows.
+                if (!state.canOcclude() && !state.is(WORLD_LIGHT_OCCLUDERS)) return;
                 pos.set(x, y, z);
                 if (state.isSolidRender(level, pos)) consume(0, 0, 0, 1, 1, 1);
                 else state.getOcclusionShape(level, pos).forAllBoxes(this);
