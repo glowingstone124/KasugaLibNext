@@ -1992,9 +1992,13 @@ class Reposilite:
         self.client = build_opener(NoRedirect())
 
     def request(self, method, path, data=None, checksums=False):
+        status, payload, _ = self.exchange(method, path, data, checksums)
+        return status, payload
+
+    def exchange(self, method, path, data=None, checksums=False, condition=None):
         if not re.fullmatch(r'[A-Za-z0-9._/+-]+', path) or '..' in PurePosixPath(path).parts:
             raise ValueError('Invalid Maven upload path')
-        headers = {'User-Agent': 'Lattice-CI', 'Accept': 'application/octet-stream'}
+        headers = {'User-Agent': 'Lattice-CI', 'Accept': 'application/octet-stream', **(condition or {})}
         if self.authorization:
             headers['Authorization'] = self.authorization
         if method == 'PUT':
@@ -2002,13 +2006,13 @@ class Reposilite:
             headers['X-Generate-Checksums'] = str(checksums).lower()
         try:
             with self.client.open(Request(self.base + path, data=data, headers=headers, method=method), timeout=90) as response:
-                return response.status, response.read()
+                return response.status, response.read(), response.headers
         except HTTPError as error:
             status = error.code
             error.close()
-            return status, b''  # Never print response bodies or authorization headers.
-        except (URLError, TimeoutError):
-            return 0, b''
+            return status, b'', {}  # Never print response bodies or authorization headers.
+        except (URLError, TimeoutError, HTTPException, ConnectionError):
+            return 0, b'', {}
 
     def get(self, path):
         for attempt in range(4):

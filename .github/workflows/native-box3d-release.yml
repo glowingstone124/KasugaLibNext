@@ -1,0 +1,426 @@
+name: Release Box3D natives
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full source commit SHA (defaults to the default branch HEAD at dispatch)
+        type: string
+      operation:
+        description: Verify, publish, or resume a frozen candidate
+        type: choice
+        options: [verify, publish, resume]
+        default: verify
+      platform:
+        description: Platform for verification
+        type: choice
+        options: [all, linux-x86_64, windows-x86_64, macos-aarch64]
+        default: all
+      candidate_run_id:
+        description: Original candidate workflow run ID for resume
+        type: string
+      candidate_artifact_id:
+        description: Frozen candidate artifact ID for resume
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g'
+
+jobs:
+  request:
+    name: Validate release request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      source-sha: ${{ steps.request.outputs.source-sha }}
+    steps:
+      - &trusted_checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          OPERATION: ${{ inputs.operation }}
+          PLATFORM: ${{ inputs.platform }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
+        run: |
+          python .github/ci/native_release.py request --source-sha "$SOURCE_SHA" --operation "$OPERATION" \
+            --platform "$PLATFORM" --run-id "$CANDIDATE_RUN" --artifact-id "$CANDIDATE_ARTIFACT"
+          echo "Source: $(sed -n 's/^source-sha=//p' "$GITHUB_OUTPUT")" >> "$GITHUB_STEP_SUMMARY"
+
+  build_linux:
+    name: Build and probe Box3D (linux-x86_64)
+    needs: request
+    if: ${{ inputs.operation != 'resume' && (inputs.platform == 'all' || inputs.platform == 'linux-x86_64') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      PLATFORM: linux-x86_64
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - &source_checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.request.outputs.source-sha }}
+          path: source
+          persist-credentials: false
+      - *python
+      - &java
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - &wrapper
+        uses: gradle/actions/wrapper-validation@v4
+      - &toolchain
+        name: Configure the release toolchain
+        shell: bash
+        run: |
+          python -m pip install cmake==3.31.6
+          case "$PLATFORM" in
+            linux-x86_64)
+              { echo "CC=gcc-13"; echo "CXX=g++-13"; echo "CMAKE_GENERATOR=Ninja"; } >> "$GITHUB_ENV"
+              gcc-13 --version > compiler.txt
+              ldd --version > sdk.txt
+              ;;
+            windows-x86_64)
+              { echo "CMAKE_GENERATOR=Visual Studio 17 2022"; echo "CMAKE_GENERATOR_PLATFORM=x64,version=10.0.26100.0"; echo "CMAKE_GENERATOR_TOOLSET=v143,version=14.44"; } >> "$GITHUB_ENV"
+              # Git Bash cannot expand environment variable names that contain parentheses.
+              vswhere='/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe'
+              "$vswhere" -latest -property installationVersion > compiler.txt
+              echo 'Windows SDK 10.0.26100.0' > sdk.txt
+              ;;
+            macos-aarch64)
+              test "$(uname -m)" = arm64
+              export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+              { echo "DEVELOPER_DIR=$DEVELOPER_DIR"; echo "MACOSX_DEPLOYMENT_TARGET=12.0"; echo "CMAKE_GENERATOR=Ninja"; } >> "$GITHUB_ENV"
+              xcodebuild -version > compiler.txt
+              xcrun --sdk macosx --show-sdk-version > sdk.txt
+              ;;
+          esac
+          echo "BOX3D_COMPILER_VERSION=$(tr '\n' ' ' < compiler.txt)" >> "$GITHUB_ENV"
+          echo "BOX3D_SDK_VERSION=$(tr '\n' ' ' < sdk.txt)" >> "$GITHUB_ENV"
+      - &build
+        name: Build and probe Box3D
+        shell: bash
+        run: python .github/ci/native_release.py build --source source --platform "$PLATFORM" --destination build/platform
+      - &upload_build
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: box3d-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.PLATFORM }}
+          path: build/platform
+          retention-days: 30
+          if-no-files-found: error
+
+  build_windows:
+    name: Build and probe Box3D (windows-x86_64)
+    needs: request
+    if: ${{ inputs.operation != 'resume' && (inputs.platform == 'all' || inputs.platform == 'windows-x86_64') }}
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      PLATFORM: windows-x86_64
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *java
+      - *wrapper
+      - *toolchain
+      - *build
+      - *upload_build
+
+  build_macos:
+    name: Build and probe Box3D (macos-aarch64)
+    needs: request
+    if: ${{ inputs.operation != 'resume' && (inputs.platform == 'all' || inputs.platform == 'macos-aarch64') }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      PLATFORM: macos-aarch64
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *java
+      - *wrapper
+      - *toolchain
+      - *build
+      - *upload_build
+
+  pack:
+    name: Package immutable Box3D JAR and POM
+    needs: [request, build_linux, build_windows, build_macos]
+    if: inputs.platform == 'all' && inputs.operation != 'resume'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      jar-sha256: ${{ steps.pack.outputs.jar-sha256 }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - &llvm
+        name: Install LLVM for object file verification
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y llvm
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build_linux.outputs.artifact-id }}
+          path: build/inputs/linux-x86_64
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build_windows.outputs.artifact-id }}
+          path: build/inputs/windows-x86_64
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build_macos.outputs.artifact-id }}
+          path: build/inputs/macos-aarch64
+          merge-multiple: true
+      - id: pack
+        run: python .github/ci/native_release.py pack --source source --candidate build/inputs --destination build/packed
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: box3d-packed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/packed
+          retention-days: 30
+          if-no-files-found: error
+
+  smoke_linux:
+    name: Probe frozen Box3D JAR (linux-x86_64)
+    needs: [request, pack]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PLATFORM: linux-x86_64
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *java
+      - *wrapper
+      - &download_packed
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pack.outputs.artifact-id }}
+          path: build/packed
+          merge-multiple: true
+      - &probe_candidate
+        name: Probe the exact packed JAR
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ needs.pack.outputs.jar-sha256 }}
+        run: |
+          python -c 'import hashlib,os; assert hashlib.sha256(open("build/packed/native-box3d.jar","rb").read()).hexdigest() == os.environ["EXPECTED_SHA"]'
+          python .github/ci/native_release.py smoke --source source --candidate build/packed/native-box3d.jar \
+            --platform "$PLATFORM" --destination build/smoke/smoke.json
+      - &upload_smoke
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: box3d-smoke-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.PLATFORM }}
+          path: build/smoke
+          retention-days: 30
+          if-no-files-found: error
+
+  smoke_windows:
+    name: Probe frozen Box3D JAR (windows-x86_64)
+    needs: [request, pack]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PLATFORM: windows-x86_64
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *java
+      - *wrapper
+      - *download_packed
+      - *probe_candidate
+      - *upload_smoke
+
+  smoke_macos:
+    name: Probe frozen Box3D JAR (macos-aarch64)
+    needs: [request, pack]
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      PLATFORM: macos-aarch64
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *java
+      - *wrapper
+      - *download_packed
+      - *probe_candidate
+      - *upload_smoke
+
+  freeze:
+    name: Freeze verified candidate
+    needs: [request, pack, smoke_linux, smoke_windows, smoke_macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *llvm
+      - *download_packed
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.smoke_linux.outputs.artifact-id }}
+          path: build/results/linux-x86_64
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.smoke_windows.outputs.artifact-id }}
+          path: build/results/windows-x86_64
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.smoke_macos.outputs.artifact-id }}
+          path: build/results/macos-aarch64
+          merge-multiple: true
+      - id: collect
+        run: python .github/ci/native_release.py collect --source source --candidate build/packed --destination build/results
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: box3d-candidate-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.collect.outputs.source-sha }}
+          path: build/packed
+          retention-days: 30
+          if-no-files-found: error
+      - env:
+          VERSION: ${{ steps.collect.outputs.version }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          JAR_SHA: ${{ needs.pack.outputs.jar-sha256 }}
+        run: echo "cn.kycraft.lattice:native-box3d:$VERSION, jar SHA-256 $JAR_SHA, run $GITHUB_RUN_ID, candidate artifact $ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
+
+  resume:
+    name: Restore exact frozen candidate
+    needs: request
+    if: inputs.operation == 'resume'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run_id }}
+          artifact-ids: ${{ inputs.candidate_artifact_id }}
+          path: build/resume
+          merge-multiple: true
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: box3d-resume-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/resume
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish immutable Box3D Maven version
+    needs: [request, freeze, resume]
+    if: >-
+      ${{ !cancelled() && needs.request.result == 'success' &&
+          (inputs.operation == 'publish' && needs.freeze.result == 'success' ||
+           inputs.operation == 'resume' && needs.resume.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: lattice-maven-releases-native-box3d
+      cancel-in-progress: false
+    env:
+      SOURCE_SHA: ${{ needs.request.outputs.source-sha }}
+      CANDIDATE_RUN: ${{ inputs.operation == 'resume' && inputs.candidate_run_id || github.run_id }}
+      CANDIDATE_ARTIFACT: ${{ inputs.operation == 'resume' && inputs.candidate_artifact_id || needs.freeze.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *python
+      - &candidate_download
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.resume.outputs.artifact-id || needs.freeze.outputs.artifact-id }}
+          path: build/candidate
+          merge-multiple: true
+      - name: Upload Box3D version and merge metadata
+        env:
+          REPOSILITE_NAME: ${{ secrets.KUAYUE_MAVEN_USERNAME }}
+          REPOSILITE_TOKEN: ${{ secrets.KUAYUE_MAVEN_PASSWORD }}
+        run: |
+          python .github/ci/native_release.py publish --candidate build/candidate --source-sha "$SOURCE_SHA" \
+            --run-id "$CANDIDATE_RUN" --artifact-id "$CANDIDATE_ARTIFACT" --destination build/upload-receipt.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: box3d-upload-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/upload-receipt.json
+          if-no-files-found: warn
+
+  readback:
+    name: Verify Box3D via public Maven
+    needs: [request, freeze, resume, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: ${{ needs.request.outputs.source-sha }}
+      CANDIDATE_RUN: ${{ inputs.operation == 'resume' && inputs.candidate_run_id || github.run_id }}
+      CANDIDATE_ARTIFACT: ${{ inputs.operation == 'resume' && inputs.candidate_artifact_id || needs.freeze.outputs.artifact-id }}
+    steps:
+      - *trusted_checkout
+      - *source_checkout
+      - *python
+      - *llvm
+      - *candidate_download
+      - name: Verify anonymous bytes, publisher evidence and metadata
+        run: |
+          echo "Resume with run $CANDIDATE_RUN and candidate artifact $CANDIDATE_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
+          python .github/ci/native_release.py readback --source source --candidate build/candidate --source-sha "$SOURCE_SHA" \
+            --run-id "$CANDIDATE_RUN" --artifact-id "$CANDIDATE_ARTIFACT" --destination build/publication-record.json
+          python -c 'import json; r=json.load(open("build/publication-record.json")); print(r["gav"], r["jar_sha256"])' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: box3d-released-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/publication-record.json
+          if-no-files-found: error
+          retention-days: 90
