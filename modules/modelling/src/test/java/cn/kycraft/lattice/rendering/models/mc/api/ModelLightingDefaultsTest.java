@@ -3,9 +3,11 @@ package cn.kycraft.lattice.rendering.models.mc.api;
 import cn.kycraft.lattice.rendering.models.mc.backend.BackendInstance;
 import cn.kycraft.lattice.rendering.models.mc.backend.MCBackend;
 import cn.kycraft.lattice.rendering.models.mc.backend.MCBridge;
+import cn.kycraft.lattice.rendering.models.mc.backend.UmlPreviewSource;
 import cn.kycraft.lattice.rendering.models.mc.registry.PipelineRegistry;
 import cn.kycraft.lattice.rendering.models.mc.source.model.LatticePipeLineRouter;
 import cn.kycraft.lattice.rendering.models.uml.backend.ModelLightingMode;
+import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstance;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelPipeLine;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelPublicationBatch;
 import cn.kycraft.lattice.rendering.models.uml.math.Transform;
@@ -22,10 +24,39 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelLightingDefaultsTest {
+    @Test
+    void worldSourceAppliesDefaultsOnlyWhenCreatingAnInstance() {
+        ResourceLocation model = ResourceLocation.parse("lighting_test:bogey.obj");
+        ResourceLocation unregistered = ResourceLocation.parse("lighting_test:unregistered.obj");
+        ModelLightingMode previousMode = ModelLightingDefaults.resolve(model);
+        ModelLightingDefaults.register(model, ModelLightingMode.BLOCK);
+        AtomicReference<Model> published = new AtomicReference<>();
+        try (UmlPreviewSource bogey = UmlPreviewSource.forWorld(model, published::get);
+             UmlPreviewSource other = UmlPreviewSource.forWorld(unregistered, published::get);
+             UmlPreviewSource anonymous = UmlPreviewSource.forWorld(published::get)) {
+            assertNull(bogey.prepareInstance());
+            published.set(emptyModel());
+            ModelInstance first = bogey.prepareInstance();
+            assertNotNull(first);
+            assertEquals(ModelLightingMode.BLOCK, first.getLightingMode());
+            assertEquals(ModelLightingMode.PBR, other.prepareInstance().getLightingMode());
+            assertEquals(ModelLightingMode.PBR, anonymous.prepareInstance().getLightingMode());
+
+            first.setLightingMode(ModelLightingMode.PBR);
+            assertSame(first, bogey.prepareInstance());
+            assertEquals(ModelLightingMode.PBR, first.getLightingMode());
+            published.set(emptyModel());
+            assertEquals(ModelLightingMode.BLOCK, bogey.prepareInstance().getLightingMode());
+        } finally {
+            ModelLightingDefaults.register(model, previousMode);
+        }
+    }
+
     @Test
     void nativePipelineDefaultsApplyToNewWorldAndItemOwnersAndExplicitOverridesSurviveReload() throws Exception {
         ResourceLocation model = ResourceLocation.parse("lighting_test:opt_in.bbmodel");

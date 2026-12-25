@@ -2,6 +2,7 @@ package cn.kycraft.lattice.rendering.models.mc.backend;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import cn.kycraft.lattice.rendering.effect.builtin.light.WorldLights;
+import cn.kycraft.lattice.rendering.models.mc.api.ModelLightingDefaults;
 import cn.kycraft.lattice.rendering.models.mc.backend.ui.PreviewRenderBuffers;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import cn.kycraft.lattice.rendering.models.mc.scene.*;
@@ -15,6 +16,7 @@ import cn.kycraft.lattice.rendering.models.uml.structure.material.MaterialSetIns
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.jetbrains.annotations.Nullable;
@@ -29,6 +31,7 @@ import java.util.function.Supplier;
 public final class UmlPreviewSource implements MinecraftModelSource {
     private final Supplier<Model> source;
     private final boolean world;
+    private final @Nullable ResourceLocation lightingKey;
     private Model asset;
     private ModelInstance instance;
     private BackendInstance gpu;
@@ -36,17 +39,30 @@ public final class UmlPreviewSource implements MinecraftModelSource {
     private boolean closed;
 
     public UmlPreviewSource(Supplier<Model> source) {
-        this(source, false);
+        this(source, false, null);
     }
 
-    private UmlPreviewSource(Supplier<Model> source, boolean world) {
+    private UmlPreviewSource(Supplier<Model> source, boolean world, @Nullable ResourceLocation lightingKey) {
         this.source = Objects.requireNonNull(source);
         this.world = world;
+        this.lightingKey = lightingKey;
     }
 
     /** Composes directly into the world pass, using its shader pack when active. */
     public static UmlPreviewSource forWorld(Supplier<Model> source) {
-        return new UmlPreviewSource(source, true);
+        return new UmlPreviewSource(source, true, null);
+    }
+
+    /**
+     * Composes a model into the world pass with its registered lighting default. The default is
+     * applied when the client thread creates an instance, including after resource replacement.
+     *
+     * @param model resource identifier used by {@link ModelLightingDefaults}
+     * @param source supplies the current model, or null while the resource is unavailable
+     * @return a render-thread source to close when its owner unloads
+     */
+    public static UmlPreviewSource forWorld(ResourceLocation model, Supplier<Model> source) {
+        return new UmlPreviewSource(source, true, Objects.requireNonNull(model, "model"));
     }
     @Nullable public ModelInstance instance() { return instance; }
 
@@ -69,6 +85,7 @@ public final class UmlPreviewSource implements MinecraftModelSource {
         ModelInstance fresh = new ModelInstance(next, new Transform(), null, null,
                 new MaterialSetInstance(next.getMaterialSet()), null);
         try {
+            if (lightingKey != null) fresh.setLightingMode(ModelLightingDefaults.resolve(lightingKey));
             if (instance != null) {
                 instance.getSkeletonInstance().copyMissingBoneVisibilityTo(fresh.getSkeletonInstance());
                 if (instance.getPoseDriver() instanceof ModelPoseBinding binding && binding.source() instanceof RebindablePoseDriver) {
