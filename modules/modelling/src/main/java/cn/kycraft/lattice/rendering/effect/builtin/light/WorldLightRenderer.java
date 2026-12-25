@@ -41,6 +41,7 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
     private boolean pointsOnly;
     private int maxTexels;
     private final List<LightFrame> lights = new ArrayList<>();
+    private final List<LightFrame> requiredShadows = new ArrayList<>();
     private final LightBuffer.Layout layout = new LightBuffer.Layout();
     private final RenderShaderHandle shader;
     private final Matrix4f inverse = new Matrix4f();
@@ -75,15 +76,26 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
     @Override public void begin(WorldRenderPipelineContext context) {
         shadows.endCapture(context);
         lights.clear();
+        requiredShadows.clear();
         collected = context;
         pointsOnly = true;
     }
 
     @Override public void render(WorldLight effect, WorldRenderPipelineContext context) {
         LightFrame frame = effect.frame();
+        if (effect.shadowMapRequired()) {
+            requiredShadows.add(frame);
+            return;
+        }
         lights.add(frame);
         LightSource source = frame.source();
         if (source.type() != LightSource.Type.POINT) pointsOnly = false;
+    }
+
+    @Override public void end(WorldRenderPipelineContext context) {
+        int ordinary = lights.size();
+        shadows.prepare(lights, requiredShadows, context.camera().getPosition());
+        if (lights.size() > ordinary) pointsOnly = false;
     }
 
     private void draw(PostProcessGraphContext context) {
@@ -167,6 +179,7 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
 
     void release() {
         lights.clear();
+        requiredShadows.clear();
         layout.prepare(lights, 0);
         shadows.release();
         collected = null;

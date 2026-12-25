@@ -36,6 +36,8 @@ final class TerrainShadows {
                 DefaultVertexFormat.POSITION_COLOR)).handle();
     }
 
+    boolean ready() { return shader.isReady(); }
+
     void draw(ClientLevel level, SpotShadowView view) {
         if (!shader.isReady()) return;
         BufferBuilder vertices = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_STRIP,

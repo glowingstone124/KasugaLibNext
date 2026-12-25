@@ -67,7 +67,7 @@ A 64³ volume mask takes 65,538 texels including its two-texel header. With one 
 
 ### Terrain, model and train window shadows
 
-Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view assigns 512×512 shadow maps to the first six visible spots that request shadows and have positive intensity. Additional spots still illuminate surfaces and scatter light.
+Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view assigns 512×512 shadow maps to the first six visible spots that request shadows and have positive intensity. Additional spots still illuminate surfaces and scatter light. For a light that must preserve occlusion, call `setShadowMapRequired(true)` on its `WorldLight`. It uses a spare slot after ordinary shadow casters; if no slot or terrain-shadow resources are available, the whole light is omitted instead of becoming an unshadowed light that leaks through walls.
 
 A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect direct light, scattering and extinction along the shaft.
 

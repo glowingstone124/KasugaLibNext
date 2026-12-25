@@ -33,7 +33,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 /** Six 512px spots per view. Opaque depth survives regardless of the number of transparent sheets. */
@@ -91,22 +93,50 @@ final class SpotShadows {
         capturing = null;
     }
 
-    void render(PostProcessContext context, List<LightFrame> lights, int count, ByteBuffer data) {
-        Arrays.fill(indices, -1);
-        if (!modelShader.isReady() || !blockShader.isReady()
-                || LoadingIndicator.snapshot().active()) {
+    // Assign slots before packing: an overflow light that requires occlusion must never
+    // reach the shader as an ordinary unshadowed spot. Layout only truncates the tail.
+    void prepare(List<LightFrame> lights, List<LightFrame> required, Vec3 eye) {
+        if (!modelShader.isReady() || !blockShader.isReady() || LoadingIndicator.snapshot().active()) {
+            Arrays.fill(indices, -1);
             geometry.clear();
             return;
         }
+        assignSlots(lights, required, eye, indices, terrain.ready());
+        if (indices[0] < 0) geometry.clear();
+    }
+
+    static void assignSlots(List<LightFrame> lights, List<LightFrame> required, Vec3 eye,
+                            int[] slots, boolean terrainReady) {
+        Arrays.fill(slots, -1);
+        int used = 0;
+        for (int i = 0; i < lights.size() && used < slots.length; i++) {
+            if (castsShadow(lights.get(i).source())) slots[used++] = i;
+        }
+        if (!terrainReady || required.isEmpty() || used == slots.length) return;
+
+        List<LightFrame> candidates = new ArrayList<>(required);
+        candidates.sort(Comparator.comparingDouble(frame ->
+                frame.position().distanceSquared(eye.x, eye.y, eye.z)));
+        for (LightFrame frame : candidates) {
+            if (!castsShadow(frame.source())) continue;
+            slots[used++] = lights.size();
+            lights.add(frame);
+            if (used == slots.length) break;
+        }
+    }
+
+    private static boolean castsShadow(LightSource light) {
+        return light.type() == LightSource.Type.SPOT && light.shadows() && light.intensity() > 0;
+    }
+
+    void render(PostProcessContext context, List<LightFrame> lights, int count, ByteBuffer data) {
         Vec3 eye = context.world().camera().getPosition();
         int slots = 0;
-        for (int i = 0; i < count && slots < indices.length; i++) {
-            LightFrame frame = lights.get(i);
-            LightSource light = frame.source();
-            if (light.type() != LightSource.Type.SPOT || !light.shadows() || light.intensity() <= 0) continue;
-            views[slots] = SpotShadowView.create(frame, data, i, eye);
-            indices[slots++] = i;
+        while (slots < indices.length && indices[slots] >= 0 && indices[slots] < count) {
+            int index = indices[slots];
+            views[slots++] = SpotShadowView.create(lights.get(index), data, index, eye);
         }
+        Arrays.fill(indices, slots, indices.length, -1);
         if (slots == 0) {
             geometry.clear();
             return;

@@ -23,6 +23,7 @@ public final class WorldLight implements RenderEffect, AutoCloseable {
     private final ClientLevel level;
     private volatile LightFrame frame;
     private volatile boolean closed;
+    private volatile boolean shadowMapRequired;
 
     /**
      * Creates a light tied to one client level.
@@ -35,6 +36,18 @@ public final class WorldLight implements RenderEffect, AutoCloseable {
         this.level = Objects.requireNonNull(level, "level");
         this.frame = LightFrame.world(source);
     }
+
+    /**
+     * Sets whether to omit this light in views where it cannot receive a shadow map.
+     * The default is false. Required lights use spare slots after ordinary shadow casters,
+     * nearest first. Only shadow-enabled spots qualify. This policy survives frame changes
+     * and does not remove the handle when a view runs out of slots.
+     *
+     * @param required true to suppress unshadowed illumination starting with the next collection
+     */
+    public void setShadowMapRequired(boolean required) { shadowMapRequired = required; }
+
+    boolean shadowMapRequired() { return shadowMapRequired; }
 
     /**
      * Returns the current immutable light settings.
