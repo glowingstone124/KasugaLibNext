@@ -80,6 +80,8 @@ def mac_target(data):
     offset = 32
     targets = []
     for _ in range(count):
+        if offset + 8 > 32 + size:
+            raise ValueError('Truncated Mach-O load command')
         kind, length = struct.unpack_from('<II', data, offset)
         if length < 8 or offset + length > 32 + size:
             raise ValueError('Invalid Mach-O load command size')
@@ -91,7 +93,7 @@ def mac_target(data):
         elif kind == 0x24 and length >= 16:
             version, = struct.unpack_from('<I', data, offset + 8)
             targets.append((version >> 16, version >> 8 & 255, version & 255))
-        elif kind in {0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023}:
+        elif length >= 24 and kind in {0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023}:
             string_offset, = struct.unpack_from('<I', data, offset + 8)
             dependency = data[offset + string_offset:offset + length].split(b'\0')[0]
             if not dependency.startswith((b'/usr/lib/', b'/System/Library/')):
@@ -143,8 +145,10 @@ def validate_binary(platform, data, methods):
 def jar_data(data, root, static=False):
     with ZipFile(io.BytesIO(data)) as archive:
         names = archive.namelist()
+        native_dirs = {name for name in names if name.startswith('native/') and name.endswith('/')}
         binaries = {name for name in names if name.startswith('native/') and not name.endswith('/')}
         if (len(names) != len(set(names)) or binaries != set(ENTRIES.values()) or
+                any(not any(path.startswith(name) for path in ENTRIES.values()) for name in native_dirs) or
                 not {MANIFEST, LICENSE, NOTICES}.issubset(names)):
             raise ValueError(f'Missing, duplicate or unexpected Box3D JAR entries: {sorted(binaries)}')
         manifest = json.loads(archive.read(MANIFEST))
@@ -159,7 +163,8 @@ def jar_data(data, root, static=False):
             record = manifest['platforms'][platform]
             ci.validate_native_binary(platform, content)
             if (record['sha256'] != ci.bytes_digest(content) or
-                    not DIGEST.fullmatch(record['native_input_hash']) or not record['toolchain']):
+                    not DIGEST.fullmatch(record['native_input_hash']) or not record['toolchain'] or
+                    record['toolchain_sha256'] != ci.bytes_digest(json.dumps(record['toolchain'], sort_keys=True).encode())):
                 raise ValueError(f'Box3D manifest checksum or build inputs mismatch for {platform}')
             if static and validate_binary(platform, content, methods) != record['minimum']:
                 raise ValueError(f'Box3D minimum system mismatch for {platform}')
@@ -237,6 +242,8 @@ def request(args):
         jobs = api(f'runs/{args.run_id}/attempts/{name[2]}/jobs')['jobs']
         if not any(job['name'] == 'Freeze verified candidate' and job['conclusion'] == 'success' for job in jobs):
             raise ValueError('Candidate producer did not finish successfully')
+        if artifact['workflow_run']['head_sha'] != run['head_sha']:
+            raise ValueError('Candidate and workflow source do not match')
         sha = name[3]
         if args.source_sha and args.source_sha != sha:
             raise ValueError('Resume source SHA differs from the frozen candidate')
@@ -248,7 +255,6 @@ def request(args):
         if confirmed != sha:
             raise ValueError('Source commit could not be resolved exactly')
     ci.output('source-sha', sha)
-    ci.output('platforms', json.dumps(list(ENTRIES) if args.platform == 'all' else [args.platform]))
     print(f'Box3D {args.operation}: resolved source {sha}')
 
 
@@ -259,6 +265,11 @@ def candidate_gradle(source):
 
 
 def smoke(source, jar, platform, destination):
+    family = {'Linux': 'linux', 'Windows': 'windows', 'Darwin': 'macos'}.get(host.system())
+    machine = host.machine().lower()
+    arch = {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(machine, machine)
+    if f'{family}-{arch}' != platform:
+        raise ValueError(f'The {platform} probe requires its matching runner, got {family}-{arch}')
     fixture = ci.ROOT / '.github/ci/fixtures/native'
     ci.gradle(['-p', fixture, 'run', f'-PlibraryJar={jar}',
                f'-PnativeBox3dJava={source / LOADER}'])
@@ -295,7 +306,9 @@ def build(args):
                              'configuration': entries, 'jdk': record['jdk'], 'os': record['os'],
                              'compiler': os.environ.get('BOX3D_COMPILER_VERSION', ''),
                              'sdk': os.environ.get('BOX3D_SDK_VERSION', ''),
-                             'runner_image': os.environ.get('ImageVersion', '')})
+                             'runner_image': os.environ.get('ImageVersion', ''),
+                             'recipe_sha256': ci.normalized_text_digest(ci.ROOT / WORKFLOW)})
+    record['toolchain_sha256'] = ci.bytes_digest(json.dumps(record['toolchain'], sort_keys=True).encode())
     ci.write_json(target / 'build.json', record)
 
 
@@ -319,7 +332,7 @@ def pack(args):
                 record['probe'] != ci.probe_fingerprint() or record['sha256'] != ci.bytes_digest(data) or
                 record['native_input_hash'] != ci.native_input_hash(platform, source)):
             raise ValueError(f'Native build does not match the plan for {platform}')
-        platforms[platform] = {key: record[key] for key in ('sha256', 'native_input_hash', 'toolchain')}
+        platforms[platform] = {key: record[key] for key in ('sha256', 'native_input_hash', 'toolchain', 'toolchain_sha256')}
         platforms[platform]['minimum'] = validate_binary(platform, data, declarations(source))
         resources[name] = data
     manifest = {'schema': 1, 'source_sha': head, 'version': version, 'abi': abi(source), 'platforms': platforms}
@@ -371,6 +384,8 @@ def check(args, publish=False):
                'candidate_run_id': args.run_id, 'candidate_artifact_id': args.artifact_id,
                'run': ci.source_run_url(), 'files': {}}
     if publish:
+        receipt['status'] = 'uploading'
+        ci.write_json(args.destination, receipt)
         for key, data in files.items():
             if existing[key] not in (None, data):
                 raise ValueError(f'Maven immutable file differs: {location[key]}. Publish a new version.')
