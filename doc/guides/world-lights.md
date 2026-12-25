@@ -75,7 +75,7 @@ EffectHandle<WorldLight> halo = WorldLights.spawn(level,
 
 地形遮挡使用客户端已加载区块中可遮挡方块的遮挡形状。整块石头挡住整束光，台阶会按实际形状遮光，普通玻璃与草丛透光。阴影相机跟随灯口，镜头外的墙仍能挡光。启用 Iris 光影包时，模型和地形继续使用同一套聚光灯深度图。
 
-对于不参与原版面剔除（`canOcclude() == false`）的不透明薄板，可将方块加入 `lattice:world_light_occluders` 方块标签。地形阴影会按 `RenderShape.MODEL` 方块的 `getOcclusionShape` 投影。只标记需要遮光的方块，保留玻璃等透光材质的默认行为。
+对于不参与原版面剔除（`canOcclude() == false`）的不透明薄板，可将方块加入 `lattice:world_light_occluders` 方块标签。对于已标记的 `RenderShape.MODEL` 方块，地形阴影优先使用显式绑定的 `occlusion` 形状，否则使用 `getOcclusionShape`。这样可以单独指定遮光范围，保留原版面剔除和碰撞行为。遮光盒向宿主方块外延伸的距离应控制在 1/4 格以内，以便视锥剔除时正确保留。只标记需要遮光的方块，保留玻璃等透光材质的默认行为。
 
 如果用两盏聚光灯分别表示落在表面的光斑和空气中的光束，请为两者都启用阴影。下面的雨夜实测仅切换两束近光的体积光阴影。上方的远光从矮墙上方通过。
 

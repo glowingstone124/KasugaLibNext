@@ -28,6 +28,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -127,6 +128,16 @@ class BlockShapeBindingsTest {
         Block noOcclusion = ShapeBindingTestBlocks.NO_OCCLUSION.getEntry();
         assertTrue(noOcclusion.defaultBlockState()
                 .getOcclusionShape(EmptyBlockGetter.INSTANCE, POS).isEmpty());
+    }
+
+    @Test
+    void explicitOcclusionSurvivesFaceCullingPolicyForIndependentRenderers() {
+        BlockState state = ShapeBindingTestBlocks.NO_OCCLUSION.getEntry().defaultBlockState();
+        assertFalse(state.canOcclude());
+        assertTrue(BlockShapeBindings.resolveFull(state, ShapeSlot.OCCLUSION, Shapes::block).isEmpty());
+        assertEquals(Shapes.block().bounds(), BlockShapeBindings.authoredOcclusion(state).bounds());
+        assertNull(BlockShapeBindings.authoredOcclusion(ShapeBindingTestBlocks.FULL.getEntry().defaultBlockState()));
+        assertNull(BlockShapeBindings.authoredOcclusion(ShapeBindingTestBlocks.NATIVE_OVERRIDE.getEntry().defaultBlockState()));
     }
 
     @Test

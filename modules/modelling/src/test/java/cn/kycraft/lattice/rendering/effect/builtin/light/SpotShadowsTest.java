@@ -3,7 +3,9 @@ package cn.kycraft.lattice.rendering.effect.builtin.light;
 import cn.kycraft.lattice.rendering.lighting.LightFrame;
 import cn.kycraft.lattice.rendering.lighting.LightSource;
 import net.minecraft.world.phys.Vec3;
+import org.joml.FrustumIntersection;
 import org.joml.Matrix4d;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -11,10 +13,25 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SpotShadowsTest {
     private static final LightFrame SPOT = LightFrame.world(LightSource.spot(0, 0, 0).build());
     private static final LightFrame POINT = LightFrame.world(LightSource.point(0, 0, 0).build());
+
+    @Test
+    void narrowSpotReachesOverhangingPanelEvenWhenItMissesTheHostCell() {
+        Matrix4f view = new Matrix4f().perspective((float) Math.toRadians(4), 1, .01f, 2)
+                .lookAt(.5f, .9f, -1, .5f, .9f, 0, 0, 1, 0);
+        FrustumIntersection frustum = new FrustumIntersection(view);
+        // The beam crosses the lower 3/16 overhang of the panel directly above it.
+        assertTrue(frustum.testAab(0, 1 - 3 / 16f, -1 / 16f, 1, 2, 1 / 16f));
+        assertFalse(frustum.testAab(0, 1, 0, 1, 2, 1));
+        assertTrue(TerrainShadows.intersectsCasterCell(frustum, 0, 1, 0, 1));
+        assertTrue(TerrainShadows.intersectsCasterCell(frustum, 0, 1, 0, 16));
+        assertFalse(TerrainShadows.intersectsCasterCell(frustum, 0, 2, 0, 1));
+    }
 
     @Test
     void ordinarySpotsKeepPriorityAndRequiredSpotsUseNearestRemainingSlots() {

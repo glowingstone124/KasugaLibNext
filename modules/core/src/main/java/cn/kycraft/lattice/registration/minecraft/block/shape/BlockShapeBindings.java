@@ -7,6 +7,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.EnumMap;
@@ -140,6 +141,23 @@ public final class BlockShapeBindings {
         return shape == null ? nativeQuery.get() : shape;
     }
 
+    /**
+     * Returns the explicit occlusion binding before vanilla face occlusion policy is applied.
+     * Renderers can use this geometry independently of {@link BlockState#canOcclude()}.
+     *
+     * @param state exact registered state to query
+     * @return cached block-local shape in block units (including an explicit empty shape),
+     *         or {@code null} for an unbound, native or implicitly derived slot
+     * @throws NullPointerException if the state is null
+     */
+    @Nullable
+    public static VoxelShape authoredOcclusion(BlockState state) {
+        InstalledBlockShapes installed = INSTALLED.get(state.getBlock());
+        if (installed == null) return null;
+        ResolvedState resolved = installed.states().get(state);
+        return resolved == null ? null : resolved.authoredOcclusion();
+    }
+
     private static InstalledBlockShapes compile(
             Block block,
             BlockShapePlan plan,
@@ -182,6 +200,7 @@ public final class BlockShapeBindings {
     ) {
         EnumMap<ShapeSlot, VoxelShape> shapes = new EnumMap<>(ShapeSlot.class);
         Map<ShapeSlot, ShapeSelection> selections = binding.selections();
+        VoxelShape authoredOcclusion = null;
 
         for (ShapeSlot slot : ShapeSlot.values()) {
             ShapeSelection selection = selections.getOrDefault(slot, ShapeSelection.MISSING);
@@ -206,8 +225,9 @@ public final class BlockShapeBindings {
             VoxelShape voxel = converted.computeIfAbsent(resolved, MinecraftShapeAdapter::toVoxelShape);
             if (slot == ShapeSlot.COLLISION && !hasCollision(block)) {
                 voxel = Shapes.empty();
-            } else if (slot == ShapeSlot.OCCLUSION && !state.canOcclude()) {
-                voxel = Shapes.empty();
+            } else if (slot == ShapeSlot.OCCLUSION) {
+                if (!(selection instanceof ShapeSelection.Missing)) authoredOcclusion = voxel;
+                if (!state.canOcclude()) voxel = Shapes.empty();
             }
             shapes.put(slot, voxel);
         }
@@ -227,7 +247,7 @@ public final class BlockShapeBindings {
                 );
             }
         }
-        return new ResolvedState(indexed, full);
+        return new ResolvedState(indexed, full, authoredOcclusion);
     }
 
     private static Shape resolveGeometry(
@@ -264,6 +284,6 @@ public final class BlockShapeBindings {
         }
     }
 
-    private record ResolvedState(VoxelShape[] shapes, VoxelShape[] fullShapes) {
+    private record ResolvedState(VoxelShape[] shapes, VoxelShape[] fullShapes, @Nullable VoxelShape authoredOcclusion) {
     }
 }

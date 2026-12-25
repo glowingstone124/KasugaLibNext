@@ -75,7 +75,7 @@ A single model face casts from either side. The renderer samples both texture an
 
 Terrain uses the occlusion shapes of occluding blocks in loaded client chunks. Stone stops the beam, slabs block their occupied half, and ordinary glass and short grass let light through. The shadow camera follows the lens, so a wall outside the player's view still blocks the beam. The same spotlight depth passes run with an Iris shader pack active.
 
-For opaque panels that opt out of vanilla face occlusion (`canOcclude() == false`), add the block to the `lattice:world_light_occluders` block tag. Terrain shadows use the `getOcclusionShape` of tagged `RenderShape.MODEL` blocks. Leave glass and other light-transmitting blocks untagged.
+For opaque panels that opt out of vanilla face occlusion (`canOcclude() == false`), add the block to the `lattice:world_light_occluders` block tag. Terrain shadows use the explicit `occlusion` binding of tagged `RenderShape.MODEL` blocks when present, otherwise `getOcclusionShape`. This lets you set the shadow bounds independently of vanilla face culling and collision. Keep each shadow box within a quarter block of its host cell for reliable frustum culling. Leave glass and other light-transmitting blocks untagged.
 
 When separate spots represent a projected footprint and a visible shaft, enable shadows on both. These rainy-night captures toggle only the two low-beam shafts' shadow flags. The upper beam clears the wall in both views.
 
