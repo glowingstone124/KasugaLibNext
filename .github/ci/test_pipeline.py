@@ -1,6 +1,5 @@
 """Release regressions: preserve metadata, resume uploads, reject conflicting content."""
-from datetime import datetime, timedelta, timezone
-import hashlib
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -11,11 +10,12 @@ import threading
 import time
 from threading import Thread
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from zipfile import ZipFile
 
+import native_release
 import pipeline
 
 
@@ -49,28 +49,6 @@ def synthetic_native(platform):
     return bytes(header) + symbol
 
 
-def write_bundle_jar(path, natives=None, bindings=None):
-    natives = natives if natives is not None else {p: synthetic_native(p) for p in pipeline.PLATFORMS}
-    bindings = bindings if bindings is not None else {
-        name: b'class:' + name.encode() for name in pipeline.EVIDENCE_BINDING_CLASSES}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(path, 'w') as archive:
-        for platform, data in natives.items():
-            archive.writestr(f'native/{platform}/{pipeline.PLATFORMS[platform]}', data)
-        for name, data in bindings.items():
-            archive.writestr(name, data)
-    return path
-
-
-def create_probe_tree(root):
-    probe = root / '.github/ci/fixtures/native'
-    (probe / 'src/main/java/probe').mkdir(parents=True)
-    (probe / 'build.gradle').write_text("plugins { id 'application' }\n")
-    (probe / 'settings.gradle').write_text("rootProject.name = 'probe'\n")
-    (probe / 'src/main/java/probe/NativeProbe.java').write_text('class NativeProbe {}\n')
-    return probe
-
-
 def create_native_source_tree(root):
     base = root / 'modules/modelling/src/main/native'
     (base / 'box3d/src').mkdir(parents=True)
@@ -102,72 +80,7 @@ def metadata(version):
 
 
 class PublicationTest(unittest.TestCase):
-    def test_native_selection_keeps_old_attempts_and_chooses_latest_valid(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
 
-            def candidate(platform, attempt, valid=True, suffix=''):
-                folder = root / f'native-42-{attempt}-{platform}{suffix}'
-                file = folder / 'native' / platform / pipeline.PLATFORMS[platform]
-                file.parent.mkdir(parents=True)
-                file.write_bytes(synthetic_native(platform) + str(attempt).encode())
-                pipeline.write_json(folder / 'native-manifest.json', {
-                    'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'platform': platform,
-                    'native_input_hash': pipeline.native_input_hash(platform),
-                    'sha256': pipeline.digest(file) if valid else 'wrong',
-                    'artifact_run_id': '42', 'artifact_run_attempt': attempt,
-                })
-            for platform in pipeline.PLATFORMS:
-                candidate(platform, 1)
-            candidate('linux-x86_64', 2)
-            candidate('linux-x86_64', 3, valid=False)
-            with patch.dict(os.environ, {'GITHUB_RUN_ID': '42', 'GITHUB_RUN_ATTEMPT': '3'}):
-                selected = pipeline.select_native_artifacts([root])
-                self.assertEqual({'linux-x86_64': 2, 'windows-x86_64': 1, 'macos-aarch64': 1},
-                                 {p: value[0] for p, value in selected.items()})
-                candidate('linux-x86_64', 2, suffix='-duplicate')
-                with self.assertRaisesRegex(ValueError, 'Duplicate native'):
-                    pipeline.select_native_artifacts([root])
-
-    def test_gate_selects_latest_valid_jni_and_validates_old_bundle_inputs(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            bundle, jar, plan, manifest, natives = self._gate_bundle(root)
-            evidence = root / 'evidence'
-            common = {'success': True, 'source_sha': plan['source_sha'], 'version': plan['version'],
-                      'bundle_sha256': pipeline.digest(bundle / 'manifest.json')}
-            pipeline.write_json(evidence / 'consumer.json', dict(common, check='consumer'))
-            for platform in pipeline.PLATFORMS:
-                report = dict(common, check=f'native:{platform}', artifact_run_id='42', artifact_run_attempt=1,
-                              schema=pipeline.VERIFICATION_SCHEMA, verification_version=pipeline.VERIFICATION_VERSION,
-                              fingerprint=pipeline.evidence_fingerprint(platform, jar),
-                              library_sha256=pipeline.bytes_digest(natives[platform]))
-                # A newer assembly has different manifest provenance, same JNI inputs.
-                report['bundle_sha256'] = 'old-assembly'
-                pipeline.write_json(evidence / f'jni-evidence-42-1-{platform}' / 'evidence.json', report)
-            latest = dict(common, check='native:linux-x86_64', artifact_run_id='42', artifact_run_attempt=2,
-                          fingerprint=pipeline.evidence_fingerprint('linux-x86_64', jar))
-            pipeline.write_json(evidence / 'jni-evidence-42-2-linux-x86_64' / 'evidence.json', latest)
-            pipeline.write_json(evidence / 'jni-evidence-42-3-macos-aarch64' / 'evidence.json',
-                                dict(common, check='native:macos-aarch64', success=False,
-                                     artifact_run_id='42', artifact_run_attempt=3))
-            corrupt = evidence / 'jni-evidence-42-3-windows-x86_64' / 'corrupt.json'
-            corrupt.parent.mkdir(parents=True)
-            corrupt.write_text('not json')
-            args = SimpleNamespace(bundle=bundle, evidence=evidence, destination=root / 'gate.json',
-                                   client_combinations='none')
-            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
-                    patch.dict(os.environ, {'GITHUB_RUN_ID': '42', 'GITHUB_RUN_ATTEMPT': '3'}):
-                pipeline.gate(args)
-                receipt = json.loads(args.destination.read_text())
-                self.assertEqual({'linux-x86_64': 2, 'windows-x86_64': 1, 'macos-aarch64': 1},
-                                 {p: r['artifact_run_attempt'] for p, r in receipt['native'].items()})
-                old = evidence / 'jni-evidence-42-1-windows-x86_64' / 'evidence.json'
-                report = json.loads(old.read_text())
-                report['fingerprint'] = 'wrong'
-                pipeline.write_json(old, report)
-                with self.assertRaisesRegex(ValueError, 'Incomplete verification'):
-                    pipeline.gate(args)
 
     def test_http_get_retries_transient_errors_and_keeps_permanent_semantics(self):
         remote = pipeline.Reposilite('nightly')
@@ -295,78 +208,6 @@ class PublicationTest(unittest.TestCase):
                 server.server_close()
                 worker.join()
 
-    def test_assembly_updates_checksums_and_rejects_tampering(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-beta.3'}
-            repository = root / 'repository'
-            for group, artifact in pipeline.COORDINATES:
-                folder = repository / pipeline.coordinate_path(group, artifact, plan['version'])
-                folder.mkdir(parents=True)
-                (folder / f'{artifact}-{plan["version"]}.pom').write_text(
-                    '<project xmlns="http://maven.apache.org/POM/4.0.0">'
-                    f'<version>{plan["version"]}</version></project>')
-            jar = repository / pipeline.library_path(plan)
-            with ZipFile(jar, 'w') as archive:
-                archive.writestr('cn/kycraft/lattice/Lattice.class', b'test-fixture')
-                archive.writestr('META-INF/neoforge.mods.toml',
-                                 '[[mods]]\nmodId="lattice"\nversion="1.0.0-beta.3"\n')
-                for name in ['lattice.mixins.json', 'lattice_create.mixins.json', 'lattice_iris.mixins.json']:
-                    archive.writestr(name, '{}')
-                for name in RENDERING_ENTRIES:
-                    archive.writestr(name, b'fixture')
-            Path(str(jar) + '.sha1').write_text('stale-checksum')
-            native_artifacts = root / 'native-artifacts'
-            for platform, filename in pipeline.PLATFORMS.items():
-                native = native_artifacts / f'native-{platform}'
-                file = native / 'native' / platform / filename
-                file.parent.mkdir(parents=True)
-                file.write_bytes(synthetic_native(platform))
-                native_hash = pipeline.native_input_hash(platform)
-                reused = platform == 'windows-x86_64'
-                manifest_extra = {
-                    'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'native_input_hash': native_hash,
-                    'fingerprint': native_hash, 'reused': reused,
-                }
-                if reused:
-                    manifest_extra.update(
-                        source_run_url=f'https://github.com/{pipeline.source_repository()}/actions/runs/99',
-                        source_commit='b' * 40, source_repository=pipeline.source_repository(),
-                        source_event='schedule', source_trusted=True,
-                        verified_at=pipeline.utc_timestamp(),
-                    )
-                pipeline.write_json(native / 'native-manifest.json',
-                                    dict(plan, platform=platform, sha256=pipeline.digest(file),
-                                         **manifest_extra))
-            args = SimpleNamespace(plan='unused', destination=root / 'bundle',
-                                   repository=repository, natives=[native_artifacts])
-            with patch.object(pipeline, 'read_plan', return_value=plan):
-                pipeline.assemble(args)
-                pipeline.verify_bundle(args.destination)
-                final = args.destination / 'maven' / pipeline.library_path(plan)
-                self.assertEqual(hashlib.sha1(final.read_bytes()).hexdigest(),
-                                 Path(str(final) + '.sha1').read_text())
-                self.assertEqual(final.read_bytes(),
-                                 (args.destination / 'downloads/lattice-1.0.0-beta.3-all.jar').read_bytes())
-                bundle_manifest = json.loads((args.destination / 'manifest.json').read_text())
-                self.assertTrue(bundle_manifest['natives']['windows-x86_64']['reused'])
-                self.assertFalse(bundle_manifest['natives']['linux-x86_64']['reused'])
-                self.assertEqual(f'https://github.com/{pipeline.source_repository()}/actions/runs/99',
-                                 bundle_manifest['natives']['windows-x86_64']['source_run_url'])
-                second = root / 'second-bundle'
-                with patch.dict(os.environ, {'GITHUB_RUN_ID': '100', 'GITHUB_RUN_ATTEMPT': '2'}):
-                    pipeline.assemble(SimpleNamespace(**dict(vars(args), destination=second)))
-                fixed = [p for p in (args.destination / 'maven').rglob('*') if p.is_file()]
-                for file in fixed:
-                    self.assertEqual(file.read_bytes(), (second / 'maven' / file.relative_to(args.destination / 'maven')).read_bytes())
-                pipeline.assemble(args)
-                pipeline.verify_bundle(args.destination)
-                with ZipFile(final) as archive:
-                    self.assertEqual(sorted(archive.namelist()), archive.namelist())
-                    self.assertTrue(all(info.date_time == (1980, 1, 1, 0, 0, 0) for info in archive.infolist()))
-                final.write_bytes(b'corrupted-after-verification')
-                with self.assertRaises(ValueError):
-                    pipeline.verify_bundle(args.destination)
 
     def test_metadata_preserves_history_and_does_not_downgrade_latest(self):
         old = metadata('1.0.1-release')
@@ -499,6 +340,7 @@ class PublicationTest(unittest.TestCase):
             output_file = root / 'github-output'
             args = SimpleNamespace(channel='nightly', serial='1', destination=str(root / 'plan'))
             with patch.object(pipeline.subprocess, 'check_output', return_value=head + '\n'), \
+                    patch.object(pipeline, 'maven_native', return_value={'version': '1.0.0-aaaaaaaaaa'}), \
                     patch.object(pipeline, 'gradle', side_effect=fake_gradle), \
                     patch.object(pipeline, 'utc_now',
                                  return_value=datetime(2026, 12, 21, 23, 59, 59, tzinfo=timezone.utc)), \
@@ -614,82 +456,98 @@ class PublicationTest(unittest.TestCase):
             server.server_close()
             worker.join()
 
-    def test_gate_rejects_evidence_for_different_binary(self):
+
+    def test_frozen_aggregate_preserves_maven_bytes_and_checks_native_receipts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'manifest.json').write_text('{}')
+            version = '1.0.0-beta.3'
+            natives = {p: synthetic_native(p) for p in pipeline.PLATFORMS}
+            native = {'gav': 'cn.kycraft.lattice:native-box3d:1.0.0-aaaaaaaaaa',
+                      'platforms': {p: {'sha256': pipeline.bytes_digest(data)} for p, data in natives.items()},
+                      'jar_sha256': '1' * 64, 'source_sha': 'a' * 40,
+                      'runtime': {p: {'mode': 'publisher-smoke', 'success': True, 'jar_sha256': '1' * 64,
+                                      'source_sha': 'a' * 40, 'sha256': pipeline.bytes_digest(data)}
+                                  for p, data in natives.items()}}
+            plan = {'source_sha': 'a' * 40, 'version': version, 'native': native}
+            repo = root / 'repository'
+            for group, artifact in pipeline.COORDINATES:
+                coordinate = repo / pipeline.coordinate_path(group, artifact, version)
+                coordinate.mkdir(parents=True)
+                (coordinate / f'{artifact}-{version}.pom').write_text(
+                    '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                    f'<version>{version}</version></project>')
+            jar = repo / pipeline.library_path(plan)
+            with ZipFile(jar, 'w') as archive:
+                archive.writestr('META-INF/neoforge.mods.toml', f'[[mods]]\nmodId="lattice"\nversion="{version}"')
+                for name in (*RENDERING_ENTRIES, 'cn/kycraft/lattice/Lattice.class', 'lattice.mixins.json',
+                             'lattice_create.mixins.json', 'lattice_iris.mixins.json',
+                             native_release.LICENSE, native_release.NOTICES):
+                    archive.writestr(name, b'fixture')
+                for platform, data in natives.items():
+                    archive.writestr(native_release.ENTRIES[platform], data)
+            bundle = root / 'bundle'
+            destination = root / 'verification.json'
             evidence = root / 'evidence'
-            evidence.mkdir()
-            pipeline.write_json(evidence / 'consumer.json', {
-                'check': 'consumer', 'success': True, 'source_sha': 'a' * 40,
-                'version': '1.0.0-beta.3', 'bundle_sha256': 'wrong-binary'})
-            args = type('Args', (), {'bundle': root, 'evidence': evidence,
-                                    'destination': root / 'verified.json',
-                                    'client_combinations': 'none,create,iris,create-iris'})()
-            with patch.object(pipeline, 'verify_bundle', return_value=({'source_sha': 'a' * 40,
-                                                                       'version': '1.0.0-beta.3'}, {})):
-                with self.assertRaises(ValueError):
-                    pipeline.gate(args)
-            self.assertFalse((root / 'verified.json').exists())
+            with patch.object(pipeline, 'read_plan', return_value=plan):
+                pipeline.assemble(SimpleNamespace(plan='ignored', repository=repo, destination=bundle))
+                download = bundle / 'downloads' / f'lattice-{version}-all.jar'
+                self.assertEqual(jar.read_bytes(), download.read_bytes())
+                self.assertEqual(jar.read_bytes(), (bundle / 'maven' / pipeline.library_path(plan)).read_bytes())
+                args = SimpleNamespace(bundle=bundle, destination=evidence / 'consumer.json')
+                pipeline.evidence(args, 'consumer', 'consumer fixture')
+                gate = SimpleNamespace(bundle=bundle, evidence=evidence, destination=destination)
+                with self.assertRaisesRegex(ValueError, 'client:none'):
+                    pipeline.gate(gate)
+                pipeline.evidence(SimpleNamespace(bundle=bundle, destination=evidence / 'client.json'),
+                                  'client:none', 'client fixture')
+                pipeline.gate(gate)
+                self.assertEqual(native, json.loads(destination.read_text())['native'])
+                archive = bundle / 'maven' / pipeline.library_path(plan)
+                archive.write_bytes(b'tampered')
+                with self.assertRaisesRegex(ValueError, 'Distribution checksum mismatch'):
+                    pipeline.verify_bundle(bundle)
 
-    def test_client_check_uses_process_result_without_evidence_artifact(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            fixture = root / '.github/ci/fixtures/client'
-            result = fixture / 'run/result.json'
-            result.parent.mkdir(parents=True)
-            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-beta.3'}
+    def test_native_immutable_upload_verifies_a_timeout_and_rejects_conflicting_bytes(self):
+        remote = Mock()
+        remote.get.side_effect = [None, b'candidate', b'candidate', b'other']
+        remote.exchange.return_value = (524, b'', {})
+        self.assertEqual('uploaded', native_release.put_immutable(remote, 'candidate.jar', b'candidate'))
+        self.assertEqual('reused', native_release.put_immutable(remote, 'candidate.jar', b'candidate'))
+        with self.assertRaisesRegex(ValueError, 'immutable file differs'):
+            native_release.put_immutable(remote, 'candidate.jar', b'candidate')
+        remote.exchange.assert_called_once_with('PUT', 'candidate.jar', b'candidate',
+                                                condition={'If-None-Match': '*'})
 
-            def run_client(*args, **kwargs):
-                pipeline.write_json(result, {
-                    'success': True, 'compat': 'create',
-                    'renderer': 'test-renderer', 'gl': '4.5'})
+    def test_native_metadata_rechecks_etag_after_a_concurrent_update(self):
+        remote = Mock()
+        existing = b'<metadata><groupId>cn.kycraft.lattice</groupId><artifactId>native-box3d</artifactId><versioning><versions><version>1.0.0-cccccccccc</version></versions></versioning></metadata>'
+        requests = []
+        content = None
 
-            with patch.object(pipeline, 'ROOT', root), \
-                    patch.object(pipeline, 'verify_bundle', return_value=(plan, {'library': 'test.jar'})), \
-                    patch.object(pipeline, 'gradle', side_effect=run_client):
-                pipeline.client_check(SimpleNamespace(compat='create', bundle=root))
+        def exchange(method, key, data=None, condition=None):
+            nonlocal content
+            requests.append((method, condition))
+            if method == 'GET':
+                return (404, b'', {}) if len(requests) == 1 else (200, existing, {'ETag': '"updated"'})
+            if len(requests) == 2:
+                return 412, b'', {}
+            content = data
+            return 201, b'', {}
 
-            self.assertFalse((root / 'evidence-client-create.json').exists())
-
-    def test_gate_records_client_matrix_success_without_client_artifacts(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest = root / 'manifest.json'
-            manifest.write_text('{}')
-            evidence = root / 'evidence'
-            evidence.mkdir()
-            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-beta.3'}
-            common = {
-                'success': True,
-                'source_sha': plan['source_sha'],
-                'version': plan['version'],
-                'bundle_sha256': pipeline.digest(manifest),
-            }
-            for check in ['consumer', *[f'native:{platform}' for platform in pipeline.PLATFORMS]]:
-                pipeline.write_json(evidence / f'{check.replace(":", "-")}.json',
-                                    dict(common, check=check))
-            args = SimpleNamespace(
-                bundle=root,
-                evidence=evidence,
-                destination=root / 'verification.json',
-                client_combinations='none',
-            )
-            with patch.object(pipeline, 'verify_bundle', return_value=(plan, {})):
-                with self.assertRaises(ValueError):
-                    pipeline.gate(SimpleNamespace(**dict(vars(args), client_combinations='none,create')))
-                pipeline.gate(args)
-            result = json.loads((root / 'verification.json').read_text())
-            self.assertEqual({
-                'client:none', 'consumer', 'native:linux-x86_64', 'native:macos-aarch64',
-                'native:windows-x86_64',
-            }, set(result['checks']))
+        remote.exchange.side_effect = exchange
+        remote.get.side_effect = lambda path: content
+        with patch.object(native_release.time, 'sleep'):
+            native_release.update_metadata(remote, '1.0.0-aaaaaaaaaa')
+        self.assertEqual([('GET', None), ('PUT', {'If-None-Match': '*'}),
+                          ('GET', None), ('PUT', {'If-Match': '"updated"'})], requests)
+        root = ET.fromstring(content)
+        self.assertEqual(['1.0.0-cccccccccc', '1.0.0-aaaaaaaaaa'],
+                         [node.text for node in root.findall('versioning/versions/version')])
 
     def test_native_input_hash_stability_sensitivity_and_exclusions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             base = create_native_source_tree(root)
-            probe_dir = create_probe_tree(root)
             linux = pipeline.native_input_hash('linux-x86_64', root)
             self.assertEqual(linux, pipeline.native_input_hash('linux-x86_64', root))
             self.assertNotEqual(linux, pipeline.native_input_hash('macos-aarch64', root))
@@ -724,378 +582,7 @@ class PublicationTest(unittest.TestCase):
             core.write_bytes(original.replace(b'\n', b'\r\n'))
             self.assertEqual(linux, pipeline.native_input_hash('linux-x86_64', root))
             core.write_bytes(original)
-            probe_hash = pipeline.probe_fingerprint(root)
-            self.assertEqual(probe_hash, pipeline.probe_fingerprint(root))
-            (probe_dir / 'build').mkdir()
-            (probe_dir / 'build/ignored.txt').write_text('ignored')
-            self.assertEqual(probe_hash, pipeline.probe_fingerprint(root))
-            (probe_dir / 'build.gradle').write_text("plugins { id 'java' }\n")
-            self.assertNotEqual(probe_hash, pipeline.probe_fingerprint(root))
-            repository_code = pipeline.repository_cache_code()
-            self.assertEqual(64, len(repository_code))
-            self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith(
-                f'lattice-native-linux-x86_64-v1-{repository_code}-'))
-            self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith(
-                f'lattice-native-windows-x86_64-v2-{repository_code}-'))
-            self.assertEqual(64, len(pipeline.native_cache_key('linux-x86_64').rsplit('-', 1)[1]))
-            self.assertEqual(64, len(pipeline.native_cache_key('windows-x86_64').rsplit('-', 1)[1]))
 
-    def test_evidence_fingerprint_stability_and_sensitivity(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            probe = create_probe_tree(root)
-            jar = write_bundle_jar(root / 'library.jar')
-            base = pipeline.evidence_fingerprint('linux-x86_64', jar, root)
-            self.assertEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
-            self.assertNotEqual(base, pipeline.evidence_fingerprint('macos-aarch64', jar, root))
-            self.assertNotEqual(base, pipeline.evidence_fingerprint('windows-x86_64', jar, root))
-            natives = {p: synthetic_native(p) for p in pipeline.PLATFORMS}
-            natives['linux-x86_64'] = synthetic_native('linux-x86_64') + b'extra'
-            write_bundle_jar(jar, natives=natives)
-            changed_native = pipeline.evidence_fingerprint('linux-x86_64', jar, root)
-            self.assertNotEqual(base, changed_native)
-            write_bundle_jar(jar)
-            bindings = {name: b'class:' + name.encode() for name in pipeline.EVIDENCE_BINDING_CLASSES}
-            bindings[pipeline.EVIDENCE_BINDING_CLASSES[0]] += b'changed'
-            write_bundle_jar(jar, bindings=bindings)
-            self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
-            write_bundle_jar(jar)
-            (probe / 'src/main/java/probe/NativeProbe.java').write_text('class Other {}\n')
-            self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
-            with patch.object(pipeline, 'VERIFICATION_VERSION', pipeline.VERIFICATION_VERSION + 1):
-                self.assertNotEqual(base, pipeline.evidence_fingerprint('linux-x86_64', jar, root))
-            repository_code = pipeline.repository_cache_code()
-            self.assertTrue(pipeline.evidence_cache_key('macos-aarch64', base).startswith(
-                f'lattice-evidence-macos-aarch64-v1-{repository_code}-'))
-            self.assertTrue(pipeline.evidence_cache_key('linux-x86_64', base).startswith(
-                f'lattice-evidence-linux-x86_64-v1-{repository_code}-'))
-            self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', base).startswith(
-                f'lattice-evidence-windows-x86_64-v2-{repository_code}-'))
-
-    def test_native_restore_validates_manifest_and_reuses_provenance(self):
-        platform = 'linux-x86_64'
-        fingerprint = pipeline.native_input_hash(platform)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            cache = root / 'cache' / platform
-            data = synthetic_native(platform)
-            file = cache / 'native' / platform / pipeline.PLATFORMS[platform]
-            file.parent.mkdir(parents=True)
-            file.write_bytes(data)
-            manifest = {
-                'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'platform': platform,
-                'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
-                'sha256': pipeline.bytes_digest(data), 'native_input_hash': fingerprint,
-                'fingerprint': fingerprint, 'reused': False, 'source_commit': 'a' * 40,
-                'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/7',
-                'source_repository': pipeline.source_repository(),
-                'source_event': 'workflow_dispatch', 'source_trusted': True,
-                'verified_at': pipeline.utc_timestamp(),
-            }
-            manifest_path = cache / 'native-manifest.json'
-            pipeline.write_json(manifest_path, manifest)
-            restored = pipeline.restore_native_platform(platform, cache, root / 'out')
-            self.assertTrue(restored['reused'])
-            self.assertEqual(fingerprint, restored['native_input_hash'])
-            self.assertEqual(fingerprint, restored['fingerprint'])
-            self.assertEqual(manifest['source_run_url'], restored['source_run_url'])
-            self.assertEqual(manifest['source_commit'], restored['source_commit'])
-            self.assertEqual(manifest['verified_at'], restored['verified_at'])
-            target = root / 'out' / platform / 'native' / platform / pipeline.PLATFORMS[platform]
-            self.assertEqual(data, target.read_bytes())
-            for mutate in [
-                lambda m: m.update(native_input_hash='0' * 64),
-                lambda m: m.update(source_trusted=False),
-                lambda m: m.update(source_event='pull_request'),
-                lambda m: m.pop('source_run_url'),
-                lambda m: m.update(source_run_url='https://example.com/run'),
-            ]:
-                candidate = json.loads(json.dumps(manifest))
-                mutate(candidate)
-                pipeline.write_json(manifest_path, candidate)
-                with self.assertRaises(ValueError):
-                    pipeline.restore_native_platform(platform, cache, root / 'out2')
-            pipeline.write_json(manifest_path, manifest)
-            file.write_bytes(data + b'tamper')
-            with self.assertRaises(ValueError):
-                pipeline.restore_native_platform(platform, cache, root / 'out3')
-
-    def test_native_restore_outputs_missed_platforms_json(self):
-        platform = 'linux-x86_64'
-        fingerprint = pipeline.native_input_hash(platform)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            cache = root / 'cache' / platform
-            data = synthetic_native(platform)
-            file = cache / 'native' / platform / pipeline.PLATFORMS[platform]
-            file.parent.mkdir(parents=True)
-            file.write_bytes(data)
-            pipeline.write_json(cache / 'native-manifest.json', {
-                'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'platform': platform,
-                'sha256': pipeline.bytes_digest(data), 'native_input_hash': fingerprint,
-                'fingerprint': fingerprint, 'reused': False, 'source_commit': 'a' * 40,
-                'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/7',
-                'source_repository': pipeline.source_repository(),
-                'source_event': 'schedule', 'source_trusted': True,
-                'verified_at': pipeline.utc_timestamp(), 'source_sha': 'a' * 40,
-                'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
-            })
-            output_file = root / 'github-output.txt'
-            args = SimpleNamespace(destination=str(root / 'restored'), cache_root=str(root / 'cache'),
-                                   hits='linux-x86_64=true,windows-x86_64=false,macos-aarch64=false',
-                                   trusted='true')
-            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file),
-                                         'GITHUB_EVENT_NAME': 'workflow_dispatch'}):
-                pipeline.native_restore(args)
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual('true', values['hit_linux_x86_64'])
-            self.assertEqual('false', values['hit_windows_x86_64'])
-            self.assertEqual(['windows-x86_64', 'macos-aarch64'], json.loads(values['missed_platforms']))
-            self.assertEqual(['windows-x86_64', 'macos-aarch64'],
-                             json.loads((root / 'restored/missed-platforms.json').read_text()))
-            # Untrusted runs ignore cache hits entirely.
-            output_file.unlink()
-            args.trusted = 'false'
-            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file),
-                                         'GITHUB_EVENT_NAME': 'workflow_dispatch'}):
-                pipeline.native_restore(args)
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual(['linux-x86_64', 'windows-x86_64', 'macos-aarch64'],
-                             json.loads(values['missed_platforms']))
-
-    def test_native_keys_json_schema(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            output_file = root / 'github-output.txt'
-            destination = root / 'native-keys.json'
-            args = SimpleNamespace(destination=str(destination))
-            with patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file)}):
-                pipeline.native_keys(args)
-            result = json.loads(destination.read_text())
-            self.assertEqual(pipeline.NATIVE_MANIFEST_SCHEMA, result['schema'])
-            self.assertEqual(set(pipeline.PLATFORMS), set(result['natives']))
-            for platform, entry in result['natives'].items():
-                self.assertEqual(64, len(entry['native_input_hash']))
-                version = 'v2' if platform == 'windows-x86_64' else 'v1'
-                self.assertEqual(
-                    f'lattice-native-{platform}-{version}-{pipeline.repository_cache_code()}-{entry["native_input_hash"]}',
-                    entry['key'])
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual(result['natives']['linux-x86_64']['key'], values['key_linux_x86_64'])
-
-    def test_evidence_restore_emits_reused_evidence_and_misses(self):
-        bundle = None
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            bundle = root / 'bundle'
-            bundle.mkdir()
-            (bundle / 'manifest.json').write_text('{}')
-            jar = write_bundle_jar(bundle / 'library.jar')
-            plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'}
-            manifest = {'library': 'library.jar'}
-            platform = 'linux-x86_64'
-            fingerprint = pipeline.evidence_fingerprint(platform, jar)
-            cached = {
-                'check': f'native:{platform}', 'success': True,
-                'schema': pipeline.VERIFICATION_SCHEMA,
-                'verification_version': pipeline.VERIFICATION_VERSION,
-                'fingerprint': fingerprint,
-                'library_sha256': pipeline.jar_native_sha256(jar, platform),
-                'bundle_sha256': 'c' * 64,
-                'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/42',
-                'source_commit': 'b' * 40,
-                'source_repository': pipeline.source_repository(),
-                'source_event': 'schedule', 'source_trusted': True,
-                'verified_at': pipeline.utc_timestamp(),
-            }
-            cache = root / 'cache'
-            pipeline.write_json(cache / platform / 'evidence.json', cached)
-            output_file = root / 'github-output.txt'
-            args = SimpleNamespace(bundle=str(bundle), cache_root=str(cache),
-                                   hits='linux-x86_64=true,windows-x86_64=true,macos-aarch64=false',
-                                   trusted='true', destination=str(root / 'reused'))
-            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
-                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file),
-                                            'GITHUB_EVENT_NAME': 'workflow_dispatch'}):
-                pipeline.evidence_restore(args)
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual('true', values['hit_linux_x86_64'])
-            self.assertEqual('false', values['hit_windows_x86_64'])
-            self.assertEqual(['windows-x86_64', 'macos-aarch64'], json.loads(values['missed_platforms']))
-            reused = json.loads((root / 'reused' / platform /
-                                 f'jni-evidence-{platform}.json').read_text())
-            self.assertEqual('reused', reused['mode'])
-            self.assertTrue(reused['success'])
-            self.assertEqual(fingerprint, reused['fingerprint'])
-            self.assertEqual(cached['library_sha256'], reused['library_sha256'])
-            self.assertEqual(cached['source_run_url'], reused['source_run_url'])
-            self.assertEqual(cached['source_commit'], reused['source_commit'])
-            self.assertEqual(cached['verified_at'], reused['verified_at'])
-            # Expired cached evidence is treated as a miss.
-            expired = dict(cached)
-            expired['verified_at'] = pipeline.utc_timestamp(
-                pipeline.utc_now() - timedelta(days=31))
-            pipeline.write_json(cache / platform / 'evidence.json', expired)
-            output_file.unlink()
-            args.destination = str(root / 'reused-expired')
-            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
-                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file),
-                                            'GITHUB_EVENT_NAME': 'workflow_dispatch'}):
-                pipeline.evidence_restore(args)
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual(['linux-x86_64', 'windows-x86_64', 'macos-aarch64'],
-                             json.loads(values['missed_platforms']))
-
-    def _gate_bundle(self, root):
-        bundle = root / 'bundle'
-        bundle.mkdir()
-        (bundle / 'manifest.json').write_text('{}')
-        natives = {p: synthetic_native(p) for p in pipeline.PLATFORMS}
-        jar = write_bundle_jar(bundle / 'library.jar', natives=natives)
-        plan = {'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'}
-        manifest = {'library': 'library.jar'}
-        return bundle, jar, plan, manifest, natives
-
-    def _reused_evidence(self, platform, jar, natives, **overrides):
-        record = {
-            'check': f'native:{platform}', 'mode': 'reused', 'success': True,
-            'schema': pipeline.VERIFICATION_SCHEMA,
-            'verification_version': pipeline.VERIFICATION_VERSION,
-            'fingerprint': pipeline.evidence_fingerprint(platform, jar),
-            'library_sha256': pipeline.bytes_digest(natives[platform]),
-            'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/321',
-            'source_commit': 'b' * 40, 'source_repository': pipeline.source_repository(),
-            'source_event': 'schedule', 'source_trusted': True,
-            'verified_at': pipeline.utc_timestamp(),
-        }
-        record.update(overrides)
-        return record
-
-    def _write_gate_evidence(self, root, bundle, jar, plan, natives, mode):
-        evidence = root / 'evidence'
-        evidence.mkdir(exist_ok=True)
-        for file in evidence.glob('*.json'):
-            file.unlink()
-        bundle_digest = pipeline.digest(bundle / 'manifest.json')
-        common = {
-            'success': True, 'source_sha': plan['source_sha'],
-            'version': plan['version'], 'bundle_sha256': bundle_digest,
-        }
-        pipeline.write_json(evidence / 'consumer.json', dict(common, check='consumer'))
-        if mode == 'fresh':
-            for platform in pipeline.PLATFORMS:
-                pipeline.write_json(evidence / f'native-{platform}.json',
-                                    dict(common, check=f'native:{platform}',
-                                         fingerprint=pipeline.evidence_fingerprint(platform, jar),
-                                         library_sha256=pipeline.bytes_digest(natives[platform]),
-                                         source_run_url='https://github.com/example/run/1'))
-        else:
-            for platform in pipeline.PLATFORMS:
-                pipeline.write_json(evidence / f'native-{platform}.json',
-                                    self._reused_evidence(platform, jar, natives))
-        return evidence, common
-
-    def test_gate_accepts_fresh_and_reused_with_receipt(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            bundle, jar, plan, manifest, natives = self._gate_bundle(root)
-            fresh_evidence, _ = self._write_gate_evidence(root, bundle, jar, plan, natives, 'fresh')
-            fresh_args = SimpleNamespace(bundle=bundle, evidence=fresh_evidence,
-                                         destination=root / 'fresh.json',
-                                         client_combinations='none')
-            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)):
-                pipeline.gate(fresh_args)
-            fresh = json.loads(fresh_args.destination.read_text())
-            self.assertTrue(fresh['success'])
-            self.assertEqual({p: 'fresh' for p in pipeline.PLATFORMS},
-                             {p: v['mode'] for p, v in fresh['native'].items()})
-            for value in fresh['native'].values():
-                self.assertEqual(64, len(value['fingerprint']))
-
-            reused_evidence, _ = self._write_gate_evidence(root, bundle, jar, plan, natives, 'reused')
-            reused_args = SimpleNamespace(bundle=bundle, evidence=reused_evidence,
-                                          destination=root / 'reused.json',
-                                          client_combinations='none')
-            with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)):
-                pipeline.gate(reused_args)
-            reused = json.loads(reused_args.destination.read_text())
-            self.assertTrue(reused['success'])
-            self.assertEqual({p: 'reused' for p in pipeline.PLATFORMS},
-                             {p: v['mode'] for p, v in reused['native'].items()})
-            for value in reused['native'].values():
-                self.assertEqual(64, len(value['fingerprint']))
-                self.assertIn('/actions/runs/321', value['source_run_url'])
-                self.assertGreaterEqual(value['age_seconds'], 0)
-
-    def test_gate_rejects_invalid_reused_evidence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            bundle, jar, plan, manifest, natives = self._gate_bundle(root)
-            for platform in pipeline.PLATFORMS:
-                record = self._reused_evidence(platform, jar, natives)
-                cases = {
-                    'fingerprint': dict(fingerprint='0' * 64),
-                    'library': dict(library_sha256='0' * 64),
-                    'missing': {key: value for key, value in record.items() if key != 'source_run_url'},
-                    'untrusted': dict(source_trusted=False),
-                    'untrusted_event': dict(source_event='pull_request'),
-                    'wrong_repo': dict(source_repository='attacker/fork'),
-                    'expired': dict(verified_at=pipeline.utc_timestamp(
-                        pipeline.utc_now() - timedelta(days=31))),
-                    'schema': dict(schema=pipeline.VERIFICATION_SCHEMA + 1),
-                    'version': dict(verification_version=pipeline.VERIFICATION_VERSION + 1),
-                    'success': dict(success=False),
-                }
-                for name, override in cases.items():
-                    evidence = root / f'evidence-{platform}-{name}'
-                    evidence.mkdir()
-                    common = {
-                        'success': True, 'source_sha': plan['source_sha'],
-                        'version': plan['version'],
-                        'bundle_sha256': pipeline.digest(bundle / 'manifest.json'),
-                    }
-                    for other in pipeline.PLATFORMS:
-                        if other != platform:
-                            candidate = self._reused_evidence(other, jar, natives)
-                        elif name == 'missing':
-                            candidate = {key: value for key, value in record.items()
-                                         if key != 'source_run_url'}
-                        else:
-                            candidate = dict(record, **override)
-                        pipeline.write_json(evidence / f'native-{other}.json', candidate)
-                    pipeline.write_json(evidence / 'consumer.json', dict(common, check='consumer'))
-                    args = SimpleNamespace(bundle=bundle, evidence=evidence,
-                                           destination=root / f'rejected-{platform}-{name}.json',
-                                           client_combinations='none')
-                    with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)):
-                        with self.assertRaises(ValueError, msg=f'{platform}:{name}'):
-                            pipeline.gate(args)
-                    self.assertFalse(args.destination.exists())
-
-    def test_evidence_keys_json_schema(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            jar = write_bundle_jar(root / 'library.jar')
-            output_file = root / 'github-output.txt'
-            destination = root / 'evidence-keys.json'
-            args = SimpleNamespace(bundle=str(root), destination=str(destination))
-            with patch.object(pipeline, 'verify_bundle',
-                              return_value=({'source_sha': 'a' * 40, 'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa'},
-                                            {'library': 'library.jar'})), \
-                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file)}):
-                pipeline.evidence_keys(args)
-            result = json.loads(destination.read_text())
-            self.assertEqual(pipeline.VERIFICATION_SCHEMA, result['schema'])
-            self.assertEqual(pipeline.VERIFICATION_VERSION, result['verification_version'])
-            self.assertEqual(set(pipeline.PLATFORMS), set(result['evidence']))
-            for platform, entry in result['evidence'].items():
-                self.assertEqual(pipeline.evidence_fingerprint(platform, jar), entry['fingerprint'])
-                version = 'v2' if platform == 'windows-x86_64' else 'v1'
-                self.assertEqual(
-                    f'lattice-evidence-{platform}-{version}-{pipeline.repository_cache_code()}-{entry["fingerprint"]}',
-                    entry['key'])
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual(result['evidence']['macos-aarch64']['key'], values['key_macos_aarch64'])
 
     def test_static_native_binary_validation(self):
         for platform in pipeline.PLATFORMS:
@@ -1116,38 +603,6 @@ class PublicationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pipeline.validate_native_binary('linux-x86_64', bytes(linux))
 
-
-    def test_cache_namespace_follows_repository_rename_without_accepting_old_alias(self):
-        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
-            self.assertEqual('latticeteam/lattice', pipeline.source_repository())
-            code = pipeline.repository_cache_code()
-            self.assertEqual(64, len(code))
-        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'latticeteam/lattice'}):
-            self.assertEqual(code, pipeline.repository_cache_code())
-        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
-            current = pipeline.native_cache_key('linux-x86_64', 'a' * 64)
-            self.assertNotEqual(
-                f'lattice-native-linux-x86_64-v1-{"a" * 64}', current)
-            self.assertTrue(current.endswith('-' + 'a' * 64))
-        for retired in ('KasugaLibGroup/KasugaLibNext', 'kasugalibgroup/kasugalibnext'):
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': retired}):
-                with self.assertRaisesRegex(ValueError, 'retired|Retired'):
-                    pipeline.source_repository()
-                with self.assertRaisesRegex(ValueError, 'retired|Retired'):
-                    pipeline.repository_cache_code()
-        # Cached records from the retired repository alias are never accepted.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            bundle, jar, plan, manifest, natives = self._gate_bundle(root)
-            record = self._reused_evidence('linux-x86_64', jar, natives,
-                                           source_repository='KasugaLibGroup/KasugaLibNext')
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}):
-                with self.assertRaisesRegex(ValueError, 'repository'):
-                    pipeline.validate_source_provenance(record)
-        # Another repository produces a distinct key for identical inputs.
-        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'OtherTeam/Lattice'}):
-            self.assertNotEqual(code, pipeline.repository_cache_code())
-            self.assertNotEqual(current, pipeline.native_cache_key('linux-x86_64', 'a' * 64))
 
     def test_publish_preflights_files_concurrently_before_any_write(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1278,6 +733,7 @@ class PublicationTest(unittest.TestCase):
             with patch.object(pipeline, 'verify_bundle', return_value=(plan, manifest)), \
                     patch.object(pipeline, 'Reposilite', return_value=Remote()), \
                     patch.object(pipeline, 'gradle', side_effect=lambda *a, **kw: gradle_calls.append((a, kw))), \
+                    patch.object(pipeline, 'native_preflight'), \
                     patch.object(pipeline, 'evidence', side_effect=lambda *a, **kw: evidence_calls.append((a, kw))):
                 pipeline.repository_check(args)
             self.assertGreaterEqual(state['max_active'], 2)
@@ -1303,27 +759,6 @@ class PublicationTest(unittest.TestCase):
                     pipeline.repository_check(args)
                 gradle.assert_not_called()
 
-    def test_windows_cache_cross_os_wiring(self):
-        root = Path(__file__).resolve().parents[2]
-        prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
-        jni_cache = (root / '.github/workflows/reuse-jni-cache.yml').read_text()
-        native_build = (root / '.github/workflows/reuse-native-build.yml').read_text()
-        native_check = (root / '.github/workflows/reuse-native-check.yml').read_text()
-        # Only the Windows restore steps opt into cross-OS archives.
-        self.assertEqual(1, prepare.count('enableCrossOsArchive: true'))
-        self.assertIn('key_windows_x86_64', prepare.split('enableCrossOsArchive: true')[0])
-        self.assertEqual(1, jni_cache.count('enableCrossOsArchive: true'))
-        self.assertIn('key_windows_x86_64', jni_cache.split('enableCrossOsArchive: true')[0])
-        # Save steps enable it conditionally for Windows.
-        self.assertIn("enableCrossOsArchive: ${{ inputs.platform == 'windows-x86_64' }}", native_build)
-        self.assertIn("enableCrossOsArchive: ${{ inputs.platform == 'windows-x86_64' }}", native_check)
-        # Windows keys are bumped to v2; Linux/macOS stay on v1.
-        code = pipeline.repository_cache_code()
-        self.assertTrue(pipeline.native_cache_key('linux-x86_64').startswith(f'lattice-native-linux-x86_64-v1-{code}-'))
-        self.assertTrue(pipeline.native_cache_key('macos-aarch64').startswith(f'lattice-native-macos-aarch64-v1-{code}-'))
-        self.assertTrue(pipeline.native_cache_key('windows-x86_64').startswith(f'lattice-native-windows-x86_64-v2-{code}-'))
-        self.assertTrue(pipeline.evidence_cache_key('windows-x86_64', 'a' * 64).startswith(
-            f'lattice-evidence-windows-x86_64-v2-{code}-'))
 
     def test_run_retries_transient_download_failure_then_succeeds(self):
         outputs = [
@@ -1387,6 +822,9 @@ class PublicationTest(unittest.TestCase):
                 'build_id': 'a' * 40, 'nightly_date': '20261221'}
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / 'base'
+            prepared = Path(directory) / 'native-box3d.jar'
+            prepared.write_bytes(b'prepared jar')
+            plan['native'] = {'jar_sha256': pipeline.digest(prepared)}
             calls = []
             with patch.object(pipeline, 'read_plan', return_value=plan), \
                     patch.object(pipeline, 'gradle', side_effect=lambda args, **kw: calls.append((args, kw))):
@@ -1398,7 +836,7 @@ class PublicationTest(unittest.TestCase):
                 }
                 for part, (tasks, publishes) in expected.items():
                     calls.clear()
-                    pipeline.build(SimpleNamespace(plan='unused', destination=str(destination),
+                    pipeline.build(SimpleNamespace(plan=prepared.with_name('plan.json'), destination=str(destination),
                                                    part=part))
                     self.assertEqual(1, len(calls))
                     command, kwargs = calls[0]
@@ -1408,7 +846,7 @@ class PublicationTest(unittest.TestCase):
                         if publishes else self.assertNotIn('-PlatticeMavenNightlyUrl', ' '.join(command))
                     self.assertTrue(destination.is_dir())
                 with self.assertRaisesRegex(ValueError, 'Unsupported build part'):
-                    pipeline.build(SimpleNamespace(plan='unused', destination=str(destination),
+                    pipeline.build(SimpleNamespace(plan=prepared.with_name('plan.json'), destination=str(destination),
                                                    part='unknown'))
         build_gradle = (root / 'build.gradle').read_text()
         self.assertIn('renderingReleaseCheckModules', build_gradle)
@@ -1426,7 +864,7 @@ class PublicationTest(unittest.TestCase):
         self.assertIn('\n  external_build:\n', workflow)
         self.assertIn('jobs.jvm_export.outputs.artifact-id', workflow)
         self.assertEqual(1, workflow.count('name: base-maven-'))
-        self.assertEqual(1, workflow.count('--part main'))
+        self.assertIn('--part "$PART"', workflow)
         self.assertEqual(1, workflow.count('--part plugin-test'))
         self.assertEqual(1, workflow.count('--part external'))
         self.assertIn('name: plugin-test-reports-', workflow)
@@ -1469,12 +907,9 @@ class PublicationTest(unittest.TestCase):
         self.assertIn("uses: gradle/actions/wrapper-validation@v4", action)
         self.assertIn("if: ${{ inputs.gradle != 'true' }}", action)
         self.assertIn("if: ${{ inputs.gradle == 'true' }}\n      shell: bash", action)
-        for name in ('reuse-assemble.yml', 'reuse-jni-cache.yml',
-                     'reuse-verification-gate.yml', 'reuse-publish-maven.yml'):
+        for name in ('reuse-distribution.yml', 'reuse-publish-maven.yml'):
             workflow = (root / '.github/workflows' / name).read_text()
             self.assertIn("uses: ./.github/actions/setup-lattice\n        with:\n          gradle: 'false'", workflow, name)
-        prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
-        self.assertIn("gradle-cache-read-only: 'true'", prepare)
         client = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
         self.assertIn('uses: ./.github/actions/setup-lattice', client)
         self.assertNotIn('gradle-cache-read-only:', client)
@@ -1483,16 +918,10 @@ class PublicationTest(unittest.TestCase):
     def test_reusable_jobs_use_unique_ids_and_preserve_outputs(self):
         root = Path(__file__).resolve().parents[2] / '.github/workflows'
         expected = {
-            'reuse-prepare.yml': 'plan',
             'reuse-build-jvm.yml': 'jvm_export',
-            'reuse-native-build.yml': 'native_compile',
-            'reuse-native-check.yml': 'jni_probe',
             'reuse-client-startup-check.yml': 'client_probe',
             'reuse-consumer-check.yml': 'local_consumer',
-            'reuse-jni-cache.yml': 'jni_cache',
-            'reuse-verification-gate.yml': 'verification_gate',
             'reuse-publish-maven.yml': 'publish_maven',
-            'reuse-assemble.yml': 'assemble_bundle',
             'reuse-repository-check.yml': 'public_consumer',
         }
         self.assertEqual(len(expected), len(set(expected.values())))
@@ -1523,7 +952,7 @@ class PublicationTest(unittest.TestCase):
             self.assertIn('latticeCiDisableTaskCache', text, fixture)
             self.assertIn('doNotCacheIf', text, fixture)
         render = (root / '.github/workflows/render-harness.yml').read_text()
-        self.assertEqual(2, render.count('-PlatticeCiDisableTaskCache=true'))
+        self.assertEqual(2, render.count('pipeline.py gradle-check'))
         with patch.object(pipeline, 'run') as run:
             pipeline.gradle(['help'])
             command = run.call_args.args[0]
@@ -1570,138 +999,6 @@ class PublicationTest(unittest.TestCase):
         self.assertIn('exit "$prep_status"', workflow)
         self.assertIn('xvfb-run -a python .github/ci/pipeline.py client-check --compat "$COMPAT"', workflow)
 
-    def test_distribution_jobs_keep_running_when_native_matrix_is_skipped(self):
-        root = Path(__file__).resolve().parents[2]
-        workflow = root / '.github/workflows/reuse-distribution.yml'
-        jobs = {}
-        current = None
-        for line in workflow.read_text().splitlines():
-            if line and not line.startswith(' ') and line.endswith(':'):
-                current = None
-            elif line.startswith('  ') and not line.startswith('    ') and line.endswith(':'):
-                current = line.strip()[:-1]
-                jobs[current] = {}
-            elif current is not None and line.startswith("    if: "):
-                jobs[current]['if'] = line.split('if: ', 1)[1].strip()
-        conditions = {name: job.get('if', '') for name, job in jobs.items()}
-        # Every downstream job must state its own result-based condition rather than
-        # relying on GitHub's implicit success(), which turns false when the empty
-        # native matrix is skipped even though all cached natives were restored.
-        for name in ('consumer', 'jni-cache', 'jni', 'client', 'verification', 'publish', 'repository-check'):
-            condition = conditions.get(name, '')
-            self.assertTrue(condition, name)
-            self.assertIn('!cancelled()', condition, name)
-            self.assertNotIn('always()', condition, name)
-        self.assertIn("needs.prepare.result == 'success'", conditions['consumer'])
-        self.assertIn("needs.assemble.result == 'success'", conditions['consumer'])
-        self.assertIn("needs.assemble.result == 'success'", conditions['jni-cache'])
-        self.assertIn("needs.jni-cache.result == 'success'", conditions['jni'])
-        self.assertIn("needs.jni-cache.outputs.missed-platforms != '[]'", conditions['jni'])
-        self.assertIn("needs.prepare.result == 'success'", conditions['client'])
-        self.assertIn("needs.assemble.result == 'success'", conditions['client'])
-        for dep in ('assemble', 'consumer', 'jni-cache', 'client'):
-            self.assertIn(f"needs.{dep}.result == 'success'", conditions['verification'])
-        self.assertIn("needs.jni.result != 'failure'", conditions['verification'])
-        self.assertIn("needs.jni.result != 'cancelled'", conditions['verification'])
-        self.assertIn('inputs.publish', conditions['publish'])
-        for dep in ('prepare', 'assemble', 'verification'):
-            self.assertIn(f"needs.{dep}.result == 'success'", conditions['publish'])
-        # repository-check stays tied to a successful publish; skipped publish stays skipped.
-        self.assertIn("needs.publish.result == 'success'", conditions['repository-check'])
-        self.assertNotIn('always()', conditions['repository-check'])
-        # assemble itself must accept a skipped native matrix.
-        self.assertIn("needs.native.result != 'failure'", conditions['assemble'])
-        self.assertIn("needs.native.result != 'cancelled'", conditions['assemble'])
-        # Guard the failure/cancel semantics: a failed or cancelled dependency never matches.
-        self.assertNotIn("result != 'skipped'", conditions['consumer'] + conditions['publish'])
-        self.assertNotIn("result != 'skipped'", conditions['verification'] + conditions['repository-check'])
-
-def _zip_bytes(entries):
-    import io
-    buffer = io.BytesIO()
-    with ZipFile(buffer, 'w', compression=0) as archive:
-        for name, data in entries.items():
-            archive.writestr(name, data)
-    return buffer.getvalue()
-
-
-def _trusted_nightly_run(run_id=777, attempt=1, head_sha='b' * 40, **overrides):
-    run = {
-        'id': run_id,
-        'path': '.github/workflows/build-nightly-lattice.yml',
-        'event': 'schedule',
-        'status': 'completed',
-        'conclusion': 'success',
-        'head_branch': 'master',
-        'head_sha': head_sha,
-        'run_attempt': attempt,
-        'repository': {'full_name': 'LatticeTeam/Lattice', 'id': 1042413250},
-        'head_repository': {'full_name': 'LatticeTeam/Lattice', 'id': 1042413250},
-    }
-    run.update(overrides)
-    return run
-
-
-def _artifact_entry(run_id, attempt, platform, size, kind='native',
-                    expires_at='2030-01-01T00:00:00Z', **overrides):
-    prefix = 'native' if kind == 'native' else 'jni-evidence'
-    entry = {
-        'id': int(f'{run_id}{attempt}') if run_id < 1000 else run_id * 100 + attempt,
-        'name': f'{prefix}-{run_id}-{attempt}-{platform}',
-        'expired': False,
-        'expires_at': expires_at,
-        'size_in_bytes': size,
-        'workflow_run': {'id': run_id, 'head_sha': 'b' * 40, 'head_branch': 'master',
-                         'repository_id': 1042413250, 'head_repository_id': 1042413250},
-    }
-    entry.update(overrides)
-    return entry
-
-
-def _native_artifact_payload(platform, marker=b'', attempt=1):
-    data = synthetic_native(platform) + marker
-    manifest = {
-        'schema': pipeline.NATIVE_MANIFEST_SCHEMA,
-        'platform': platform,
-        'source_sha': 'b' * 40,
-        'version': '1.0.0-nightly-20261221-bbbbbbbbbbbb',
-        'sha256': pipeline.bytes_digest(data),
-        'native_input_hash': pipeline.native_input_hash(platform),
-        'fingerprint': pipeline.native_input_hash(platform),
-        'reused': False,
-        'source_commit': 'b' * 40,
-        'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/777',
-        'source_repository': pipeline.source_repository(),
-        'source_event': 'schedule',
-        'source_trusted': True,
-        'verified_at': pipeline.utc_timestamp(),
-        'artifact_run_id': '777',
-        'artifact_run_attempt': attempt,
-    }
-    entries = {
-        'native-manifest.json': json.dumps(manifest).encode(),
-        f'native/{platform}/{pipeline.PLATFORMS[platform]}': data,
-    }
-    return entries, manifest, data
-
-
-def _artifact_api(run, artifacts, platform, conclusion='success', *, kind='native'):
-    def respond(path, token):
-        if '/runs?' in path:
-            if 'status=success' not in path:
-                raise AssertionError('The API must filter for successful runs before applying the limit')
-            return {'workflow_runs': [run]}
-        if '/artifacts?' in path:
-            return {'artifacts': artifacts, 'total_count': len(artifacts)}
-        attempt = int(path.split('/attempts/')[1].split('/')[0])
-        name = (f'Build native Box3D matrix ({platform}) / Build native Box3D ({platform})'
-                if kind == 'native' else
-                'jni-cache / Restore cached JNI verification evidence and choose dynamic check matrix')
-        return {'jobs': [{'name': f'nightly / {name}', 'run_id': run['id'],
-                          'run_attempt': attempt, 'head_sha': run['head_sha'],
-                          'conclusion': conclusion}], 'total_count': 1}
-    return respond
-
 
 class CacheAndArtifactGovernanceTest(unittest.TestCase):
     def test_gradle_cache_policy_defaults_rollback_and_boundaries(self):
@@ -1747,12 +1044,9 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
         self.assertNotIn("github.event_name == 'pull_request'", action)
         self.assertIn('gradle_cache_read_only', (root / '.github/ci/pipeline.py').read_text())
         render = (root / '.github/workflows/render-harness.yml').read_text()
-        self.assertEqual(2, render.count('cache-read-only: true'))
+        self.assertEqual(2, render.count('uses: ./.github/actions/setup-lattice'))
         self.assertNotIn("github.event_name == 'pull_request'", render)
         self.assertNotIn('cache-read-only: false', render)
-        prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
-        self.assertIn("gradle-cache-read-only: 'true'", prepare)
-        self.assertNotIn('gradle-cache-write:', prepare)
         build_jvm = (root / '.github/workflows/reuse-build-jvm.yml').read_text()
         # Only jvm_export receives the explicit write grant.
         self.assertEqual(2, build_jvm.count('gradle-cache-write:'))
@@ -1768,10 +1062,8 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
         self.assertIn("github.event_name == 'schedule' || inputs.cache-warmup == true", nightly)
         build = (root / '.github/workflows/build.yml').read_text()
         self.assertNotIn('gradle-cache-write: true', build)
-        for name in ('reuse-native-build.yml', 'reuse-native-check.yml', 'reuse-jni-cache.yml',
-                     'reuse-consumer-check.yml', 'reuse-repository-check.yml',
-                     'reuse-client-startup-check.yml', 'reuse-verification-gate.yml',
-                     'reuse-publish-maven.yml', 'reuse-assemble.yml'):
+        for name in ('reuse-consumer-check.yml', 'reuse-repository-check.yml',
+                     'reuse-client-startup-check.yml', 'reuse-publish-maven.yml'):
             text = (root / '.github/workflows' / name).read_text()
             self.assertNotIn('gradle-cache-write:', text, name)
             self.assertNotIn('gradle-cache-read-only: false', text, name)
@@ -1782,10 +1074,9 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
                          pipeline.CLIENT_PROBE_COMBINATIONS)
         root = Path(__file__).resolve().parents[2]
         distribution = (root / '.github/workflows/reuse-distribution.yml').read_text()
-        self.assertIn('Client startup smoke on final aggregate JAR', distribution)
         self.assertNotIn('Client compatibility matrix', distribution)
-        self.assertIn('compat: [none]', distribution)
-        self.assertIn('client-combinations: none', distribution)
+        self.assertIn('compat: none', distribution)
+        self.assertIn('needs.client.outputs.artifact-id', distribution)
         client = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
         self.assertNotIn('gradle-cache-write', client)
         compat = (root / '.github/workflows/client-compat-matrix.yml').read_text()
@@ -1808,305 +1099,6 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
                 pairs = {(mods[left] in row, mods[right] in row) for row in rows}
                 self.assertEqual({(False, False), (False, True), (True, False), (True, True)}, pairs)
 
-    def test_artifact_fallback_native_and_evidence_normal_path(self):
-        platform = 'linux-x86_64'
-        entries, manifest, data = _native_artifact_payload(platform)
-        archive = _zip_bytes(entries)
-        run = _trusted_nightly_run()
-        artifact = _artifact_entry(777, 1, platform, len(archive))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            destination = root / 'restored'
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', side_effect=_artifact_api(run, [artifact], platform)), \
-                    patch.object(pipeline, 'github_download_artifact', return_value=archive):
-                restored = pipeline.restore_native_from_artifact(
-                    platform, destination, 'token', 'master')
-            self.assertIsNotNone(restored)
-            self.assertTrue(restored['reused'])
-            self.assertEqual(manifest['source_commit'], restored['source_commit'])
-            self.assertEqual(manifest['source_run_url'], restored['source_run_url'])
-            self.assertEqual(data, (destination / platform / 'native' / platform /
-                                    pipeline.PLATFORMS[platform]).read_bytes())
-
-            # Evidence normal fallback preserves original verified_at and mode.
-            bundle, jar, plan, bundle_manifest, natives = (
-                PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._gate_bundle(root))
-            report = PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._reused_evidence(
-                platform, jar, natives, artifact_run_id='777', artifact_run_attempt=1,
-                source_bundle_sha256='a' * 64)
-            evidence_archive = _zip_bytes({f'jni-evidence-{platform}.json':
-                                           json.dumps(report).encode()})
-            evidence_artifact = _artifact_entry(777, 1, platform, len(evidence_archive),
-                                               kind='evidence')
-            evidence_api = _artifact_api(run, [evidence_artifact], platform, kind='evidence')
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', side_effect=evidence_api), \
-                    patch.object(pipeline, 'github_download_artifact', return_value=evidence_archive):
-                generated = pipeline.restore_evidence_from_artifact(
-                    platform, jar, 'token', 'master')
-            self.assertIsNotNone(generated)
-            self.assertEqual('reused', generated['mode'])
-            self.assertEqual(report['verified_at'], generated['verified_at'])
-            self.assertEqual(report['fingerprint'], generated['fingerprint'])
-            self.assertEqual(report['source_run_url'], generated['source_run_url'])
-            self.assertEqual(report['source_bundle_sha256'], generated['source_bundle_sha256'])
-
-    def test_artifact_fallback_rejects_untrusted_failed_expired_and_tampered(self):
-        platform = 'linux-x86_64'
-        entries, manifest, data = _native_artifact_payload(platform)
-        archive = _zip_bytes(entries)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            cases = {
-                'failed-run': ([_trusted_nightly_run(conclusion='failure')], artifact_for(archive)),
-                'wrong-workflow': ([_trusted_nightly_run(path='.github/workflows/build.yml')], artifact_for(archive)),
-                'untrusted-event': ([_trusted_nightly_run(event='pull_request')], artifact_for(archive)),
-                'wrong-branch': ([_trusted_nightly_run(head_branch='feature')], artifact_for(archive)),
-                'wrong-head-repo': ([_trusted_nightly_run(
-                    head_repository={'full_name': 'attacker/fork'})], artifact_for(archive)),
-                'missing-head-repo': ([_trusted_nightly_run(head_repository=None)], artifact_for(archive)),
-                'wrong-artifact-repo': ([_trusted_nightly_run()], artifact_for(
-                    archive, workflow_run={'id': 777, 'head_sha': 'b' * 40, 'head_branch': 'master',
-                                           'repository_id': 1042413250, 'head_repository_id': 123})),
-                'expired-flag': ([_trusted_nightly_run()], artifact_for(archive, expired=True)),
-                'expired-time': ([_trusted_nightly_run()], artifact_for(
-                    archive, expires_at='2020-01-01T00:00:00Z')),
-                'name-run-mismatch': ([_trusted_nightly_run()], artifact_for(
-                    archive, name=f'native-999-1-{platform}')),
-                'future-attempt': ([_trusted_nightly_run(attempt=1)], artifact_for(archive, name=f'native-777-2-{platform}')),
-                'oversized': ([_trusted_nightly_run()], artifact_for(
-                    archive, size_in_bytes=pipeline.ARTIFACT_FALLBACK_MAX_BYTES + 1)),
-            }
-            for name, (runs, artifacts) in cases.items():
-                api = MagicMock()
-                api.side_effect = lambda path, token, timeout=30, r=runs, a=artifacts: (
-                    {'workflow_runs': r} if '/runs?' in path else {'artifacts': a})
-                with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                        patch.object(pipeline, 'github_api_json', api), \
-                        patch.object(pipeline, 'github_download_artifact', return_value=archive):
-                    self.assertIsNone(pipeline.restore_native_from_artifact(
-                        platform, root / name, 'token', 'master'), name)
-            # Tampered content: digest mismatch in manifest.
-            tampered_entries = dict(entries)
-            tampered_entries[f'native/{platform}/{pipeline.PLATFORMS[platform]}'] = data + b'tamper'
-            tampered_archive = _zip_bytes(tampered_entries)
-            api = _artifact_api(_trusted_nightly_run(), [artifact_for(tampered_archive)], platform)
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', side_effect=api), \
-                    patch.object(pipeline, 'github_download_artifact', return_value=tampered_archive):
-                self.assertIsNone(pipeline.restore_native_from_artifact(
-                    platform, root / 'tampered', 'token', 'master'))
-            # Truncated archive is ignored as invalid.
-            api = MagicMock()
-            api.side_effect = lambda path, token, timeout=30: (
-                {'workflow_runs': [_trusted_nightly_run()]} if '/runs?' in path
-                else {'artifacts': [artifact_for(archive)]})
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api), \
-                    patch.object(pipeline, 'github_download_artifact', return_value=archive[:-8]):
-                self.assertIsNone(pipeline.restore_native_from_artifact(
-                    platform, root / 'truncated', 'token', 'master'))
-            # Evidence with expired original verified_at is a miss even if artifact is fresh.
-            bundle, jar, plan, bundle_manifest, natives = (
-                PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._gate_bundle(root))
-            old = PublicationTest('test_gate_accepts_fresh_and_reused_with_receipt')._reused_evidence(
-                platform, jar, natives, artifact_run_id='777', artifact_run_attempt=1,
-                verified_at=pipeline.utc_timestamp(pipeline.utc_now() - timedelta(days=31)))
-            evidence_archive = _zip_bytes({f'evidence-{platform}.json': json.dumps(old).encode()})
-            evidence_artifact = _artifact_entry(777, 1, platform, len(evidence_archive), kind='evidence')
-            api = MagicMock()
-            api.side_effect = lambda path, token, timeout=30: (
-                {'workflow_runs': [_trusted_nightly_run()]} if '/runs?' in path
-                else {'artifacts': [evidence_artifact]})
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api), \
-                    patch.object(pipeline, 'github_download_artifact', return_value=evidence_archive):
-                self.assertIsNone(pipeline.restore_evidence_from_artifact(
-                    platform, jar, 'token', 'master'))
-
-    def test_artifact_fallback_handles_429_and_missing_platform(self):
-        platform = 'windows-x86_64'
-        entries, manifest, data = _native_artifact_payload(platform)
-        archive = _zip_bytes(entries)
-        artifact = _artifact_entry(777, 1, platform, len(archive))
-        run = _trusted_nightly_run()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json',
-                                 side_effect=pipeline.GitHubApiUnavailable('GitHub API HTTP 429')):
-                self.assertIsNone(pipeline.restore_native_from_artifact(
-                    platform, root / 'rate-limited', 'token', 'master'))
-            # 429 from the HTTP helper maps to the graceful unavailable exception.
-            class RateLimitedOpener:
-                def open(self, request, timeout=30):
-                    from urllib.error import HTTPError
-                    raise HTTPError(request.full_url, 429, 'Too Many Requests', {}, None)
-
-            with patch.object(pipeline, 'build_opener', return_value=RateLimitedOpener()):
-                with self.assertRaises(pipeline.GitHubApiUnavailable):
-                    pipeline.github_api_json('/repos/x/y/actions/artifacts', 'token')
-            # Missing platform artifact is a rebuild miss while another platform succeeds.
-            api = _artifact_api(run, [artifact], platform)
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', side_effect=api), \
-                    patch.object(pipeline, 'github_download_artifact', return_value=archive):
-                self.assertIsNone(pipeline.restore_native_from_artifact(
-                    'linux-x86_64', root / 'missing', 'token', 'master'))
-                self.assertIsNotNone(pipeline.restore_native_from_artifact(
-                    platform, root / 'present', 'token', 'master'))
-            # Integration counts: cache/artifact/rebuild output and summary.
-            output_file = root / 'github-output.txt'
-            destination = root / 'restore-out'
-            args = SimpleNamespace(destination=str(destination), cache_root=str(root / 'empty-cache'),
-                                   hits='linux-x86_64=false,windows-x86_64=false,macos-aarch64=false',
-                                   trusted='true', default_branch='master')
-            def fake_fallback(target_platform, target_destination, token, default_branch, now=None):
-                if target_platform == platform:
-                    target = Path(target_destination) / target_platform / 'native' / target_platform / pipeline.PLATFORMS[target_platform]
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
-                    return {'platform': target_platform, 'reused': True}
-                return None
-            with patch.object(pipeline, 'restore_native_from_artifact', side_effect=fake_fallback), \
-                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file),
-                                            'GITHUB_EVENT_NAME': 'schedule'}):
-                pipeline.native_restore(args)
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual('0', values['cache_count'])
-            self.assertEqual('1', values['artifact_count'])
-            self.assertEqual('2', values['rebuild_count'])
-            self.assertEqual(['linux-x86_64', 'macos-aarch64'],
-                             json.loads(values['missed_platforms']))
-            summary = json.loads((destination / 'restore-summary.json').read_text())
-            self.assertEqual({'cache': 0, 'artifact': 1, 'rebuild': 2}, summary['counts'])
-
-    def test_artifact_fallback_checks_payload_identity_and_producer_attempt(self):
-        platform = 'linux-x86_64'
-        entries, record, _ = _native_artifact_payload(platform)
-        run = _trusted_nightly_run(attempt=2)
-        artifact = _artifact_entry(777, 1, platform, len(_zip_bytes(entries)))
-        with tempfile.TemporaryDirectory() as directory:
-            for changes, conclusion in (
-                    ({'artifact_run_attempt': 2}, 'success'),
-                    ({'artifact_run_id': '888'}, 'success'),
-                    ({'source_sha': 'c' * 40}, 'success'),
-                    ({}, 'failure')):
-                with self.subTest(changes=changes, conclusion=conclusion):
-                    payload = dict(entries, **{'native-manifest.json': json.dumps(record | changes)})
-                    api = _artifact_api(run, [artifact], platform, conclusion)
-                    with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                            patch.object(pipeline, 'github_api_json', side_effect=api) as query, \
-                            patch.object(pipeline, 'github_download_artifact', return_value=_zip_bytes(payload)):
-                        self.assertIsNone(pipeline.restore_native_from_artifact(platform, directory, 'token', 'master'))
-                    if not changes:
-                        self.assertIn('/attempts/1/jobs', query.call_args.args[0])
-                    self.assertFalse((Path(directory) / platform).exists())
-
-    def test_artifact_listing_paginates_and_handles_truncated_http_response(self):
-        from http.client import IncompleteRead
-        from urllib.error import HTTPError
-
-        with patch.object(pipeline, 'github_api_json', side_effect=(
-                {'artifacts': [None] * 100, 'total_count': 101},
-                {'artifacts': [{'id': 1}], 'total_count': 101})) as query:
-            self.assertEqual({'id': 1}, pipeline.github_api_list('/artifacts', 'artifacts', 'token')[-1])
-            self.assertTrue(query.call_args.args[0].endswith('page=2'))
-        for error in (IncompleteRead(b'{'), HTTPError('https://api.github.com', 403, 'rate limit',
-                                                     {'X-RateLimit-Remaining': '0'}, None)):
-            with patch.object(pipeline, 'build_opener') as opener:
-                opener.return_value.open.side_effect = error
-                with self.assertRaises(pipeline.GitHubApiUnavailable):
-                    pipeline.github_api_json('/runs', 'token')
-
-    def test_artifact_fallback_chooses_latest_attempt_and_keeps_cache_priority(self):
-        platform = 'linux-x86_64'
-        entries_one, manifest, data_one = _native_artifact_payload(platform, marker=b'attempt-1')
-        entries_two, _, data_two = _native_artifact_payload(platform, marker=b'attempt-2', attempt=2)
-        archive_one = _zip_bytes(entries_one)
-        archive_two = _zip_bytes(entries_two)
-        tampered_two = dict(entries_two)
-        tampered_two[f'native/{platform}/{pipeline.PLATFORMS[platform]}'] = data_two + b'bad'
-        run = _trusted_nightly_run(attempt=2)
-        artifact_one = _artifact_entry(777, 1, platform, len(archive_one))
-        artifact_two = _artifact_entry(777, 2, platform, len(archive_two))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            def api_for(artifacts):
-                api = MagicMock(side_effect=_artifact_api(run, artifacts, platform))
-                return api
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api_for([artifact_one, artifact_two])), \
-                    patch.object(pipeline, 'github_download_artifact',
-                                 side_effect=lambda artifact_id, token, **kw: (
-                                     archive_two if artifact_id == artifact_two['id'] else archive_one)):
-                restored = pipeline.restore_native_from_artifact(
-                    platform, root / 'latest', 'token', 'master')
-            self.assertEqual(data_two, (root / 'latest' / platform / 'native' / platform /
-                                        pipeline.PLATFORMS[platform]).read_bytes())
-            # If the newest attempt is invalid, the older valid attempt is used.
-            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'LatticeTeam/Lattice'}), \
-                    patch.object(pipeline, 'github_api_json', api_for([artifact_one, artifact_two])), \
-                    patch.object(pipeline, 'github_download_artifact',
-                                 side_effect=lambda artifact_id, token, **kw: (
-                                     _zip_bytes(tampered_two) if artifact_id == artifact_two['id'] else archive_one)):
-                restored = pipeline.restore_native_from_artifact(
-                    platform, root / 'fallback-attempt', 'token', 'master')
-            self.assertEqual(data_one, (root / 'fallback-attempt' / platform / 'native' / platform /
-                                        pipeline.PLATFORMS[platform]).read_bytes())
-            # Cache hit takes precedence over artifact fallback.
-            cache = root / 'cache' / platform
-            data = synthetic_native(platform)
-            file = cache / 'native' / platform / pipeline.PLATFORMS[platform]
-            file.parent.mkdir(parents=True)
-            file.write_bytes(data)
-            pipeline.write_json(cache / 'native-manifest.json', {
-                'schema': pipeline.NATIVE_MANIFEST_SCHEMA, 'platform': platform,
-                'sha256': pipeline.bytes_digest(data),
-                'native_input_hash': pipeline.native_input_hash(platform),
-                'fingerprint': pipeline.native_input_hash(platform), 'reused': False,
-                'source_commit': 'c' * 40,
-                'source_run_url': f'https://github.com/{pipeline.source_repository()}/actions/runs/777',
-                'source_repository': pipeline.source_repository(),
-                'source_event': 'schedule', 'source_trusted': True,
-                'verified_at': pipeline.utc_timestamp(), 'source_sha': 'a' * 40,
-                'version': '1.0.0-nightly-20261221-aaaaaaaaaaaa',
-            })
-            output_file = root / 'out.txt'
-            args = SimpleNamespace(destination=str(root / 'cache-out'), cache_root=str(root / 'cache'),
-                                   hits=f'{platform}=true,windows-x86_64=false,macos-aarch64=false',
-                                   trusted='true', default_branch='master')
-            with patch.object(pipeline, 'restore_native_from_artifact', return_value=None) as fallback, \
-                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output_file),
-                                            'GITHUB_EVENT_NAME': 'schedule'}):
-                pipeline.native_restore(args)
-            self.assertNotIn(platform, [call.args[0] for call in fallback.call_args_list])
-            values = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
-            self.assertEqual('1', values['cache_count'])
-            self.assertEqual('0', values['artifact_count'])
-            self.assertEqual('2', values['rebuild_count'])
-
-    def test_artifact_fallback_workflow_wiring(self):
-        root = Path(__file__).resolve().parents[2]
-        prepare = (root / '.github/workflows/reuse-prepare.yml').read_text()
-        jni_cache = (root / '.github/workflows/reuse-jni-cache.yml').read_text()
-        native_check = (root / '.github/workflows/reuse-native-check.yml').read_text()
-        for name, text in (('prepare', prepare), ('jni-cache', jni_cache)):
-            self.assertIn('GITHUB_TOKEN: ${{ github.token }}', text, name)
-            self.assertIn('LATTICE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}', text, name)
-        self.assertEqual(3, jni_cache.count('retention-days: 35'))
-        self.assertIn('retention-days: 35', native_check)
-        self.assertEqual(1, native_check.count('retention-days: 35'))
-        self.assertNotIn('retention-days: 35', prepare)
-        self.assertIn("actions: read", prepare)
-        self.assertIn('cache-count: ${{ steps.native-restore.outputs.cache_count }}', prepare)
-        self.assertIn('artifact-count: ${{ steps.native-restore.outputs.artifact_count }}', prepare)
-        self.assertIn('rebuild-count: ${{ steps.native-restore.outputs.rebuild_count }}', prepare)
-        self.assertIn('cache-count: ${{ steps.collect.outputs.cache_count }}', jni_cache)
-        self.assertIn('artifact-count: ${{ steps.collect.outputs.artifact_count }}', jni_cache)
-        self.assertIn('rebuild-count: ${{ steps.collect.outputs.rebuild_count }}', jni_cache)
-
 
 def artifact_for(payload, **overrides):
     return _artifact_entry(777, 1, 'linux-x86_64', len(payload), **overrides)
@@ -2119,7 +1111,7 @@ class SelectiveVerificationTest(unittest.TestCase):
         self.assertEqual(['docs_whitelist'], docs['triggers'])
         self.assertEqual([], docs['scoped']['tasks'])
         self.assertTrue(docs['shadow'])
-        self.assertEqual({'native': [], 'jni': [], 'client': [], 'render': []},
+        self.assertEqual({'native-static': [], 'client': [], 'render': []},
                          docs['scoped']['matrices'])
         test_py = pipeline.classify_changed_paths(['.github/ci/test_pipeline.py'])
         self.assertEqual('scoped', test_py['mode'])
@@ -2158,7 +1150,7 @@ class SelectiveVerificationTest(unittest.TestCase):
             result = pipeline.classify_changed_paths(paths)
             self.assertEqual('full', result['mode'], paths)
             self.assertEqual(pipeline.full_verification_scope(), result['full'], paths)
-            self.assertEqual(['native', 'jni', 'client', 'render'], list(result['scoped']['matrices'].keys()))
+            self.assertEqual(['native-static', 'client', 'render'], list(result['scoped']['matrices'].keys()))
         mixed_docs_with_test = pipeline.classify_changed_paths(
             ['doc/x.md', 'modules/geometry/src/test/java/A.java'])
         self.assertEqual('scoped', mixed_docs_with_test['mode'])
@@ -2248,7 +1240,7 @@ class SelectiveVerificationTest(unittest.TestCase):
         self.assertNotIn('paths-ignore', shadow)
         self.assertNotIn('continue-on-error: true', shadow)
         build = (root / '.github/workflows/build.yml').read_text()
-        self.assertIn('paths-ignore:', build)
+        self.assertNotIn('paths-ignore:', build)
         self.assertIn("uses: ./.github/workflows/reuse-distribution.yml", build)
         self.assertNotIn('pipeline.py select', build)
         self.assertIn('workflow_dispatch', (root / '.github/workflows/build-nightly-lattice.yml').read_text())

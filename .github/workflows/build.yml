@@ -2,17 +2,7 @@ name: Build
 
 on:
   push:
-    paths-ignore:
-      - '**.md'
-      - 'doc/**'
-      - '.gitignore'
-      - 'LICENSE.txt'
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'doc/**'
-      - '.gitignore'
-      - 'LICENSE.txt'
 
 permissions:
   contents: read
@@ -27,14 +17,11 @@ env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC"
 
 jobs:
-  # A single reusable distribution path replaces the old duplicate PR/push
-  # matrix build and package-universal job. Caches stay disabled for PRs and
-  # ordinary branch pushes; only trusted schedule/dispatch nightly runs use them.
   distribution:
+    if: github.event_name == 'pull_request' || github.ref_name == github.event.repository.default_branch
     uses: ./.github/workflows/reuse-distribution.yml
     with:
       source-sha: ${{ github.sha }}
       channel: nightly
       publish: false
-      trusted: false
       gradle-cache-write: false

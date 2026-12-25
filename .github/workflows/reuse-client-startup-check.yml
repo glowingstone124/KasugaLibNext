@@ -5,15 +5,15 @@ on:
       source-sha:
         type: string
         required: true
-      plan-artifact-id:
-        type: string
-        required: true
       bundle-artifact-id:
         type: string
         required: true
       compat:
         type: string
         required: true
+    outputs:
+      artifact-id:
+        value: ${{ jobs.client_probe.outputs.artifact-id }}
 permissions:
   contents: read
   actions: read
@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 90
     env:
       GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g'
+    outputs:
+      artifact-id: ${{ steps.receipt.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,7 +63,14 @@ jobs:
         env:
           COMPAT: ${{ inputs.compat }}
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a python .github/ci/pipeline.py client-check --compat "$COMPAT"
+        run: xvfb-run -a python .github/ci/pipeline.py client-check --compat "$COMPAT" --destination build/client-receipt.json
+      - id: receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.compat }}
+          path: build/client-receipt.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload client diagnostics
         if: always()
         uses: actions/upload-artifact@v4

@@ -57,6 +57,8 @@ jobs:
           artifact-ids: ${{ inputs.verification-artifact-id }}
           path: build/ci-verification
           merge-multiple: true
+      - name: Verify public Box3D Maven inputs
+        run: python .github/ci/pipeline.py native-preflight
       - name: Upload fixed files and merge Maven metadata
         shell: bash
         env:

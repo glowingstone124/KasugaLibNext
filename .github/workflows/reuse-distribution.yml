@@ -14,12 +14,15 @@ on:
       publish:
         type: boolean
         default: false
-      trusted:
+      bundle-only:
         type: boolean
         default: false
       gradle-cache-write:
         type: boolean
         default: false
+    outputs:
+      bundle-artifact-id:
+        value: ${{ jobs.assemble.outputs.artifact-id }}
     secrets:
       reposilite-name:
         required: false
@@ -30,12 +33,31 @@ permissions:
   actions: read
 jobs:
   prepare:
-    uses: ./.github/workflows/reuse-prepare.yml
-    with:
-      source-sha: ${{ inputs.source-sha }}
-      channel: ${{ inputs.channel }}
-      serial: ${{ inputs.serial }}
-      trusted: ${{ inputs.trusted }}
+    name: Prepare Maven inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      SERIAL: ${{ inputs.serial }}
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      repository: ${{ steps.plan.outputs.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lattice
+      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y llvm
+      - id: plan
+        run: python .github/ci/pipeline.py prepare --channel "$CHANNEL" --serial "$SERIAL" --destination build/ci-plan
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: prepare-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci-plan
+          retention-days: 14
+          if-no-files-found: error
   build:
     needs: prepare
     uses: ./.github/workflows/reuse-build-jvm.yml
@@ -43,89 +65,99 @@ jobs:
       source-sha: ${{ inputs.source-sha }}
       plan-artifact-id: ${{ needs.prepare.outputs.artifact-id }}
       gradle-cache-write: ${{ inputs.gradle-cache-write }}
-  native:
-    needs: prepare
-    if: ${{ needs.prepare.outputs.native-platforms != '[]' }}
-    name: Build native Box3D matrix (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        platform: ${{ fromJSON(needs.prepare.outputs.native-platforms != '[]' && needs.prepare.outputs.native-platforms || '["none"]') }}
-    uses: ./.github/workflows/reuse-native-build.yml
-    with:
-      source-sha: ${{ inputs.source-sha }}
-      plan-artifact-id: ${{ needs.prepare.outputs.artifact-id }}
-      platform: ${{ matrix.platform }}
-      channel: ${{ inputs.channel }}
-      trusted: ${{ inputs.trusted }}
+      bundle-only: ${{ inputs.bundle-only }}
   assemble:
-    needs: [prepare, build, native]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' && needs.native.result != 'failure' && needs.native.result != 'cancelled' }}
-    uses: ./.github/workflows/reuse-assemble.yml
-    with:
-      source-sha: ${{ inputs.source-sha }}
-      plan-artifact-id: ${{ needs.prepare.outputs.artifact-id }}
-      base-artifact-id: ${{ needs.build.outputs.artifact-id }}
-      native-artifact-pattern: native-${{ github.run_id }}-*
+    name: Freeze aggregate distribution JAR
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lattice
+        with:
+          gradle: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
+          path: build/ci-plan
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: build/ci-base
+          merge-multiple: true
+      - run: python .github/ci/pipeline.py assemble --repository build/ci-base --destination build/ci-bundle
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: distribution-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci-bundle
+          if-no-files-found: error
+          retention-days: 14
   consumer:
     needs: [prepare, assemble]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.assemble.result == 'success' }}
+    if: ${{ !inputs.bundle-only }}
     uses: ./.github/workflows/reuse-consumer-check.yml
     with:
       source-sha: ${{ inputs.source-sha }}
       plan-artifact-id: ${{ needs.prepare.outputs.artifact-id }}
       bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
-  jni-cache:
-    needs: [assemble]
-    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
-    uses: ./.github/workflows/reuse-jni-cache.yml
-    with:
-      source-sha: ${{ inputs.source-sha }}
-      channel: ${{ inputs.channel }}
-      trusted: ${{ inputs.trusted }}
-      bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
-  jni:
-    needs: [assemble, jni-cache]
-    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.jni-cache.result == 'success' && needs.jni-cache.outputs.missed-platforms != '[]' }}
-    name: Verify final JAR JNI matrix (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        platform: ${{ fromJSON(needs.jni-cache.outputs.missed-platforms != '[]' && needs.jni-cache.outputs.missed-platforms || '["none"]') }}
-    uses: ./.github/workflows/reuse-native-check.yml
-    with:
-      source-sha: ${{ inputs.source-sha }}
-      bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
-      platform: ${{ matrix.platform }}
-      channel: ${{ inputs.channel }}
-      trusted: ${{ inputs.trusted }}
   client:
-    needs: [prepare, assemble]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.assemble.result == 'success' }}
-    name: Client startup smoke on final aggregate JAR (${{ matrix.compat }})
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        compat: [none]
+    needs: assemble
+    if: ${{ !inputs.bundle-only }}
     uses: ./.github/workflows/reuse-client-startup-check.yml
     with:
       source-sha: ${{ inputs.source-sha }}
-      plan-artifact-id: ${{ needs.prepare.outputs.artifact-id }}
       bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
-      compat: ${{ matrix.compat }}
+      compat: none
   verification:
-    needs: [assemble, consumer, jni-cache, jni, client]
-    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.consumer.result == 'success' && needs.jni-cache.result == 'success' && needs.client.result == 'success' && needs.jni.result != 'failure' && needs.jni.result != 'cancelled' }}
-    uses: ./.github/workflows/reuse-verification-gate.yml
-    with:
-      source-sha: ${{ inputs.source-sha }}
-      bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
-      consumer-artifact-id: ${{ needs.consumer.outputs.artifact-id }}
-      jni-evidence-artifact-pattern: jni-evidence-${{ github.run_id }}-*
-      client-combinations: none
+    needs: [prepare, build, assemble, consumer, client]
+    if: ${{ always() && !inputs.bundle-only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Require successful distribution checks
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PYCODE'
+          import json, os
+          jobs = json.loads(os.environ['JOBS'])
+          failed = {name: job['result'] for name, job in jobs.items() if job['result'] != 'success'}
+          if failed:
+              raise SystemExit(f'Required distribution checks failed: {failed}')
+          PYCODE
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-lattice
+        with:
+          gradle: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.artifact-id }}
+          path: build/ci-bundle
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.consumer.outputs.artifact-id }},${{ needs.client.outputs.artifact-id }}
+          path: build/evidence
+      - run: python .github/ci/pipeline.py gate --evidence build/evidence --destination build/verification.json
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/verification.json
+          if-no-files-found: error
+          retention-days: 14
   publish:
     if: ${{ !cancelled() && inputs.publish && needs.prepare.result == 'success' && needs.assemble.result == 'success' && needs.verification.result == 'success' }}
     needs: [prepare, assemble, verification]

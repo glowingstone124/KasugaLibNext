@@ -609,7 +609,6 @@ tasks.register('modelAssemblyProbe', JavaExec) {
 def box3dSourceDirectory = layout.projectDirectory.dir('src/main/native')
 def box3dBuildDirectory = layout.buildDirectory.dir('native/box3d')
 def box3dResourceDirectory = box3dBuildDirectory.map { it.dir('resources') }
-def box3dResourceOverlay = providers.gradleProperty('latticeBox3DNativeResources')
 def box3dCmakeExecutable = {
     def path = System.getenv('PATH')
     if (path == null || path.isBlank()) return null
@@ -621,13 +620,10 @@ def box3dCmakeExecutable = {
     }
 }.call()
 def box3dCanBuild = box3dCmakeExecutable != null
+def box3dDeploymentTarget = providers.environmentVariable('MACOSX_DEPLOYMENT_TARGET').orElse('')
 def box3dJavaHome = javaToolchains.launcherFor {
     languageVersion = JavaLanguageVersion.of(21)
 }.map { it.metadata.installationPath.asFile.absolutePath.replace('\\', '/') }
-
-if (!box3dCanBuild) {
-    logger.warn('CMake was not found on PATH. Box3D native support and its tests will be omitted; Java-only modelling features will still be built.')
-}
 
 def verifyBox3DUpstream = tasks.register('verifyBox3DUpstream') {
     description = 'Verifies that vendored Box3D files exactly match the pinned upstream source manifest.'
@@ -679,13 +675,16 @@ tasks.register('configureBox3D', Exec) {
     description = 'Configures the vendored Box3D JNI library for the current platform.'
     group = 'build'
     dependsOn verifyBox3DUpstream
-    onlyIf('CMake is available') { box3dCanBuild }
     inputs.files(fileTree(box3dSourceDirectory) {
         include '**/*.c', '**/*.h', '**/*.inl', '**/*.in', '**/CMakeLists.txt', 'BOX3D_VERSION'
     })
     inputs.property('nativeClassifier', box3dClassifier)
     outputs.file(box3dBuildDirectory.map { it.file('CMakeCache.txt') })
+    inputs.property('deploymentTarget', box3dDeploymentTarget)
     doFirst {
+        if (!box3dCanBuild) {
+            throw new GradleException('Install CMake 3.22 or newer on PATH to build Box3D from source.')
+        }
         commandLine box3dCmakeExecutable,
                 '-S', box3dSourceDirectory.asFile.absolutePath,
                 '-B', box3dBuildDirectory.get().asFile.absolutePath,
@@ -693,7 +692,10 @@ tasks.register('configureBox3D', Exec) {
                 "-DLATTICE_NATIVE_CLASSIFIER=${box3dClassifier}",
                 "-DJAVA_HOME=${box3dJavaHome.get()}"
         // CMake persists the previous architecture across Rosetta/native builds.
-        if (box3dOs == 'macos') args "-DCMAKE_OSX_ARCHITECTURES=${box3dArch == 'aarch64' ? 'arm64' : box3dArch}"
+        if (box3dOs == 'macos') {
+            args "-DCMAKE_OSX_ARCHITECTURES=${box3dArch == 'aarch64' ? 'arm64' : box3dArch}",
+                    "-DCMAKE_OSX_DEPLOYMENT_TARGET=${box3dDeploymentTarget.get()}"
+        }
     }
 }
 
@@ -701,11 +703,11 @@ tasks.register('buildBox3D', Exec) {
     description = 'Builds the Box3D JNI library for the current platform.'
     group = 'build'
     dependsOn tasks.named('configureBox3D')
-    onlyIf('CMake is available') { box3dCanBuild }
     inputs.files(fileTree(box3dSourceDirectory) {
         include '**/*.c', '**/*.h', '**/*.inl', '**/*.in', '**/CMakeLists.txt', 'BOX3D_VERSION'
     })
     inputs.property('nativeClassifier', box3dClassifier)
+    inputs.property('deploymentTarget', box3dDeploymentTarget)
     outputs.dir(box3dResourceDirectory)
     doFirst {
         // CMake writes the JNI library to a path relative to the build directory
@@ -721,14 +723,10 @@ tasks.register('buildBox3D', Exec) {
 }
 
 // END LATTICE NATIVE BUILD
+ext.box3dLocalResources = box3dResourceDirectory
+apply from: 'box3d-resources.gradle'
+
 tasks.named('processResources') {
-    dependsOn tasks.named('buildBox3D')
-    if (box3dCanBuild) {
-        from(box3dResourceDirectory)
-    }
-    if (box3dResourceOverlay.isPresent()) {
-        from(file(box3dResourceOverlay.get()))
-    }
     from('THIRD_PARTY_NOTICES.md') {
         into 'META-INF'
     }
@@ -738,19 +736,6 @@ tasks.named('processResources') {
     }
     from(project(':modules:render-core').file('libs/caliko-LICENSE.txt')) {
         into 'META-INF/licenses'
-    }
-}
-
-tasks.withType(Test).configureEach {
-    dependsOn tasks.named('buildBox3D')
-    if (box3dCanBuild) {
-        def mappedName = System.mapLibraryName('lattice_box3d')
-        def library = box3dResourceDirectory.get().file("native/${box3dClassifier}/${mappedName}").asFile
-        jvmArgumentProviders.add({ ["-Dlattice.box3d.library=${library.absolutePath}"] } as CommandLineArgumentProvider)
-    } else {
-        useJUnitPlatform {
-            excludeTags 'box3d'
-        }
     }
 }
 

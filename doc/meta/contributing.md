@@ -34,7 +34,7 @@
 | 其他核心模块独立单测 | `./gradlew :modules:formula:test :modules:shader:test :modules:shader-v8:check :modules:scripting:scriptUnitTest` | 不需要启动 Minecraft 或图形界面 |
 | 数据驱动与 Core 测试 | `./gradlew :modules:data-driven:test :modules:core:test` | 运行数据驱动解析、v2 构建管线与 FML JUnit 门控测试 |
 | 独立 OpenGL 回归 | `./gradlew :modules:modelling:renderGlTest` | 启动独立 LWJGL/OpenGL 上下文运行渲染核心测试；另有 `renderPreview`、`renderBench` |
-| 本地 Box3D 原生编译 | `./gradlew :modules:modelling:buildBox3D` | 需要 `cmake` 在 `PATH` 中；产物输出到 `modules/modelling/build/native/box3d/resources/native/<os>-<arch>/` |
+| 本地 Box3D 原生开发包 | `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true` | 需要 JDK 21、CMake 3.22 或更新版本及 C/C++ 工具链 |
 | 历史 UI 原型浏览 | `./gradlew -PlatticeIncludeOld=true ...` | 默认构建跳过 `modules/old`；该模块仅使用 Gradle `base` 插件保留源码，不参与编译 |
 
 > 更多客户端与 headless 冒烟参数、`report.json` 验收标准以及证据边界规则，见 [构建与验证入口](../guides/verification.md)。

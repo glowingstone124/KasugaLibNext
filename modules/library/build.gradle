@@ -310,8 +310,7 @@ publishing {
         register('mavenJava', MavenPublication) {
             def suppliedArtifact = providers.gradleProperty('latticeLibraryArtifact')
             if (suppliedArtifact.isPresent()) {
-                // CI can publish the final JAR after platform natives were merged,
-                // without re-running Shadow and replacing that assembled output.
+                // Publish a prebuilt aggregate JAR when the caller supplies one.
                 artifact(rootProject.file(suppliedArtifact.get())) { classifier = null }
             } else {
                 artifact(tasks.named('shadowJar')) { classifier = null }
