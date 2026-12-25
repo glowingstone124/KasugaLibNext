@@ -37,3 +37,18 @@ segment lengths, without requiring private model assets.
 contact and no tunnelling, without asserting an upstream caching strategy.
 `Box3DCollisionIntegrationTest` covers high-speed collisions. Run
 `./gradlew :modules:modelling:modelUnitTest` from the repository root.
+
+## Building and publishing
+
+Regular Gradle builds use the three-platform `native-box3d` Maven version in
+`gradle.properties`. To develop the JNI bridge with JDK 21, CMake 3.22 or
+newer and a C/C++ compiler, run:
+
+```sh
+./gradlew :modules:modelling:modelUnitTest -PlatticeBox3dFromSource=true
+```
+
+Use the default-branch `native-box3d-release.yml` workflow to publish a
+new version after changing the bridge, vendored source, or toolchain.
+See the [CI publication guide](../../../../../doc/reference/ci-publication.en.md)
+for the first release and recovery steps.

@@ -11,6 +11,9 @@ on:
       gradle-cache-write:
         type: boolean
         default: false
+      bundle-only:
+        type: boolean
+        default: false
     outputs:
       artifact-id:
         value: ${{ jobs.jvm_export.outputs.artifact-id }}
@@ -40,10 +43,13 @@ jobs:
           merge-multiple: true
       - name: Check publication and artifact regressions
         shell: bash
+        if: ${{ !inputs.bundle-only }}
         run: python -m unittest discover -s .github/ci -p 'test_*.py'
       - name: Build main JVM artifacts and export base repository
         shell: bash
-        run: python .github/ci/pipeline.py build --part main --destination build/ci-base-repository
+        env:
+          PART: ${{ inputs.bundle-only && 'bundle' || 'main' }}
+        run: python .github/ci/pipeline.py build --part "$PART" --destination build/ci-base-repository
       - id: upload
         name: Upload node result
         uses: actions/upload-artifact@v4
@@ -61,6 +67,7 @@ jobs:
           if-no-files-found: warn
 
   plugin_test:
+    if: ${{ !inputs.bundle-only }}
     name: Run Gradle plugin regression tests
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -88,6 +95,7 @@ jobs:
           if-no-files-found: warn
 
   external_build:
+    if: ${{ !inputs.bundle-only }}
     name: Build external integration modules
     runs-on: ubuntu-24.04
     timeout-minutes: 90

@@ -29,18 +29,11 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: temurin
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-home-cache-strict-match: false
-          cache-read-only: true
+      - uses: ./.github/actions/setup-lattice
       - name: Install display and software OpenGL
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils
       - name: Run production GL regression without Minecraft
-        run: xvfb-run -a ./gradlew -PlatticeCiDisableTaskCache=true :modules:modelling:renderGlTest --console=plain
+        run: xvfb-run -a python .github/ci/pipeline.py gradle-check --part render
       - name: Upload correctness report and failure images
         if: always()
         uses: actions/upload-artifact@v4
@@ -55,13 +48,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: temurin
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-home-cache-strict-match: false
-          cache-read-only: true
+      - uses: ./.github/actions/setup-lattice
       - name: Compile standalone entry points and run logic tests
-        run: ./gradlew -PlatticeCiDisableTaskCache=true :modules:modelling:renderHarnessClasses :modules:modelling:jmhClasses :modules:modelling:modelUnitTest --console=plain
+        run: python .github/ci/pipeline.py gradle-check --part portable

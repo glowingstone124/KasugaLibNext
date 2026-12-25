@@ -56,6 +56,9 @@ runs:
       if: ${{ inputs.gradle == 'true' }}
       with:
         cache-read-only: ${{ steps.cache-policy.outputs.gradle_cache_read_only }}
+        cache-cleanup: on-success
+        gradle-home-cache-excludes: |
+          caches/build-cache-1
     - name: Summarize restored Gradle cache volume
       if: ${{ inputs.gradle == 'true' }}
       shell: bash

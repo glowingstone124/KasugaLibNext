@@ -75,9 +75,9 @@ Install `lattice_javet` (`external/slp/javet`) only if your modpack, datapack, o
 
 Ragdoll and rigid-body physics ([PMX and glTF Ragdoll Configuration](../guides/mmd-ragdoll.md)) run on the vendored Box3D C17 engine via the `lattice_box3d` JNI library. `NativeBox3D` extracts `/native/<os>-<arch>/<mappedName>` from the JAR:
 
-- Building locally with `./gradlew :modules:library:assemble` compiles only the **build host's OS/architecture** when `cmake` is on `PATH` (for example `native/macos-aarch64/liblattice_box3d.dylib` on Apple Silicon).
-- If `cmake` is missing on `PATH`, Gradle logs a warning and omits the native binary; at runtime `NativeBox3D.availableOrWarn()` disables Box3D physics gracefully while all non-physics modelling and rendering features keep working.
-- **Cross-platform distribution**: To support Linux x86_64, Windows x86_64, and macOS ARM64 from a single JAR, follow [the current CI distribution pipeline](../reference/ci-publication.en.md), where `reuse-distribution.yml` calls `reuse-assemble.yml`, or build manually: compile `buildBox3D` on each OS, merge all `native/<os>-<arch>/` directories at the top level of the JAR and verify each native file plus SHA-256. To publish an already assembled final JAR, pass `-PlatticeLibraryArtifact=/path/to/final.jar` to the formal publication entry so Shadow does not overwrite it.
+- `./gradlew :modules:library:assemble` resolves the Box3D version declared in `gradle.properties` and packages Linux x86_64, Windows x86_64 and macOS arm64 libraries together.
+- Use `-PlatticeBox3dFromSource=true` to build the current platform for local development with JDK 21, CMake 3.22 or newer, and a C/C++ toolchain.
+- See the [CI publication guide](../reference/ci-publication.en.md) for release and version selection instructions.
 
 ## 5. Server/Client Configuration and Headless Launches
 

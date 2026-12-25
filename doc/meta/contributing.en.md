@@ -34,7 +34,7 @@ Run all commands from the `Lattice` root (`./gradlew` on Linux/macOS, `.\gradlew
 | Other module tests outside Minecraft | `./gradlew :modules:formula:test :modules:shader:test :modules:shader-v8:check :modules:scripting:scriptUnitTest` | Requires neither Minecraft startup nor a GPU context |
 | Data-driven and Core tests | `./gradlew :modules:data-driven:test :modules:core:test` | Runs parser, v2 build pipeline, and FML JUnit-gated tests |
 | Standalone OpenGL regression | `./gradlew :modules:modelling:renderGlTest` | Starts a standalone LWJGL/OpenGL context; `renderPreview` and `renderBench` share the same harness |
-| Native Box3D build | `./gradlew :modules:modelling:buildBox3D` | Requires `cmake` on `PATH`; outputs to `modules/modelling/build/native/box3d/resources/native/<os>-<arch>/` |
+| Native Box3D development build | `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true` | JDK 21, CMake 3.22+ and a C/C++ toolchain |
 | Opt-in legacy UI browsing | `./gradlew -PlatticeIncludeOld=true ...` | Excluded from default builds; `modules/old` applies Gradle's `base` plugin for source browsing only |
 
 > For client/headless smoke flags, `report.json` acceptance rules, and evidence boundaries, see [Build and Verification Entries](../guides/verification.md).

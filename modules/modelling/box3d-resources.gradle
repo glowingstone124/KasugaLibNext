@@ -1,0 +1,141 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import java.nio.file.Files
+import java.util.zip.ZipFile
+
+def groupId = 'cn.kycraft.lattice'
+def artifactId = 'native-box3d'
+def version = providers.gradleProperty('latticeBox3dVersion').get()
+def coordinate = "${groupId}:${artifactId}:${version}"
+def releases = 'https://maven.kycraft.cn/maven/releases/'
+def help = "Check latticeBox3dVersion in gradle.properties and native-box3d-release.yml at ${releases}. " +
+        'For local development, use -PlatticeBox3dFromSource=true with CMake installed.'
+def fromSource = providers.gradleProperty('latticeBox3dFromSource').map { it.toBoolean() }.getOrElse(false)
+def prepared = providers.gradleProperty('latticeCiBox3dJar')
+def inActions = providers.environmentVariable('GITHUB_ACTIONS').getOrElse('false') == 'true'
+if (providers.gradleProperty('latticeBox3DNativeResources').isPresent()) {
+    throw new GradleException("latticeBox3DNativeResources has been removed. ${help}")
+}
+if ((fromSource && inActions) || (prepared.isPresent() && (!inActions || fromSource))) {
+    throw new GradleException('CI consumes the Maven Box3D artifact. Source builds are for local development.')
+}
+
+def nativeBox3d = configurations.create('nativeBox3d') {
+    canBeConsumed = false
+    canBeResolved = true
+    transitive = false
+    resolutionStrategy.cacheDynamicVersionsFor 0, 'seconds'
+}
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'latticeBox3dReleases'
+                url = uri(releases)
+                metadataSources { mavenPom() }
+            }
+        }
+        filter { includeModule(groupId, artifactId) }
+    }
+}
+dependencies.add(nativeBox3d.name, coordinate.toString())
+
+def resolveBox3d = tasks.register('resolveBox3d') {
+    description = 'Stages the resolved native-box3d Maven JAR and its exact version.'
+    def destination = layout.buildDirectory.dir('native/box3d-maven')
+    outputs.dir(destination)
+    outputs.upToDateWhen { false }
+    notCompatibleWithConfigurationCache("Resolves the exact Maven artifact and version at execution time")
+    doLast {
+        try {
+            def artifacts = nativeBox3d.incoming.artifacts.artifacts
+            if (artifacts.size() != 1) {
+                throw new GradleException("Expected one Box3D Maven artifact, got ${artifacts.size()}")
+            }
+            def artifact = artifacts.iterator().next()
+            def id = artifact.id.componentIdentifier as ModuleComponentIdentifier
+            def folder = destination.get().asFile
+            folder.mkdirs()
+            Files.copy(artifact.file.toPath(), new File(folder, 'native-box3d.jar').toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            new File(folder, 'version.txt').setText(id.version, 'UTF-8')
+        } catch (Exception error) {
+            throw new GradleException("Could not resolve ${coordinate}. ${help}", error)
+        }
+    }
+}
+
+def expectedEntries = [
+        'native/linux-x86_64/liblattice_box3d.so',
+        'native/windows-x86_64/lattice_box3d.dll',
+        'native/macos-aarch64/liblattice_box3d.dylib'
+] as Set
+def mavenResources = layout.buildDirectory.dir('generated/box3dResources')
+def extractBox3d = tasks.register('extractBox3d') {
+    description = 'Extracts the three Box3D libraries from the Maven JAR.'
+    if (!prepared.isPresent()) dependsOn resolveBox3d
+    def archive = prepared.map { rootProject.file(it) }.orElse(
+            layout.buildDirectory.file('native/box3d-maven/native-box3d.jar').map { it.asFile })
+    inputs.file(archive)
+    inputs.property('coordinate', coordinate.toString())
+    outputs.dir(mavenResources)
+    notCompatibleWithConfigurationCache("Extracts and validates individual ZIP entries")
+    doLast {
+        def folder = mavenResources.get().asFile
+        try {
+            new ZipFile(archive.get()).withCloseable { jar ->
+                def seen = new HashSet<String>()
+                def binaries = new HashSet<String>()
+                jar.entries().each { entry ->
+                    if (!seen.add(entry.name)) {
+                        throw new GradleException("Duplicate ZIP entry ${entry.name}")
+                    }
+                    if (entry.name.startsWith('native/')) {
+                        if (entry.directory) {
+                            if (!expectedEntries.any { it.startsWith(entry.name) }) {
+                                throw new GradleException("Unexpected native directory ${entry.name}")
+                            }
+                        } else if (!expectedEntries.contains(entry.name) || entry.size <= 0) {
+                            throw new GradleException("Unexpected or empty native library ${entry.name}")
+                        } else {
+                            binaries.add(entry.name)
+                        }
+                    }
+                }
+                if (binaries != expectedEntries) {
+                    throw new GradleException("Missing Box3D entries ${expectedEntries - binaries}")
+                }
+                delete(folder)
+                expectedEntries.each { name ->
+                    def target = new File(folder, name)
+                    target.parentFile.mkdirs()
+                    jar.getInputStream(jar.getEntry(name)).withCloseable {
+                        Files.copy(it, target.toPath())
+                    }
+                }
+            }
+        } catch (Exception error) {
+            delete(folder)
+            throw new GradleException("Invalid ${coordinate}: ${error.message}. ${help}", error)
+        }
+    }
+}
+
+tasks.named('processResources') {
+    if (fromSource) {
+        dependsOn 'buildBox3D'
+        from(box3dLocalResources)
+    } else {
+        dependsOn extractBox3d
+        from(mavenResources)
+    }
+}
+
+if (fromSource) {
+    rootProject.allprojects {
+        tasks.withType(org.gradle.api.publish.maven.tasks.AbstractPublishToMaven).configureEach {
+            doFirst {
+                throw new GradleException('Use the Maven Box3D artifact to publish Lattice.')
+            }
+        }
+    }
+}

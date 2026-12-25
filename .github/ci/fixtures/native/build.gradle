@@ -1,9 +1,15 @@
 plugins { id 'application' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 repositories { mavenCentral() }
+def loaderSource = providers.gradleProperty('nativeBox3dJava')
+if (loaderSource.isPresent()) {
+    tasks.named('compileJava') {
+        source file(loaderSource.get())
+    }
+}
 dependencies {
     runtimeOnly files(providers.gradleProperty('libraryJar').get())
-    runtimeOnly 'org.slf4j:slf4j-api:2.0.16'
+    implementation 'org.slf4j:slf4j-api:2.0.16'
 }
 application.mainClass = 'probe.NativeProbe'
 if (providers.gradleProperty('latticeCiDisableTaskCache').map { it.trim().equalsIgnoreCase('true') }.getOrElse(false)) {

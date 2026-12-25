@@ -75,9 +75,9 @@ Create 为可选 Auto Compat：未安装时，NeoForge 通过 `requiredMods=["cr
 
 布娃娃与刚体物理（[PMX 与 glTF 布娃娃配置](../guides/mmd-ragdoll.md)）由内嵌的 Box3D C17 引擎通过 JNI 库 `lattice_box3d` 执行。`NativeBox3D` 按运行平台加载 JAR 内的 `/native/<os>-<arch>/<mappedName>`：
 
-- 本机执行 `./gradlew :modules:library:assemble` 时，仅当本机 `PATH` 中存在 `cmake`，才会编译**当前主机 OS/架构**的动态库（例如 macOS ARM64 为 `native/macos-aarch64/liblattice_box3d.dylib`）。
-- 缺少 `cmake` 时构建仍会成功，并打印警告；运行期 `NativeBox3D.availableOrWarn()` 会安全禁用 Box3D 物理，不影响模型渲染、FSM、数据驱动注册等其余能力。
-- **跨平台分发**：若需让同一个 JAR 在 Windows x86_64、Linux x86_64 与 macOS ARM64 上均支持物理，应参考当前 [CI 构建与发布流程](../reference/ci-publication.md)（`reuse-distribution.yml` 调用 `reuse-assemble.yml`）或手动构建分别在三端运行 `buildBox3D` 产出 `native/<os>-<arch>/`，再合并进 JAR 的顶级 `native/` 目录并校验各原生文件与 SHA-256。发布这个已组装主包时，向正式发布入口传 `-PlatticeLibraryArtifact=/path/to/final.jar`，避免重新 Shadow 打包覆盖它。
+- `./gradlew :modules:library:assemble` 解析 `gradle.properties` 声明的 Box3D 版本，将 Linux x86_64、Windows x86_64 和 macOS arm64 的库打入同一个 JAR。
+- 本地开发可使用 JDK 21、CMake 3.22 或更新版本及 C/C++ 工具链，并加上 `-PlatticeBox3dFromSource=true` 构建当前平台的库。
+- 发布和版本切换步骤见 [CI 发布指南](../reference/ci-publication.md)。
 
 ## 5. 服务端 / 客户端配置与无窗口运行
 
