@@ -99,7 +99,7 @@ public final class BogeyModelRenderer {
             for (ModelPart part : parts) {
                 McModelAssemblies.Reference key = new McModelAssemblies.Reference(part.model(), part.modelName());
                 UmlPreviewSource source = MODELS.computeIfAbsent(key,
-                        reference -> UmlPreviewSource.forWorld(() -> publishedModel(reference)));
+                        reference -> UmlPreviewSource.forWorld(reference.model(), () -> publishedModel(reference)));
                 MinecraftModelSource.Snapshot snapshot = source.snapshot(LayerLayout.ASSEMBLED, context.partialTick());
                 if (snapshot == null) continue;
                 pose.pushPose();
