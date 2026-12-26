@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -109,17 +110,19 @@ public class PropertyBuilder {
 
     // ---- Form entries ----
 
-    public final Property<Integer> logicalAxleSpacing = new Property<>(BogeyPropertyOverrides.LOGICAL_AXLE_SPACING);
-    public final Property<Double> visualAxleSpacing = new Property<>(BogeyPropertyOverrides.VISUAL_AXLE_SPACING);
-    public final Property<Double> axleSpacing = new Property<>(BogeyPropertyOverrides.AXLE_SPACING);
-    public final Property<Integer> axleCount = new Property<>(BogeyPropertyOverrides.AXLE_COUNT);
-    public final Property<Double[]> axlePositions = new Property<>(BogeyPropertyOverrides.AXLE_POSITIONS);
-    public final Property<Double> wheelRadius = new Property<>(BogeyPropertyOverrides.WHEEL_RADIUS);
-    public final Property<SimpleConnectorAnchorOffset> connectorAnchorOffset = new Property<>(BogeyPropertyOverrides.CONNECTOR_ANCHOR_OFFSET);
-    public final Property<Set<TrackType>> trackTypes = new Property<>(BogeyPropertyOverrides.TRACK_TYPES);
-    public final Property<Double> trackWidth = new Property<>(BogeyPropertyOverrides.TRACK_WIDTH);
-    public final Property<Double> trackHeight = new Property<>(BogeyPropertyOverrides.TRACK_HEIGHT);
-    public final Property<Boolean> groundDrivable = new Property<>(BogeyPropertyOverrides.GROUND_DRIVABLE);
+    // Decoding an override form can happen without Simurail. Resolve its handlers only when applying it.
+    public final Property<Integer> logicalAxleSpacing = new Property<>(() -> BogeyPropertyOverrides.LOGICAL_AXLE_SPACING);
+    public final Property<Double> visualAxleSpacing = new Property<>(() -> BogeyPropertyOverrides.VISUAL_AXLE_SPACING);
+    public final Property<Double> axleSpacing = new Property<>(() -> BogeyPropertyOverrides.AXLE_SPACING);
+    public final Property<Integer> axleCount = new Property<>(() -> BogeyPropertyOverrides.AXLE_COUNT);
+    public final Property<Double[]> axlePositions = new Property<>(() -> BogeyPropertyOverrides.AXLE_POSITIONS);
+    public final Property<Double> wheelRadius = new Property<>(() -> BogeyPropertyOverrides.WHEEL_RADIUS);
+    public final Property<SimpleConnectorAnchorOffset> connectorAnchorOffset =
+            new Property<>(() -> BogeyPropertyOverrides.CONNECTOR_ANCHOR_OFFSET);
+    public final Property<Set<TrackType>> trackTypes = new Property<>(() -> BogeyPropertyOverrides.TRACK_TYPES);
+    public final Property<Double> trackWidth = new Property<>(() -> BogeyPropertyOverrides.TRACK_WIDTH);
+    public final Property<Double> trackHeight = new Property<>(() -> BogeyPropertyOverrides.TRACK_HEIGHT);
+    public final Property<Boolean> groundDrivable = new Property<>(() -> BogeyPropertyOverrides.GROUND_DRIVABLE);
 
     /** Applies every enabled entry to the given bogey type and returns this builder. */
     public PropertyBuilder applyTo(BogeyType type) {
@@ -140,11 +143,16 @@ public class PropertyBuilder {
     /** One form entry: an override function paired with its value and enabled flag. */
     public static class Property<T> {
 
-        private final OverrideFunc<T> override;
+        private final Supplier<OverrideFunc<T>> override;
         private boolean enabled = false;
         private T value;
 
+        /** Creates a disabled entry that invokes the supplied override when enabled and applied. */
         public Property(OverrideFunc<T> override) {
+            this(() -> override);
+        }
+
+        private Property(Supplier<OverrideFunc<T>> override) {
             this.override = override;
         }
 
@@ -174,7 +182,7 @@ public class PropertyBuilder {
         /** Applies the stored value to the given bogey type if this entry is enabled. */
         public void applyTo(BogeyType type) {
             if (enabled) {
-                override.override(type, value);
+                override.get().override(type, value);
             }
         }
     }

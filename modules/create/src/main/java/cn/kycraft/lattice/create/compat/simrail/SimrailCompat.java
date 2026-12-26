@@ -1,5 +1,7 @@
 package cn.kycraft.lattice.create.compat.simrail;
 
+import cn.kycraft.lattice.create.compat.CompatEntry;
+import cn.kycraft.lattice.create.compat.simrail.bogey_properties.PropertyBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
@@ -7,71 +9,28 @@ import com.simibubi.create.content.trains.bogey.BogeySizes;
 import com.simibubi.create.content.trains.bogey.BogeyStyle;
 import com.simibubi.create.content.trains.track.TrackMaterial;
 import com.simibubi.create.content.trains.track.TrackMaterial.TrackType;
-import io.micronaut.context.annotation.Context;
-import jakarta.annotation.PostConstruct;
-import jakarta.inject.Inject;
-import cn.kycraft.lattice.create.CreateModBeans;
-import cn.kycraft.lattice.create.compat.CompatEntry;
-import cn.kycraft.lattice.create.compat.simrail.bogey_properties.PropertyBuilder;
-import cn.kycraft.lattice.registration.core.RegisterContextRegistry;
-import cn.kycraft.lattice.registration.stages.RegistrationStage;
 import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Objects;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
+import static cn.kycraft.lattice.create.compat.simrail.SimrailRegistration.defer;
+
 /**
- * Simurail compatibility entry points. This class is safe to load without Simurail installed:
- * decoding JSON override forms never touches simurail classes, and every mutating call is a
- * no-op when the mod is absent (no {@code BogeyType} can exist without it anyway).
+ * Use the Create registration helpers and JSON decoder with or without Simurail. When Simurail
+ * is absent, registration calls return immediately. The typed {@code applyOverrides} overloads
+ * accept an existing Simurail bogey and apply its overrides immediately.
  *
- * <p>Mutating calls may arrive during the registry {@code RegisterEvent} phase, when Create's
+ * <p>Registration calls may arrive during the registry {@code RegisterEvent} phase, when Create's
  * bogey blocks are not bound yet and constructing a {@code BogeyType} would resolve unbound
  * holders. Such calls are queued and drained just before the {@code RegisterCapabilitiesEvent}
- * stage, after registration completes; calls after that point run immediately.
+ * stage, after registration completes. Later calls run immediately.
  */
-@Context
-@CreateModBeans
 public class SimrailCompat {
-
-    private static final List<Runnable> PENDING_COMPAT_ACTIONS = new ArrayList<>();
-    private static volatile boolean registrationComplete = false;
-
-    @Inject
-    RegisterContextRegistry contextRegistry;
-
-    @PostConstruct
-    void init() {
-        contextRegistry.registerBefore(
-                RegisterContextRegistry.Side.COMMON,
-                RegistrationStage.REGISTER_CAPABILITIES,
-                (registry, ignored) -> drainPendingCompatActions()
-        );
-    }
-
-    private static void drainPendingCompatActions() {
-        registrationComplete = true;
-        for (Runnable pending : PENDING_COMPAT_ACTIONS) {
-            pending.run();
-        }
-        PENDING_COMPAT_ACTIONS.clear();
-    }
-
-    /** Runs the action now when registration has completed, otherwise queues it for the drain. */
-    private static void defer(Runnable action) {
-        if (registrationComplete) {
-            action.run();
-        } else {
-            PENDING_COMPAT_ACTIONS.add(action);
-        }
-    }
 
     /** True when Create Simurail is loaded. */
     public static boolean isLoaded() {
@@ -123,14 +82,7 @@ public class SimrailCompat {
         if (!isLoaded()) {
             return;
         }
-        defer(() -> applyBogeyPropertyOverridesNow(style, size, json));
-    }
-
-    private static void applyBogeyPropertyOverridesNow(BogeyStyle style,
-                                                       BogeySizes.BogeySize size,
-                                                       JsonObject json) {
-        com.crystaelix.simurail.api.bogey.BogeyType type = new com.crystaelix.simurail.api.bogey.BogeyType(style, size);
-        applyOverrides(type, json);
+        defer(() -> SimrailIntegration.applyBogeyPropertyOverrides(style, size, json));
     }
 
     /**
@@ -144,14 +96,7 @@ public class SimrailCompat {
         }
         Objects.requireNonNull(displayName, "displayName");
         Objects.requireNonNull(entries, "entries");
-        defer(() -> {
-            List<com.crystaelix.simurail.api.bogey.menu.BogeyEntry> bogeyEntries = Arrays.stream(entries)
-                    .map(BogeyMenuEntry::createEntry)
-                    .toList();
-            com.crystaelix.simurail.api.bogey.menu.BogeyMenuManager.addBogeyCategory(
-                    new com.crystaelix.simurail.api.bogey.menu.BogeyEntryCategory(displayName, bogeyEntries)
-            );
-        });
+        defer(() -> SimrailIntegration.registerBogeyMenuCategory(null, displayName, entries));
     }
 
     /**
@@ -169,17 +114,7 @@ public class SimrailCompat {
         Objects.requireNonNull(parentDisplayName, "parentDisplayName");
         Objects.requireNonNull(displayName, "displayName");
         Objects.requireNonNull(entries, "entries");
-        defer(() -> {
-            List<com.crystaelix.simurail.api.bogey.menu.BogeyEntry> bogeyEntries = Arrays.stream(entries)
-                    .map(BogeyMenuEntry::createEntry)
-                    .toList();
-            com.crystaelix.simurail.api.bogey.menu.BogeyMenuManager.addBogeyCategory(
-                    new com.crystaelix.simurail.api.bogey.menu.BogeyParentCategory(
-                            parentDisplayName,
-                            List.of(new com.crystaelix.simurail.api.bogey.menu.BogeyEntryCategory(displayName, bogeyEntries))
-                    )
-            );
-        });
+        defer(() -> SimrailIntegration.registerBogeyMenuCategory(parentDisplayName, displayName, entries));
     }
 
     /**
@@ -207,11 +142,9 @@ public class SimrailCompat {
         Objects.requireNonNull(verticalMaxSpeedFactor, "verticalMaxSpeedFactor");
         Objects.requireNonNull(adhesionFactor, "adhesionFactor");
         Objects.requireNonNull(trackState, "trackState");
-        defer(() -> com.crystaelix.simurail.api.track.TrackTypeEntries.addEntry(
-                new com.crystaelix.simurail.api.track.TrackTypeEntry(
-                        trackType, displayName, shortName, allowInverted, width, height,
-                        lateralMaxSpeedFactor, verticalMaxSpeedFactor, adhesionFactor, trackState
-                )
+        defer(() -> SimrailIntegration.registerTrackType(
+                trackType, displayName, shortName, allowInverted, width, height,
+                lateralMaxSpeedFactor, verticalMaxSpeedFactor, adhesionFactor, trackState
         ));
     }
 
@@ -233,12 +166,9 @@ public class SimrailCompat {
         Objects.requireNonNull(displayName, "displayName");
         Objects.requireNonNull(shortName, "shortName");
         Objects.requireNonNull(material, "material");
-        defer(() -> com.crystaelix.simurail.api.track.TrackTypeEntries.addEntry(
-                new com.crystaelix.simurail.api.track.TrackTypeEntry(
-                        trackType, displayName, shortName, allowInverted, width, height,
-                        () -> 1, () -> 1, () -> 1,
-                        () -> material.getBlock().defaultBlockState()
-                )
+        defer(() -> SimrailIntegration.registerTrackType(
+                trackType, displayName, shortName, allowInverted, width, height,
+                () -> 1, () -> 1, () -> 1, () -> material.getBlock().defaultBlockState()
         ));
     }
 
@@ -249,7 +179,7 @@ public class SimrailCompat {
         }
         Objects.requireNonNull(material, "material");
         Objects.requireNonNull(trackType, "trackType");
-        defer(() -> com.crystaelix.simurail.api.track.TrackTypeOverrides.setOverride(material, trackType));
+        defer(() -> SimrailIntegration.registerTrackTypeOverride(material, trackType));
     }
 
     /** Marks a track type as acceptable to every physics bogey regardless of its own valid types. */
@@ -258,7 +188,7 @@ public class SimrailCompat {
             return;
         }
         Objects.requireNonNull(trackType, "trackType");
-        defer(() -> com.crystaelix.simurail.api.track.TrackTypeOverrides.setUniversal(trackType));
+        defer(() -> SimrailIntegration.registerUniversalTrackType(trackType));
     }
 
     /**
@@ -271,13 +201,6 @@ public class SimrailCompat {
         /** Uses simurail's convention translation key {@code simurail_bogey_entry.<namespace>.<path>}. */
         public BogeyMenuEntry(ResourceLocation id, BogeyStyle style, BogeySizes.BogeySize size) {
             this(id, Component.translatable(Util.makeDescriptionId("simurail_bogey_entry", id)), style, size);
-        }
-
-        private com.crystaelix.simurail.api.bogey.menu.BogeyEntry createEntry() {
-            return new com.crystaelix.simurail.api.bogey.menu.BogeyEntry(
-                    id, displayName,
-                    new com.crystaelix.simurail.api.bogey.BogeyType(style, size)
-            );
         }
     }
 }
