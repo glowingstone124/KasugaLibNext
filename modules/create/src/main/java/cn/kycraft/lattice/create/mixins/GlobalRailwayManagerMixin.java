@@ -60,6 +60,7 @@ public class GlobalRailwayManagerMixin {
 
     @Inject(method = "loadTrackData", at = @At("TAIL"))
     public void onLoadTrackData(MinecraftServer server, CallbackInfo ci){
+        if ((Object) this != Create.RAILWAYS || !server.isSameThread()) return;
         railwayManager.get().load(server);
         RailwayData data = railwayManager.get().getData();
         data.syncExtraData(Create.RAILWAYS.trackNetworks.keySet());
@@ -77,14 +78,14 @@ public class GlobalRailwayManagerMixin {
 
     @Inject(method = "putGraph", at = @At("TAIL"))
     public void onPutGraph(TrackGraph graph, CallbackInfo ci){
-        if ((Object) this != Create.RAILWAYS) return;
+        if ((Object) this != Create.RAILWAYS || !RailwayManager.isServerThread()) return;
         RailwayData data = railwayManager.get().getData();
         if (data != null) data.createExtraData(graph.id);
     }
 
     @Inject(method = "removeGraph", at = @At("TAIL"))
     public void onRemoveGraph(TrackGraph graph, CallbackInfo ci){
-        if ((Object) this != Create.RAILWAYS) return;
+        if ((Object) this != Create.RAILWAYS || !RailwayManager.isServerThread()) return;
         RailwayData data = railwayManager.get().getData();
         if (data == null) return;
         data.removeExtraData(graph.id);
@@ -93,7 +94,7 @@ public class GlobalRailwayManagerMixin {
 
     @Inject(method = "tick", at=@At("HEAD"))
     public void onTick(Level level, CallbackInfo ci){
-        if(level.dimension() != Level.OVERWORLD)
+        if ((Object) this != Create.RAILWAYS || !(level instanceof ServerLevel) || level.dimension() != Level.OVERWORLD)
             return;
         railwayManager.get().getData().onEarlyGlobalTick(level);
     }

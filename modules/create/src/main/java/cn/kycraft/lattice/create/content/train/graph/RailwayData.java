@@ -22,13 +22,19 @@ public class RailwayData extends SavedData {
 
     public RailwayData() {}
 
+    private Optional<RailwayLoadWarning> loadWarning = Optional.empty();
+
+    Optional<RailwayLoadWarning> loadWarning() {
+        return loadWarning;
+    }
 
     HashMap<ResourceLocation, HashMap<UUID, CustomTrackSegment>> segmentInstances = new HashMap<>();
 
     public HashMap<UUID, GraphExtraData> extraData = new HashMap<>();
 
-    public void createExtraData(UUID graphId){
-        this.extraData.computeIfAbsent(graphId, (id)->new GraphExtraData());
+    /** Connects the graph's edge changes to this world's save cycle. */
+    public void createExtraData(UUID graphId) {
+        extraData.computeIfAbsent(graphId, id -> new GraphExtraData(this::setDirty));
     }
 
     public void removeExtraData(UUID graphId){
@@ -89,7 +95,9 @@ public class RailwayData extends SavedData {
         return tag;
     }
 
+    /** Loads registered sections and extensions independently and reports unavailable type IDs. */
     public void read(CompoundTag compoundTag, DimensionPalette dimensions, ResourcePalette resourcePalette) {
+        var loadReport = new RailwayLoadReport();
         setDirty();
         extraData.clear();
         segmentInstances.clear();
@@ -97,24 +105,27 @@ public class RailwayData extends SavedData {
         for(int i=0;i<extraDataTags.size();i++){
             CompoundTag tag = extraDataTags.getCompound(i);
             UUID id = tag.getUUID("Id");
-            GraphExtraData extraData = this.extraData.computeIfAbsent(id, (x)->new GraphExtraData());
-            extraData.read(tag.getCompound("Data"), dimensions, resourcePalette);
+            createExtraData(id);
+            extraData.get(id).read(tag.getCompound("Data"), dimensions, resourcePalette, loadReport);
         }
 
         ListTag segmentListTag = compoundTag.getList("Segments", ListTag.TAG_COMPOUND);
         for(int i=0;i<segmentListTag.size();i++){
             CompoundTag segmentTag = segmentListTag.getCompound(i);
             ResourceLocation featureName = ResourceLocation.tryParse(segmentTag.getString("FeatureName"));
-            //@TODO:Validate featureName
+            if (!loadReport.hasSection(featureName)) continue;
             UUID featureId = segmentTag.getUUID("FeatureId");
             CustomTrackSegment segment = BoundarySegmentRegistry.createSegmentByFeatureName(featureName, featureId);
             segment.read(segmentTag.getCompound("Data"));
             addSegment(featureName, featureId, segment);
         }
+        loadWarning = loadReport.warning();
     }
 
+    /** Retires an older instance if a graph rebuild reuses its section ID. */
     public void addSegment(ResourceLocation featureName, UUID featureId, CustomTrackSegment segment){
-        segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
+        var old = segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
+        if (old != null && old != segment) old.onRemoved();
         setDirty();
     }
 

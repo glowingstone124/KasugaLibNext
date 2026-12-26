@@ -2,7 +2,7 @@ Rail integration dependencies
 
 Create supplies the track graph, travelling points, carriage and train APIs used by the TDS mixins. Loconautics supplies the shadow-train, Ghost, propulsion and CC transmission APIs. The CC adapter preserves the native door and steering operations. The Simurail adapter reads wheel contacts and modifies bogey control outputs. Physical contact collection uses Sable sub-levels. Integration tests use Sable Companion geometry and the Aeronautics runtime. The Loconautics test cart is resolved from the installed mod by its resource ID.
 
-CustomTrackSegmentPropagator.walk adapts the track graph traversal in Create's 1.18 SignalPropagator. GraphWalker.walk and SegmentPropagator.walk also contain traversal code shared with SignalPropagator. The original copyright and MIT terms are in Create-1.18.txt.
+CustomTrackSegmentPropagator.walk adapts the track graph traversal in Create's 1.18 SignalPropagator. GraphWalker.walk also contains traversal code shared with SignalPropagator. The original copyright and MIT terms are in Create-1.18.txt.
 https://github.com/Creators-of-Create/Create/blob/mc1.18/dev/src/main/java/com/simibubi/create/content/trains/signal/SignalPropagator.java
 
 Upstream versions and license sources

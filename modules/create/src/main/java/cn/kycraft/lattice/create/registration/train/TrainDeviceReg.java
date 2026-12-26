@@ -65,6 +65,7 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
     public final class Instance {
         private final D runtime;
         private Connection current;
+        private Mount mountedAt;
 
         private Instance(D runtime) {
             this.runtime = Objects.requireNonNull(runtime);
@@ -87,9 +88,23 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
          * @return the new aggregate connection
          */
         public Connection mount(Mount location) {
-            if (current != null) current.close();
-            current = attach(location, runtime);
-            return current;
+            var old = current;
+            if (old != null && (mountedAt == null || location == null || mountedAt.location() == null
+                    || mountedAt.manager() != location.manager()
+                    || !mountedAt.id().equals(location.id())
+                    || !mountedAt.location().sameRouting(location.location()))) {
+                current = null;
+                old.close();
+                old = null;
+            }
+            var next = attach(location, runtime, old);
+            mountedAt = location;
+            current = next;
+            if (old != null) {
+                old.relinquishShared(next);
+                old.close();
+            }
+            return next;
         }
 
         /**
@@ -258,12 +273,17 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
      * @return one connection owning all successfully acquired handles
      */
     public Connection attach(Mount mount, D instance) {
+        return attach(mount, instance, null);
+    }
+
+    private Connection attach(Mount mount, D instance, Connection previous) {
         var active = new Connection();
         try {
             for (var binding : bindings)
                 active.parts.add(Objects.requireNonNull(binding.apply(mount, instance)));
             return active;
         } catch (RuntimeException e) {
+            if (previous != null) active.relinquishShared(previous);
             try {
                 active.close();
             } catch (RuntimeException failure) {
@@ -279,6 +299,12 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
      */
     public static final class Connection implements AutoCloseable {
         private final List<AutoCloseable> parts = new ArrayList<>();
+
+        // Idempotent registrars can return a handle that is still owned by the surviving binding.
+        private void relinquishShared(Connection owner) {
+            parts.removeIf(part -> owner.parts.stream().anyMatch(p -> p == part));
+        }
+
 
         /**
          * Releases the acquired handles in reverse order. Exceptions from close operations are collected

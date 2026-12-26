@@ -224,6 +224,24 @@ public final class CircuitLines {
         return sources.containsKey(line);
     }
 
+    private Provider sensor;
+    private java.util.function.BooleanSupplier speedRequired = () -> false;
+
+    /** Supplies the local acquisition result and whether losing it forbids fallback to train speed. */
+    public void provideSpeed(java.util.function.DoubleSupplier value,
+            java.util.function.BooleanSupplier required) {
+        sensor = provide(SPEED, value);
+        speedRequired = required;
+    }
+
+    double provedSpeed(double fallback) {
+        double measured = read(SPEED);
+        if (Double.isFinite(measured)) return measured;
+        return speedRequired.getAsBoolean() || providerCount(SPEED) > (sensor == null ? 0 : 1)
+                ? Double.NaN : fallback;
+    }
+
+
     /**
      * Samples every driver, ignores non-finite readings, and applies the contact's minimum or maximum
      * rule. The idle value is a fallback, not another sample.
@@ -237,7 +255,13 @@ public final class CircuitLines {
         double value = Double.NaN;
         for (var driver : drivers) {
             double sample = driver.signal.getAsDouble();
-            if (!Double.isFinite(sample)) continue;
+            if (!Double.isFinite(sample)) {
+                if (line.equals(SPEED) && (driver != sensor || speedRequired.getAsBoolean()))
+                    return Double.NaN;
+                continue;
+            }
+            // A signed speed is not a wired OR. Disagreement cannot prove a stop.
+            if (line.equals(SPEED) && Double.isFinite(value) && sample != value) return Double.NaN;
             value =
                     Double.isNaN(value)
                             ? sample

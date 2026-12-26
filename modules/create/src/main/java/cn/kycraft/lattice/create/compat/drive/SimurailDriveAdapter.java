@@ -51,6 +51,10 @@ public final class SimurailDriveAdapter {
         LOCAL_MANAGERS.entrySet().removeIf(e -> e.getValue().isEmpty());
     }
 
+    /**
+     * Current signed bogey speed in metres per second, corrected for the group's first bogey
+     * orientation. Stale train or carriage bindings, missing groups and invalid readings return empty.
+     */
     public static synchronized java.util.OptionalDouble speed(
             cn.kycraft.lattice.create.content.train.device.TrainDeviceLocation location) {
         CARRIERS.values().removeIf(c -> c.group().get() == null);
@@ -144,6 +148,7 @@ public final class SimurailDriveAdapter {
         return group.bogeys.isEmpty() ? null : group.getFirst().getLevel();
     }
 
+    /** Resolve shared bogey control for the supplied simulation tick. Empty leaves native control. */
     public static synchronized Optional<CabCommand> command(PhysicsBogeyGroup group, long tick) {
         if (LOCAL_MANAGERS.containsKey(group)) {
             var resolved = localResolution(group, tick);

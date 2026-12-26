@@ -1,4 +1,8 @@
 {
+  "lattice.railway.missing.title": "Missing railway extensions",
+  "lattice.railway.missing.details": "Missing extensions (%2$s). Loading will skip %1$s railway records. Saving the world will discard them. Back up this world first.",
+  "lattice.railway.check_failed.title": "Could not check railway data",
+  "lattice.railway.check_failed.details": "The railway save could not be read. Loading may cause data loss. Back up this world first. See the log for details.",
   "lattice.configuration.enable_multi_bogey_carriage": "Multi-Bogey Carriages",
   "lattice.configuration.enable_carriage_yoffset": "Carriage Y Offset",
   "lattice.configuration.max_bogey_offset": "Max Curve Bogey Offset",

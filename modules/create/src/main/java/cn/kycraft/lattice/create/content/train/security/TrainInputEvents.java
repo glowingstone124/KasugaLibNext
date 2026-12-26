@@ -115,14 +115,9 @@ public final class TrainInputEvents {
     }
 
     /**
-     * One signed longitudinal speed measurement in the vehicle's fixed orientation.
-     * A receiver can use {@link CabReference#speed(Speed)} to express it in a chosen cab frame.
-     *
-     * @param metersPerSecond finite signed speed in metres per second
-     * @param frame acquisition coordinate frame, or null when no frame is supplied
-     * @param cab optional selected cab in that same frame
-     * @param deviceErrors diagnostic text for individual devices, keyed by device ID;
-     *        stored as an unmodifiable snapshot
+     * Finite signed longitudinal metres per second in the vehicle frame, sampled at the
+     * event tick. Convert with the matching CabReference once. Missing speed casts no vote.
+     * A positive value follows the fixed forward axis regardless of reverser position.
      */
     public record Speed(double metersPerSecond, MotionFrame frame, CabReference cab, java.util.Map<UUID, String> deviceErrors) {
         /**
@@ -170,14 +165,7 @@ public final class TrainInputEvents {
     /** Retained vehicle-model state, replayed per source when a listener subscribes. */
     public static final CarriageEventBus.Type<Model> MODEL = type("vehicle_model", Model.class, true);
 
-    /**
-     * Selection and freshness information reported to consumers of carriage inputs.
-     *
-     * @param selectedSource selected acquisition device ID, or null when no source is selected
-     * @param valid whether the selected source has supplied usable input
-     * @param reason diagnostic supplied by the publisher; the security system uses the empty
-     *        string for a fresh speed sample
-     */
+    /** Sampling decision for this carriage and tick. An invalid decision carries no usable speed. */
     public record SourceValidity(UUID selectedSource, boolean valid, String reason) {}
 
     /**

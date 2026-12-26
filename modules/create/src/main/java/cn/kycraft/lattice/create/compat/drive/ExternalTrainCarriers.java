@@ -20,7 +20,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.util.*;
 
-/** Native body -> stable carriage adapter. No position, slope or mode is exposed to LKJ. */
+/** Native body -> stable carriage adapter. Acquisition clients read measured motion via the current carriage identity. */
 public final class ExternalTrainCarriers {
     private static final String KEY = "LatticeCarriageCarrier";
     private static final Map<MinecraftServer, Map<UUID, Carrier>> SERVERS = new IdentityHashMap<>();
@@ -93,6 +93,7 @@ public final class ExternalTrainCarriers {
             return localLongitudinal(location(BlockPos.ZERO));
         }
 
+        /** Signed body velocity along the first local bogey axis in m/s, or NaN without a reference. */
         public double speed() {
             if (!ModList.get().isLoaded("simurail")) return Double.NaN;
             var bogeys =
@@ -209,6 +210,7 @@ public final class ExternalTrainCarriers {
         return false;
     }
 
+    /** Signed m/s for a live train and carriage pair. Empty means missing or non-finite motion. */
     public static OptionalDouble speed(TrainDeviceLocation location) {
         for (var server : SERVERS.values())
             for (var carrier : server.values()) {

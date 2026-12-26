@@ -40,7 +40,9 @@ public record TrainDeviceSyncPayload(
     public enum Op {
         FULL,
         DELTA,
-        CLEAR
+        CLEAR,
+        /** Received a future operation. Its entire payload is ignored. */
+        UNKNOWN
     }
 
     public static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("lattice", "train_device_sync");
@@ -76,7 +78,7 @@ public record TrainDeviceSyncPayload(
         buffer.writeUUID(payload.trainId);
         buffer.writeVarInt(payload.op.ordinal());
         buffer.writeVarInt(payload.sequence);
-        if (payload.op == Op.CLEAR) {
+        if (payload.op == Op.CLEAR || payload.op == Op.UNKNOWN) {
             return;
         }
         if (payload.op == Op.DELTA) buffer.writeVarInt(payload.baseSequence);
@@ -92,7 +94,12 @@ public record TrainDeviceSyncPayload(
         UUID trainId = buffer.readUUID();
         int ordinal = buffer.readVarInt();
         Op[] values = Op.values();
-        Op op = ordinal >= 0 && ordinal < values.length ? values[ordinal] : Op.CLEAR;
+        if (ordinal < 0 || ordinal >= Op.UNKNOWN.ordinal()) {
+            // NeoForge supplies a buffer bounded by this custom payload.
+            buffer.skipBytes(buffer.readableBytes());
+            return new TrainDeviceSyncPayload(trainId, null, Op.UNKNOWN, 0, 0, null, List.of());
+        }
+        Op op = values[ordinal];
         int sequence = buffer.readVarInt();
         if (op == Op.CLEAR) {
             return clear(trainId, sequence);
@@ -101,7 +108,9 @@ public record TrainDeviceSyncPayload(
         ResourceLocation systemId = buffer.readResourceLocation();
         CompoundTag changed = buffer.readNbt();
         int removed = buffer.readVarInt();
-        List<String> removedKeys = new ArrayList<>(removed);
+        if (removed < 0 || removed > buffer.readableBytes())
+            throw new io.netty.handler.codec.DecoderException("设备同步删除字段数与消息长度不符");
+        List<String> removedKeys = new ArrayList<>(Math.min(removed, 256));
         for (int i = 0; i < removed; i++) {
             removedKeys.add(buffer.readUtf());
         }

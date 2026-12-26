@@ -7,7 +7,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
-import java.util.function.Consumer;
+import java.util.Objects;
 import java.util.function.Function;
 
 public class BoundarySegmentRegistry
@@ -28,11 +28,17 @@ public class BoundarySegmentRegistry
         return CONSTRUCT_FUNCTION.get(boundary.getType()).apply(uuid);
     }
 
+    /** Registers a unique boundary type and section factory before loading railway saves. */
     public static void register(
             ResourceLocation featureLocation,
             EdgePointType<? extends CustomBoundary> boundary,
             Function<UUID, CustomTrackSegment> constructor
     ){
+        Objects.requireNonNull(featureLocation);
+        Objects.requireNonNull(boundary);
+        Objects.requireNonNull(constructor);
+        if (CONSTRUCT_FUNCTION_BY_FEATRUE.containsKey(featureLocation) || FEATURE_LOCATION.containsKey(boundary))
+            throw new IllegalArgumentException("Duplicate railway boundary registration " + featureLocation);
         FEATURE_LOCATION.put(boundary, featureLocation);
         CONSTRUCT_FUNCTION.put(boundary, constructor);
         CONSTRUCT_FUNCTION_BY_FEATRUE.put(featureLocation, constructor);
@@ -56,6 +62,11 @@ public class BoundarySegmentRegistry
 
     public static List<EdgePointType<? extends CustomBoundary>> getBoundaries(){
         return BOUNDARY_TYPES.stream().toList();
+    }
+
+    /** Returns whether the extension providing this saved section type is currently registered. */
+    public static boolean hasFeature(ResourceLocation featureName) {
+        return CONSTRUCT_FUNCTION_BY_FEATRUE.containsKey(featureName);
     }
 
     public static CustomTrackSegment createSegmentByFeatureName(ResourceLocation featureName, UUID uuid){

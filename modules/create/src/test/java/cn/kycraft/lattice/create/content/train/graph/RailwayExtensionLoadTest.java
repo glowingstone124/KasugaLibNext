@@ -1,0 +1,129 @@
+package cn.kycraft.lattice.create.content.train.graph;
+
+import cn.kycraft.lattice.create.content.train.signal.BoundarySegmentRegistry;
+import cn.kycraft.lattice.create.content.train.signal.CustomBoundary;
+import cn.kycraft.lattice.create.content.train.signal.CustomTrackSegment;
+import com.simibubi.create.content.trains.graph.EdgePointType;
+import com.simibubi.create.content.trains.graph.TrackEdge;
+import com.simibubi.create.content.trains.graph.TrackNode;
+import com.simibubi.create.content.trains.graph.TrackNodeLocation;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RailwayExtensionLoadTest {
+    private static final ResourceLocation OK = ResourceLocation.parse("present:section");
+    private static final ResourceLocation LOST = ResourceLocation.parse("missing:section");
+    private static final ResourceLocation PAYLOAD = ResourceLocation.parse("present:payload");
+    private static final EdgePointType<CustomBoundary> TYPE = new EdgePointType<>(OK, () -> { throw new AssertionError(); });
+    private static final EdgeExtraPayloadType<Note> NOTES =
+            new EdgeExtraPayloadType.Builder<>(Note::new, tag -> new Note()).build();
+
+    private record Note() implements EdgeExtraPayload {
+        public CompoundTag write() { return new CompoundTag(); }
+        public EdgeExtraPayloadType<?> getType() { return NOTES; }
+    }
+
+    static {
+        BoundarySegmentRegistry.register(OK, TYPE, CustomTrackSegment::new);
+        EdgeExtraPayloadRegistry.register(PAYLOAD, NOTES);
+    }
+
+    @TempDir Path world;
+
+    private Path store(CompoundTag data, boolean compressed) throws IOException {
+        var root = new CompoundTag();
+        root.put("data", data);
+        var file = Files.createDirectories(world.resolve("data")).resolve(RailwayManager.DATA_NAME + ".dat");
+        if (compressed) NbtIo.writeCompressed(root, file);
+        else NbtIo.write(root, file);
+        return file;
+    }
+
+    @Test
+    void checkingANewWorldCreatesNoRailwayFiles() throws IOException {
+        assertTrue(RailwayLoadWarning.inspect(world).isEmpty());
+        assertFalse(Files.exists(world.resolve("data")));
+    }
+
+    @Test
+    void unreadableSaveCannotBeMistakenForAnEmptyWorld() throws IOException {
+        var file = store(new CompoundTag(), true);
+        Files.write(file, new byte[]{31, (byte) 139, 8});
+        assertThrows(IOException.class, () -> RailwayLoadWarning.inspect(world));
+        assertEquals(3L, Files.size(file));
+    }
+
+    @Test
+    void missingTypesAreReportedBeforeLoadAndDoNotReappearOnResave() throws IOException {
+        var data = new RailwayData();
+        var graph = UUID.randomUUID();
+        var keep = UUID.randomUUID();
+        var drop = UUID.randomUUID();
+        data.createExtraData(graph);
+        data.addSegment(LOST, drop, new CustomTrackSegment(drop));
+        data.addSegment(OK, keep, new CustomTrackSegment(keep));
+        var loc = new TrackEdgeLocation(new TrackNodeLocation(0,0,0).in(Level.OVERWORLD),
+                new TrackNodeLocation(10,0,0).in(Level.OVERWORLD));
+        var edge = new EdgeExtraData();
+        edge.setBoundaryFeature(OK, keep);
+        edge.setBoundaryFeature(LOST, drop);
+        edge.setPayload(new Note());
+        edge.payload.put(ResourceLocation.parse("other:lost"), new Note());
+        data.extraData.get(graph).addEdge(loc, edge);
+
+        var original = data.save(new CompoundTag(), null);
+        var warning = new RailwayLoadWarning(Map.of("missing:section", 2, "other:lost", 1));
+        assertEquals(3, warning.count());
+        assertEquals("missing, other", warning.namespaces());
+        for (boolean compressed : new boolean[] {true, false}) {
+            var file = store(original, compressed);
+            var before = Files.readAllBytes(file);
+            assertEquals(warning, RailwayLoadWarning.inspect(world).orElseThrow());
+            assertArrayEquals(before, Files.readAllBytes(file));
+        }
+        var restored = RailwayData.load(original, null);
+        assertEquals(warning, restored.loadWarning().orElseThrow());
+        assertTrue(restored.hasSegment(OK, keep));
+        assertFalse(restored.hasSegment(LOST, drop));
+        var saved = restored.save(new CompoundTag(), null);
+        assertFalse(saved.toString().contains("missing:section"));
+        assertFalse(saved.toString().contains("other:lost"));
+        var clean = RailwayData.load(saved, null);
+        store(saved, true);
+        assertTrue(RailwayLoadWarning.inspect(world).isEmpty());
+        assertTrue(clean.hasSegment(OK, keep));
+        var normal = new Vec3(0, 1, 0);
+        var rail = new TrackEdge(new TrackNode(loc.getFirst(), 0, normal),
+                new TrackNode(loc.getSecond(), 1, normal), null, null);
+        var loadedEdge = clean.extraData.get(graph).getEdgeData(rail);
+        assertEquals(keep, loadedEdge.getBoundaryFeature(OK));
+        assertEquals(EdgeExtraData.passiveBoundaryGroup, loadedEdge.getBoundaryFeature(LOST));
+        assertEquals(new Note(), loadedEdge.getPayloadOptional(PAYLOAD).orElseThrow());
+        assertEquals(1, loadedEdge.payload.size());
+        assertEquals(0, clean.pruneUnreferencedSegments(java.util.List.of()));
+    }
+
+    @Test
+    void duplicateRegistrationLeavesTheOriginalConstructorAndTypeIntact() {
+        assertThrows(IllegalArgumentException.class, () ->
+                BoundarySegmentRegistry.register(LOST, TYPE, CustomTrackSegment::new));
+        assertEquals(OK, BoundarySegmentRegistry.getFeatureName(TYPE));
+        assertFalse(BoundarySegmentRegistry.hasFeature(LOST));
+        assertThrows(IllegalArgumentException.class, () -> BoundarySegmentRegistry.register(OK,
+                new EdgePointType<>(OK, () -> null), id -> { throw new AssertionError(); }));
+        assertNotNull(BoundarySegmentRegistry.createSegmentByFeatureName(OK, UUID.randomUUID()));
+    }
+}

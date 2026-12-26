@@ -73,4 +73,33 @@ class TrainDeviceRegTest {
         assertThrows(IllegalArgumentException.class, () -> instance.mount(null));
         assertEquals(List.of("2", "1"), instance.runtime().history);
     }
+
+    @Test
+    void failedRefreshAndSuccessfulRetryBothKeepTheSharedPortAlive() {
+        var id = UUID.randomUUID();
+        var location = new cn.kycraft.lattice.create.content.train.device.TrainDeviceLocation(
+                UUID.randomUUID(), 0, UUID.randomUUID(), net.minecraft.core.BlockPos.ZERO);
+        var mount = new TrainDeviceReg.Mount(id, null, location);
+        var events = new ArrayList<String>();
+        AutoCloseable shared = () -> events.add("shared");
+        var reject = new java.util.concurrent.atomic.AtomicBoolean();
+        var device = TrainDeviceReg.bind(definition())
+                .connect((at, runtime) -> shared)
+                .connect((at, runtime) -> () -> events.add("separate"))
+                .connect((at, runtime) -> {
+                    if (reject.get()) throw new IllegalStateException("test");
+                    return () -> events.add("last");
+                }).create(id, new CompoundTag());
+
+        var original = device.mount(mount);
+        reject.set(true);
+        assertThrows(IllegalStateException.class, () -> device.mount(mount));
+        assertEquals(List.of("separate"), events);
+        reject.set(false);
+        var current = device.mount(mount);
+        original.close();
+        assertEquals(List.of("separate", "last", "separate"), events);
+        current.close();
+        assertEquals(List.of("separate", "last", "separate", "last", "separate", "shared"), events);
+    }
 }
