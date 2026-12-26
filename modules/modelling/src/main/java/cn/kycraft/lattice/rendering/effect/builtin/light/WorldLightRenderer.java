@@ -42,6 +42,7 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
     private int maxTexels;
     private final List<LightFrame> lights = new ArrayList<>();
     private final List<LightFrame> requiredShadows = new ArrayList<>();
+    private final List<LightFrame> shadowedAreas = new ArrayList<>();
     private final LightBuffer.Layout layout = new LightBuffer.Layout();
     private final RenderShaderHandle shader;
     private final Matrix4f inverse = new Matrix4f();
@@ -77,24 +78,31 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
         shadows.endCapture(context);
         lights.clear();
         requiredShadows.clear();
+        shadowedAreas.clear();
         collected = context;
         pointsOnly = true;
     }
 
     @Override public void render(WorldLight effect, WorldRenderPipelineContext context) {
         LightFrame frame = effect.frame();
+        LightSource source = frame.source();
+        if (source.type() == LightSource.Type.AREA && source.shadows()) {
+            if (source.surfaceLighting()) shadowedAreas.add(frame);
+            if (source.emission() > 0) lights.add(frame);
+            pointsOnly = false;
+            return;
+        }
         if (effect.shadowMapRequired()) {
             requiredShadows.add(frame);
             return;
         }
         lights.add(frame);
-        LightSource source = frame.source();
         if (source.type() != LightSource.Type.POINT) pointsOnly = false;
     }
 
     @Override public void end(WorldRenderPipelineContext context) {
         int ordinary = lights.size();
-        shadows.prepare(lights, requiredShadows, context.camera().getPosition());
+        shadows.prepare(lights, requiredShadows, shadowedAreas, context.camera().getPosition());
         if (lights.size() > ordinary) pointsOnly = false;
     }
 
@@ -165,7 +173,7 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
                 .colorSampler("SecondShadow", shadows.target(2, scene))
                 .bufferSampler("LightSampler", buffer)
                 .uniforms(instance -> {
-                    shadows.setIndices(instance);
+                    shadows.setUniforms(instance);
                     instance.safeGetUniform("InverseViewProjection").set(inverse);
                     instance.safeGetUniform("LightCount").set(layout.count());
                     instance.safeGetUniform("MaskTexels").set(layout.maskTexels());
@@ -180,6 +188,7 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
     void release() {
         lights.clear();
         requiredShadows.clear();
+        shadowedAreas.clear();
         layout.prepare(lights, 0);
         shadows.release();
         collected = null;

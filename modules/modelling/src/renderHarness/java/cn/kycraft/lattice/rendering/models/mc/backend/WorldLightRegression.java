@@ -27,7 +27,7 @@ final class WorldLightRegression {
     private static final String LIGHTING = "/assets/lattice/shaders/core/lighting/";
     private static final String ROOT = LIGHTING + "world_lights";
     private static final int TILE = 32;
-    private static final int ATLAS_WIDTH = TILE * 3;
+    private static final int ATLAS_WIDTH = TILE * 5;
     private static final int ATLAS_HEIGHT = TILE * 2;
 
     private static final LightSource POINT = LightSource.point(0, 0, 0).build();
@@ -60,8 +60,9 @@ final class WorldLightRegression {
         integer(program, "SceneSampler", 0);
         integer(program, "DepthSampler", 1);
         integer(program, "LightSampler", 8);
-        GL20.glUniform4i(GL20.glGetUniformLocation(program, "ShadowLights"), -1, -1, -1, -1);
-        GL20.glUniform2i(GL20.glGetUniformLocation(program, "ExtraShadowLights"), -1, -1);
+        integer(program, "ShadowTileSize", TILE);
+        integer(program, "ShadowPeeling", 1);
+        integer(program, "AreaFilterSamples", 12);
         return new Scene(program, target, depth, projection);
     }
 
@@ -135,41 +136,33 @@ final class WorldLightRegression {
             integer(program, "FirstShadow", 3);
             bindTexture(4, blocker(fixture, 0));
             integer(program, "SecondShadow", 4);
-            GL20.glUniform4i(GL20.glGetUniformLocation(program, "ShadowLights"), 0, -1, -1, -1);
-            float[] unblocked = draw(program, lights, target, depth, beam);
+            float[] unblocked = drawShadow(program, lights, target, 0, 0, depth, beam);
             require(pixel(unblocked, 114, 64) > pixel(baseline, 114, 64) + .01,
                     "Widened beam does not reach the outer rim");
             bindTexture(2, blocker(fixture, 1.1f));
-            float[] blocked = draw(program, lights, target, depth, beam);
+            float[] blocked = drawShadow(program, lights, target, 0, 0, depth, beam);
             require(pixel(unblocked, 114, 64) - pixel(blocked, 114, 64) > .02,
                     "Outer-rim blocker is missing from the shadow atlas");
             expect(pixel(blocked, 114, 64), pixel(baseline, 114, 64), 1e-4, "Blocked rim still receives light");
             image(output.resolve("world-light-aperture.png"), WIDTH, HEIGHT, unblocked);
             image(output.resolve("world-light-aperture-shadow.png"), WIDTH, HEIGHT, blocked);
-            GL20.glUniform4i(GL20.glGetUniformLocation(program, "ShadowLights"), -1, -1, -1, -1);
-            // The two additional tiles belong to the last two shadowed lights. Switching
+            // Exercise tiles beyond the old six-spot limit. Switching
             // the same shaft between an empty tile and the terrain tile must remove both
             // scattering and extinction, leaving the original scene color and alpha.
             bindTexture(2, terrain);
-            int extra = GL20.glGetUniformLocation(program, "ExtraShadowLights");
-            GL20.glUniform2i(extra, 0, -1);
-            float[] openShaft = draw(program, lights, target, depth, shaft);
+            float[] openShaft = drawShadow(program, lights, target, 8, 0, depth, shaft);
             require(center(openShaft, 0) > center(baseline, 0) + .05, "Adjacent shadow tile occluded the shaft");
-            GL20.glUniform2i(extra, -1, 0);
-            float[] closedShaft = draw(program, lights, target, depth, shaft);
+            float[] closedShaft = drawShadow(program, lights, target, 9, 0, depth, shaft);
             expect(center(closedShaft, 0), center(baseline, 0), 1e-5, "Terrain did not stop volumetric light");
             expect(center(closedShaft, 3), .75, 1e-6, "Terrain changed scene alpha");
-            GL20.glUniform2i(extra, -1, -1);
             // A few millimeters of reconstruction error at grazing incidence used to
             // extinguish the entire headlight footprint as the eye moved.
             int farDepth = depth(fixture, projection, 50.006f);
             bindTexture(2, ground);
             float[] free = draw(program, lights, target, farDepth, grazing);
             require(center(free, 0) > .13, "Grazing beam missed the receiver");
-            GL20.glUniform2i(extra, -1, 0);
-            float[] shadowed = draw(program, lights, target, farDepth, grazing);
+            float[] shadowed = drawShadow(program, lights, target, 9, 0, farDepth, grazing);
             expect(center(shadowed, 0), center(free, 0), .001, "Flat terrain shadowed its own footprint");
-            GL20.glUniform2i(extra, -1, -1);
             float[] combined = draw(program, lights, target, depth, point, panel.toBuilder().rotation(180, 0).build(), volume);
             image(output.resolve("world-light-combined.png"), WIDTH, HEIGHT, combined);
             float[] reversed = draw(program, lights, target, depth, volume, panel.toBuilder().rotation(180, 0).build(), point);
@@ -200,7 +193,7 @@ final class WorldLightRegression {
             require(!Arrays.equals(panels, baseline), "Tilted panels did not light the surface");
             identical(panels, drawTiled(program, lights, target, depth, projection, strips),
                     "Tiled list clipped tilted panels");
-            testHeadlightTexture(fixture, scene, lights);
+            testSurfaceTexture(fixture, scene, lights);
             noError("world lights");
         } finally {
             GL15.glDeleteBuffers(vertices);
@@ -282,7 +275,17 @@ final class WorldLightRegression {
 
     private static float[] drawTiled(int program, TBOBuffer buffer, int target, int depth,
                                      Matrix4f clip, LightSource... sources) {
-        int tileBytes = bindLights(program, buffer, target, depth, clip, WIDTH, HEIGHT, sources);
+        return drawWithShadow(program, buffer, target, depth, clip, -1, 0, sources);
+    }
+
+    private static float[] drawShadow(int program, TBOBuffer buffer, int target, int slot, float radius,
+                                      int depth, LightSource source) {
+        return drawWithShadow(program, buffer, target, depth, null, slot, radius, source);
+    }
+
+    private static float[] drawWithShadow(int program, TBOBuffer buffer, int target, int depth, Matrix4f clip,
+                                         int slot, float radius, LightSource... sources) {
+        int tileBytes = bindLights(program, buffer, target, depth, clip, WIDTH, HEIGHT, sources, slot, radius);
         try {
             if (clip != null) require(tileBytes > 0, "Sparse fixture did not activate light tiles");
             GlFixture.draw();
@@ -296,10 +299,16 @@ final class WorldLightRegression {
 
     private static int bindLights(int program, TBOBuffer buffer, int target, int depth, Matrix4f clip,
                                   int width, int height, LightSource[] sources) {
+        return bindLights(program, buffer, target, depth, clip, width, height, sources, -1, 0);
+    }
+
+    private static int bindLights(int program, TBOBuffer buffer, int target, int depth, Matrix4f clip,
+                                  int width, int height, LightSource[] sources, int slot, float radius) {
         int suffix = 0;
         ByteBuffer data = MemoryUtil.memAlloc((int) buffer.getSize());
         try {
             for (LightSource source : sources) LightBuffer.write(data, source, 0, 0, 0);
+            if (slot >= 0) LightBuffer.setShadow(data, 0, slot, radius);
             if (clip != null) {
                 LightTiles tiles = new LightTiles();
                 suffix = tiles.prepare(data, sources.length, clip, width, height, data.capacity() / 16);
@@ -346,7 +355,7 @@ final class WorldLightRegression {
         return fixture.texture(GL30.GL_RGBA32F, GL11.GL_RGBA, ATLAS_WIDTH, ATLAS_HEIGHT, pixels);
     }
 
-    /** Draw a flat surface into the sixth tile with the production caster shaders. */
+    /** Draw a flat surface into the tenth tile with the production caster shaders. */
     private static int terrainAtlas(GlFixture fixture, int vertices, LightSource light, float z) throws Exception {
         int program = fixture.program(resource(LIGHTING + "terrain_shadow.vsh"), resource(LIGHTING + "terrain_shadow.fsh"));
         GL20.glUseProgram(program);
@@ -363,7 +372,7 @@ final class WorldLightRegression {
         int atlas = fixture.texture(GL30.GL_RGBA16F, GL11.GL_RGBA, ATLAS_WIDTH, ATLAS_HEIGHT,
                 new float[ATLAS_WIDTH * ATLAS_HEIGHT * 4]);
         fixture.framebuffer(atlas, 0);
-        GL11.glViewport(2 * TILE, TILE, TILE, TILE);
+        GL11.glViewport(4 * TILE, TILE, TILE, TILE);
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDisable(GL11.GL_BLEND);
         GL11.glDisable(GL11.GL_CULL_FACE);
@@ -376,26 +385,93 @@ final class WorldLightRegression {
         GL20.glVertexAttribPointer(position, 3, GL11.GL_FLOAT, false, 0, 0L);
         GlFixture.draw();
         float[] pixels = read(ATLAS_WIDTH, ATLAS_HEIGHT, GL11.GL_RED, 1);
-        float hit = pixels[(TILE + TILE / 2) * ATLAS_WIDTH + 2 * TILE + TILE / 2];
+        float hit = pixels[(TILE + TILE / 2) * ATLAS_WIDTH + 4 * TILE + TILE / 2];
         if (light.baseRadius() > 0) expect(hit, 1, .002, "Terrain depth from virtual apex");
         else expect(hit, 220, .4, "Grazing terrain depth");
         return atlas;
     }
 
-    private static void testHeadlightTexture(GlFixture fixture, Scene scene, TBOBuffer lights) {
-        // Two dark grass texels which used to hit the same gray albedo floor and clip to white.
-        float[] grass = {.04f, .08f, .02f, .75f, .08f, .16f, .04f, .75f};
-        bindTexture(0, fixture.texture(GL30.GL_RGBA32F, GL11.GL_RGBA, 2, 1, grass));
-        LightSource headlight = LightSource.spot(0, 0, -4).rotation(180, 0).cone(10, 25)
+    private static void testSurfaceTexture(GlFixture fixture, Scene scene, TBOBuffer lights) {
+        // Sample either side of the optical axis so the light and angle are identical.
+        // The two inner rows model light stone and dark grass in the shaded scene.
+        float[] texture = {
+                0, 0, 0, .75f, 1, 1, 1, .75f,
+                .72f, .72f, .72f, .75f, .80f, .80f, .80f, .75f,
+                .04f, .08f, .02f, .75f, .08f, .16f, .04f, .75f,
+                .36f, .24f, .12f, .75f, .6f, .4f, .2f, .75f
+        };
+        bindTexture(0, fixture.texture(GL30.GL_RGBA32F, GL11.GL_RGBA, 2, 4, texture));
+        LightSource headlight = LightSource.spot(0, 0, -4).rotation(180, 0).cone(45, 55)
                 .range(352).intensity(1_000_000).medium(0, 0).build();
-        float[] pixels = draw(scene.program, lights, scene.target, scene.depth, headlight);
-        float green = center(pixels, 1);
-        require(green < .95 && green > center(pixels, 0) + .1, "Headlight washed out the grass color");
-        require(green > pixels[(HEIGHT / 2 * WIDTH + WIDTH / 2 - 1) * 4 + 1] + .08,
-                "Headlight erased neighboring texel contrast");
-        expect(center(pixels, 3), .75, 1e-6, "Headlight changed scene alpha");
+        LightSource point = LightSource.point(0, 0, -4).range(8).intensity(800).build();
+        LightSource panel = LightSource.area(0, 0, -4, 2, 2).rotation(180, 0).range(8).intensity(300).build();
+        LightSource volume = LightSource.volumetric(0, 0, -4).range(8).intensity(800).medium(0, 0).build();
+        for (LightSource light : new LightSource[]{point, panel, volume, headlight}) {
+            float[] pixels = draw(scene.program, lights, scene.target, scene.depth, light);
+            checkSurfaceTexture(pixels, light.type().name());
+        }
+        float[] mixed = draw(scene.program, lights, scene.target, scene.depth, point, panel, headlight);
+        checkSurfaceTexture(mixed, "Mixed lights");
+        identical(mixed, draw(scene.program, lights, scene.target, scene.depth, headlight, panel, point),
+                "Mixed lighting depends on source order");
+        testScatteredLight(fixture, scene, lights, headlight.toBuilder().surfaceLighting(false).medium(.04f, -.8f).build());
         float[] off = draw(scene.program, lights, scene.target, scene.depth);
-        expect(center(off, 1), .16, 1e-5, "Turning off the headlight failed to restore the texture");
+        expect(center(off, 1), .16, 1e-5, "Turning off the lights failed to restore the texture");
+    }
+
+    private static void checkSurfaceTexture(float[] pixels, String label) {
+        int right = WIDTH / 2;
+        int middle = HEIGHT / 2;
+        float stone = pixel(pixels, right, middle - 1);
+        require(stone > .82 && stone < 1, label + " failed to brighten stone without clipping: " + stone);
+        require(stone - pixel(pixels, right - 1, middle - 1) > .02, label + " erased light stone detail");
+        float green = center(pixels, 1);
+        require(green < .95 && green > center(pixels, 0) + .1, label + " washed out the grass color");
+        require(green > pixels[(middle * WIDTH + right - 1) * 4 + 1] + .08, label + " erased dark grass detail");
+        int wood = (3 * HEIGHT / 4 * WIDTH + right) * 4;
+        require(pixels[wood] > .6, label + " failed to brighten wood");
+        expect(pixels[wood + 1] / pixels[wood], 2.0 / 3, .001, label + " changed the wood hue");
+        expect(pixels[wood + 2] / pixels[wood], 1.0 / 3, .001, label + " changed the wood hue");
+        expect(pixel(pixels, right - 1, HEIGHT / 4 - 1), 0, 1e-6, label + " added gray to black");
+        expect(pixel(pixels, right, HEIGHT / 4 - 1), 1, 1e-5, label + " overexposed white");
+        expect(center(pixels, 3), .75, 1e-6, label + " changed scene alpha");
+    }
+
+    private static void testScatteredLight(GlFixture fixture, Scene scene, TBOBuffer lights, LightSource shaft) {
+        // Very bright but thin fog must not turn the stone into a solid white disc.
+        float[] full = draw(scene.program, lights, scene.target, scene.depth, shaft);
+        checkShaftTexture(full, "Full-resolution shaft");
+
+        // The default path stores scattering and optical depth separately until the final pass.
+        bindTexture(5, 0);
+        int fog = fixture.texture(GL30.GL_RGBA16F, GL11.GL_RGBA, WIDTH / 2, HEIGHT / 2, null);
+        integer(scene.program, "VolumeMode", 1);
+        integer(scene.program, "VolumeSteps", 24);
+        bindLights(scene.program, lights, fixture.framebuffer(fog, 0), scene.depth, null,
+                WIDTH / 2, HEIGHT / 2, new LightSource[]{shaft});
+        try {
+            GlFixture.draw();
+        } finally {
+            lights.unbind();
+        }
+        float[] scattering = read(WIDTH / 2, HEIGHT / 2, GL11.GL_RED, 1);
+        float peak = scattering[HEIGHT / 4 * (WIDTH / 2) + WIDTH / 4];
+        require(Float.isFinite(peak) && peak > 1, "Invalid HDR scattering in half-resolution target: " + peak);
+        bindTexture(5, fog);
+        integer(scene.program, "VolumeSampler", 5);
+        integer(scene.program, "VolumeMode", 2);
+        float[] half = draw(scene.program, lights, scene.target, scene.depth, shaft);
+        checkShaftTexture(half, "Half-resolution shaft");
+        expect(center(half, 0), center(full, 0), .01, "Half-resolution fog changed the shaft's brightness");
+        integer(scene.program, "VolumeMode", 0);
+    }
+
+    private static void checkShaftTexture(float[] pixels, String label) {
+        int y = HEIGHT / 2 - 1;
+        float stone = pixel(pixels, WIDTH / 2, y);
+        require(stone > .8 && stone < 1, label + " missing or clipped");
+        require(stone - pixel(pixels, WIDTH / 2 - 1, y) > .015, label + " erased stone detail");
+        expect(center(pixels, 3), .75, 1e-6, label + " changed scene alpha");
     }
 
     private static void identical(float[] expected, float[] actual, String label) {

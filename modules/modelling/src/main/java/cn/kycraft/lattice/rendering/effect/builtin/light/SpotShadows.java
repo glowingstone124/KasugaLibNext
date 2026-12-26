@@ -10,6 +10,7 @@ import cn.kycraft.lattice.rendering.effect.post.PostProcessTargetDescriptor;
 import cn.kycraft.lattice.rendering.effect.post.PostProcessTargetPool;
 import cn.kycraft.lattice.rendering.effect.shader.RenderShaderDescriptor;
 import cn.kycraft.lattice.rendering.effect.shader.RenderShaderHandle;
+import cn.kycraft.lattice.rendering.lighting.LightBuffer;
 import cn.kycraft.lattice.rendering.lighting.LightFrame;
 import cn.kycraft.lattice.rendering.lighting.LightSource;
 import cn.kycraft.lattice.rendering.models.mc.backend.MCBackend;
@@ -31,6 +32,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -38,17 +40,21 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 
-/** Six 512px spots per view. Opaque depth survives regardless of the number of transparent sheets. */
+/** A shared, demand-sized atlas for spots and rectangular emitter samples. */
 final class SpotShadows {
-    private static final int SIDE = 512;
-    private static final int COLUMNS = 3;
-    private static final PostProcessTargetDescriptor[] LAYERS = {
-            atlas("solid_shadow"), atlas("first_shadow"), atlas("second_shadow")
-    };
+    private static final String[] LAYERS = {"solid_shadow", "first_shadow", "second_shadow"};
+    private final PostProcessTargetDescriptor[] layers = new PostProcessTargetDescriptor[LAYERS.length];
     private final RenderTarget[] targets = new RenderTarget[LAYERS.length];
-    private final int[] indices = new int[COLUMNS * 2];
+    private int[] indices = new int[0];
+    private float[] radii = new float[0];
+    private SpotShadowView[] views = new SpotShadowView[0];
+    private int maxTextureSize;
+    private int columns;
+    private int rows;
+    private int side;
+    private int filterSamples;
+    private boolean translucent;
     private final TerrainShadows terrain;
-    private final SpotShadowView[] views = new SpotShadowView[indices.length];
     private final ModelShadowBatch geometry = new ModelShadowBatch();
     private final RenderShaderHandle modelShader;
     private final RenderShaderHandle blockShader;
@@ -80,10 +86,16 @@ final class SpotShadows {
                         .createCompositeState(false));
     }
 
-    private static PostProcessTargetDescriptor atlas(String name) {
-        return PostProcessTargetDescriptor.builder(WorldLights.id(name)).fixedSize(SIDE * COLUMNS, SIDE * 2)
-                .colorAttachments(PostProcessTargetDescriptor.ColorFormat.RGBA16F).useDepth(true)
-                .filter(PostProcessTargetDescriptor.TextureFilter.NEAREST).clearColor(0, 0, 0, 0).build();
+    private void sizeAtlas(int slots) {
+        if (slots <= columns * rows && slots * 4 > columns * rows) return;
+        columns = (int) Math.ceil(Math.sqrt(slots));
+        rows = Math.ceilDiv(slots, columns);
+        for (int i = 0; i < layers.length; i++) {
+            layers[i] = PostProcessTargetDescriptor.builder(WorldLights.id(LAYERS[i]))
+                    .fixedSize(side * columns, side * rows)
+                    .colorAttachments(PostProcessTargetDescriptor.ColorFormat.RGBA16F).useDepth(true)
+                    .filter(PostProcessTargetDescriptor.TextureFilter.NEAREST).clearColor(0, 0, 0, 0).build();
+        }
     }
 
     ModelShadowBatch capture() { return capturing == null ? null : geometry; }
@@ -95,24 +107,41 @@ final class SpotShadows {
 
     // Assign slots before packing: an overflow light that requires occlusion must never
     // reach the shader as an ordinary unshadowed spot. Layout only truncates the tail.
-    void prepare(List<LightFrame> lights, List<LightFrame> required, Vec3 eye) {
+    void prepare(List<LightFrame> lights, List<LightFrame> required, List<LightFrame> panels, Vec3 eye) {
+        LightShadowConfig.Settings config = LightShadowConfig.settings();
         if (!modelShader.isReady() || !blockShader.isReady() || LoadingIndicator.snapshot().active()) {
             Arrays.fill(indices, -1);
+            AreaShadows.append(lights, panels, eye, config.density(), indices, radii, 0, false);
             geometry.clear();
             return;
         }
-        assignSlots(lights, required, eye, indices, terrain.ready());
-        if (indices[0] < 0) geometry.clear();
+        if (maxTextureSize == 0) maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+        int effectiveSide = Math.min(config.resolution(), maxTextureSize);
+        int across = effectiveSide > 0 ? maxTextureSize / effectiveSide : 0;
+        int budget = Math.min(config.budget(), across * across);
+        if (indices.length != budget || side != effectiveSide) {
+            indices = new int[budget];
+            radii = new float[budget];
+            views = new SpotShadowView[budget];
+            side = effectiveSide;
+            columns = rows = 0;
+        }
+        filterSamples = config.filterSamples();
+        Arrays.fill(radii, 0);
+        boolean shadowsReady = terrain.ready();
+        int used = assignSlots(lights, required, eye, indices, shadowsReady);
+        AreaShadows.append(lights, panels, eye, config.density(), indices, radii, used, shadowsReady);
+        if (indices.length == 0 || indices[0] < 0) geometry.clear();
     }
 
-    static void assignSlots(List<LightFrame> lights, List<LightFrame> required, Vec3 eye,
-                            int[] slots, boolean terrainReady) {
+    static int assignSlots(List<LightFrame> lights, List<LightFrame> required, Vec3 eye,
+                           int[] slots, boolean terrainReady) {
         Arrays.fill(slots, -1);
         int used = 0;
         for (int i = 0; i < lights.size() && used < slots.length; i++) {
             if (castsShadow(lights.get(i).source())) slots[used++] = i;
         }
-        if (!terrainReady || required.isEmpty() || used == slots.length) return;
+        if (!terrainReady || required.isEmpty() || used == slots.length) return used;
 
         List<LightFrame> candidates = new ArrayList<>(required);
         candidates.sort(Comparator.comparingDouble(frame ->
@@ -123,6 +152,7 @@ final class SpotShadows {
             lights.add(frame);
             if (used == slots.length) break;
         }
+        return used;
     }
 
     private static boolean castsShadow(LightSource light) {
@@ -134,6 +164,7 @@ final class SpotShadows {
         int slots = 0;
         while (slots < indices.length && indices[slots] >= 0 && indices[slots] < count) {
             int index = indices[slots];
+            LightBuffer.setShadow(data, index, slots, radii[slots]);
             views[slots++] = SpotShadowView.create(lights.get(index), data, index, eye);
         }
         Arrays.fill(indices, slots, indices.length, -1);
@@ -142,13 +173,16 @@ final class SpotShadows {
             return;
         }
         try (WorldRenderScope ignored = new WorldRenderScope()) {
+            sizeAtlas(slots);
             collect(context.world());
+            translucent = !geometry.isEmpty();
             RenderSystem.disableScissor();
             RenderSystem.disableBlend();
             RenderSystem.colorMask(true, true, true, true);
             RenderSystem.depthMask(true);
-            for (int layer = 0; layer < LAYERS.length; layer++) {
-                RenderTarget target = context.acquire(LAYERS[layer]);
+            int layerCount = translucent ? layers.length : 1;
+            for (int layer = 0; layer < layerCount; layer++) {
+                RenderTarget target = context.acquire(layers[layer]);
                 targets[layer] = target;
                 target.clear(Minecraft.ON_OSX);
                 target.bindWrite(false);
@@ -157,7 +191,7 @@ final class SpotShadows {
                 configure(blockShader.require(), layer, previous);
                 for (int slot = 0; slot < slots; slot++) {
                     SpotShadowView view = views[slot];
-                    RenderSystem.viewport(slot % COLUMNS * SIDE, slot / COLUMNS * SIDE, SIDE, SIDE);
+                    RenderSystem.viewport(slot % columns * side, slot / columns * side, side, side);
                     if (layer == 0) terrain.draw(context.world().level(), view);
                     geometry.draw(view.modelView(), view.projection(), modelType, blockType, layer != 0);
                 }
@@ -194,19 +228,22 @@ final class SpotShadows {
         shader.setSampler("PreviousDepth", previous);
     }
 
-    void setIndices(ShaderInstance shader) {
-        shader.safeGetUniform("ShadowLights").set(indices[0], indices[1], indices[2], indices[3]);
-        shader.safeGetUniform("ExtraShadowLights").set(indices[4], indices[5]);
+    void setUniforms(ShaderInstance shader) {
+        shader.safeGetUniform("ShadowTileSize").set(side);
+        shader.safeGetUniform("ShadowPeeling").set(translucent ? 1 : 0);
+        shader.safeGetUniform("AreaFilterSamples").set(filterSamples);
     }
 
     RenderTarget target(int layer, RenderTarget fallback) {
-        return indices[0] < 0 ? fallback : targets[layer];
+        if (indices.length == 0 || indices[0] < 0) return fallback;
+        return targets[translucent ? layer : 0];
     }
 
     void release() {
         capturing = null;
         geometry.clear();
         Arrays.fill(targets, null);
-        for (PostProcessTargetDescriptor descriptor : LAYERS) PostProcessTargetPool.getInstance().release(descriptor.id());
+        columns = rows = maxTextureSize = 0;
+        for (String name : LAYERS) PostProcessTargetPool.getInstance().release(WorldLights.id(name));
     }
 }
