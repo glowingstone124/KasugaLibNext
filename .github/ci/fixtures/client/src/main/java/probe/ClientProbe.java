@@ -1,7 +1,10 @@
 package probe;
+import cn.kycraft.lattice.create.compat.simrail.SimrailCompat;
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
@@ -33,6 +36,13 @@ public final class ClientProbe {
                 Class<?> registration = Class.forName("cn.kycraft.lattice.create.client.CreateClientEvents");
                 if (lib.getMethod("getBean", Class.class).invoke(null, registration) == null)
                     throw new AssertionError("Create adapter bean was not activated");
+                if (ModList.get().isLoaded("simurail") || SimrailCompat.isLoaded())
+                    throw new AssertionError("Create startup must run without Simurail");
+                SimrailCompat.registerBogeyMenuCategory(Component.literal("CI probe"));
+                JsonObject overrides = new JsonObject();
+                overrides.addProperty("axle_count", 3);
+                if (SimrailCompat.overridesFrom(overrides).axleCount.value() != 3)
+                    throw new AssertionError("Bogey overrides were not decoded without Simurail");
             }
             Class<?> irisCompat = Class.forName("cn.kycraft.lattice.rendering.models.mc.compat.iris.IrisCompat");
             if ((Boolean) irisCompat.getMethod("isIrisPresent").invoke(null) != iris)

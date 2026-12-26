@@ -27,7 +27,7 @@ PLATFORMS = {
     'windows-x86_64': 'lattice_box3d.dll',
     'macos-aarch64': 'liblattice_box3d.dylib',
 }
-CLIENT_COMBINATIONS = ('none',)
+CLIENT_COMBINATIONS = ('none', 'create', 'create-iris')
 CLIENT_PROBE_COMBINATIONS = ('none', 'create', 'iris', 'create-iris')
 LIB_LATTICE_ARTIFACTS = {
     'library': 'lattice',

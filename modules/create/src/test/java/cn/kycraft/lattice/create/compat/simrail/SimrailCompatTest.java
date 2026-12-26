@@ -13,12 +13,22 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
+import test.lattice.create.bogey.AllExampleBogey;
+import test.lattice.create.track.ExampleTrackMaterial;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SimrailCompatTest {
+
+    @Test
+    void registrationsQueuedBeforeBlockBindingReachSimurail() {
+        assertNotNull(BogeyMenuManager.getEntry(AllExampleBogey.STANDARD_GROUP.getEntry().id));
+        TrackType track = ExampleTrackMaterial.STANDARD.getEntry().trackType;
+        assertSame(track, TrackTypeEntries.getEntry(track).trackType());
+    }
 
     @Test
     void applyBogeyPropertyOverridesAppliesDecodedEntries() {
@@ -52,6 +62,16 @@ class SimrailCompatTest {
         ResourceLocation entryId = ResourceLocation.fromNamespaceAndPath("lattice", "compat_test_entry");
         SimrailCompat.registerBogeyMenuCategory(
                 Component.literal("Compat Test"),
+                new SimrailCompat.BogeyMenuEntry(entryId, AllBogeyStyles.STANDARD, BogeySizes.SMALL));
+
+        assertNotNull(BogeyMenuManager.getEntry(entryId));
+    }
+
+    @Test
+    void registerBogeyMenuCategoryUnderParentMakesEntrySelectable() {
+        ResourceLocation entryId = ResourceLocation.fromNamespaceAndPath("lattice", "compat_test_child");
+        SimrailCompat.registerBogeyMenuCategory(
+                Component.literal("Parent"), Component.literal("Child"),
                 new SimrailCompat.BogeyMenuEntry(entryId, AllBogeyStyles.STANDARD, BogeySizes.SMALL));
 
         assertNotNull(BogeyMenuManager.getEntry(entryId));

@@ -7,9 +7,12 @@ Model selection, configuration and output paths for a specific topic are in the 
 
 ```bash
 ./gradlew :modules:create:createCompatTest
+./gradlew :modules:create:test --tests 'cn.kycraft.lattice.create.compat.simrail.*'
 ```
 
-A standalone JVM checks missing-Create Mixin skipping, curve API selection and automatic subscriber method-type isolation without bootstrapping the full FML test environment. `renderingReleaseCheck` includes this task. It does not replace game or in-world acceptance. macOS ARM64 startup was checked without Create/Iris and with Create but no Iris, through texture loading and continued execution; other combinations/platforms remain separate records.
+`createCompatTest` runs in a standalone JVM. It checks that Create mixins are skipped when Create is absent, verifies curve API selection and checks method types on automatic event subscribers. `renderingReleaseCheck` includes this task. The second command runs NeoForge with Simurail installed to verify deferred registration, bogey menus, tracks and property overrides.
+
+PR builds and nightly publication require the same distribution JAR to reach the title screen in the `none`, `create` and `create-iris` configurations. Both Create probes check that the Create adapter is active and Simurail is absent, then exercise menu registration and JSON decoding. The standalone compatibility matrix also runs the Iris-only configuration.
 
 ## JVM And Release Checks
 
