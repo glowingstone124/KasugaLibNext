@@ -94,4 +94,22 @@ class SpotShadowsTest {
         assertEquals(List.of(SPOT, second), lights);
         assertArrayEquals(new int[]{0}, slots);
     }
+
+    @Test
+    void capsAtlasMemoryIncludingPaddingAndAllThreeLayers() {
+        assertEquals(64, SpotShadows.memoryCappedBudget(64, 512, 4096, 576));
+        assertEquals(56, SpotShadows.memoryCappedBudget(64, 512, 4096, 575));
+        assertEquals(25, SpotShadows.memoryCappedBudget(64, 512, 4096, 256));
+        assertEquals(16, SpotShadows.memoryCappedBudget(64, 512, 2048, 576));
+        assertEquals(7, SpotShadows.memoryCappedBudget(7, 512, 4096, 256));
+        assertEquals(0, SpotShadows.memoryCappedBudget(64, 512, 4096, 8));
+        assertEquals(20, SpotShadows.memoryCappedBudget(64, 512, 4096, 192));
+        assertEquals(6, SpotShadows.memoryCappedBudget(64, 1024, 4096, 256));
+    }
+
+    @Test
+    void zeroMemoryBudgetDisablesShadowAtlasAllocation() {
+        assertEquals(0, SpotShadows.memoryCappedBudget(64, 512, 4096, 0));
+        assertEquals(0, SpotShadows.memoryCappedBudget(64, 512, 4096, -1));
+    }
 }

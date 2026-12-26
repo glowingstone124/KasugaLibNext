@@ -88,7 +88,7 @@ final class SpotShadows {
 
     private void sizeAtlas(int slots) {
         if (slots <= columns * rows && slots * 4 > columns * rows) return;
-        columns = (int) Math.ceil(Math.sqrt(slots));
+        columns = atlasColumns(slots);
         rows = Math.ceilDiv(slots, columns);
         for (int i = 0; i < layers.length; i++) {
             layers[i] = PostProcessTargetDescriptor.builder(WorldLights.id(LAYERS[i]))
@@ -107,7 +107,7 @@ final class SpotShadows {
 
     // Assign slots before packing: an overflow light that requires occlusion must never
     // reach the shader as an ordinary unshadowed spot. Layout only truncates the tail.
-    void prepare(List<LightFrame> lights, List<LightFrame> required, List<LightFrame> panels, Vec3 eye) {
+    void prepare(List<LightFrame> lights, List<LightFrame> required, List<AreaShadows.Panel> panels, Vec3 eye) {
         LightShadowConfig.Settings config = LightShadowConfig.settings();
         if (!modelShader.isReady() || !blockShader.isReady() || LoadingIndicator.snapshot().active()) {
             Arrays.fill(indices, -1);
@@ -117,14 +117,15 @@ final class SpotShadows {
         }
         if (maxTextureSize == 0) maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         int effectiveSide = Math.min(config.resolution(), maxTextureSize);
-        int across = effectiveSide > 0 ? maxTextureSize / effectiveSide : 0;
-        int budget = Math.min(config.budget(), across * across);
+        int budget = memoryCappedBudget(config.budget(), effectiveSide, maxTextureSize, config.memoryBudgetMiB());
         if (indices.length != budget || side != effectiveSide) {
+            // Release cached layers in all views, including currently unused peeling layers,
+            // before resizing or switching to a zero budget.
+            if (columns > 0) releaseAtlas();
             indices = new int[budget];
             radii = new float[budget];
             views = new SpotShadowView[budget];
             side = effectiveSide;
-            columns = rows = 0;
         }
         filterSamples = config.filterSamples();
         Arrays.fill(radii, 0);
@@ -132,6 +133,27 @@ final class SpotShadows {
         int used = assignSlots(lights, required, eye, indices, shadowsReady);
         AreaShadows.append(lights, panels, eye, config.density(), indices, radii, used, shadowsReady);
         if (indices.length == 0 || indices[0] < 0) geometry.clear();
+    }
+
+    static int memoryCappedBudget(int configured, int side, int maxTextureSize, int memoryBudgetMiB) {
+        if (configured <= 0 || side <= 0 || maxTextureSize < side || memoryBudgetMiB <= 0) return 0;
+        int across = maxTextureSize / side;
+        // Each layer has RGBA16F color and a depth texture (allow four bytes for D24).
+        long bytesPerTile = (long) side * side * LAYERS.length * (8 + 4);
+        long tiles = (long) memoryBudgetMiB * 1024 * 1024 / bytesPerTile;
+        int low = 0;
+        int high = (int) Math.min(configured, Math.min(tiles, (long) across * across));
+        while (low < high) {
+            int candidate = high - (high - low) / 2;
+            int columns = atlasColumns(candidate);
+            if ((long) columns * Math.ceilDiv(candidate, columns) <= tiles) low = candidate;
+            else high = candidate - 1;
+        }
+        return low;
+    }
+
+    private static int atlasColumns(int slots) {
+        return (int) Math.ceil(Math.sqrt(slots));
     }
 
     static int assignSlots(List<LightFrame> lights, List<LightFrame> required, Vec3 eye,
@@ -242,8 +264,13 @@ final class SpotShadows {
     void release() {
         capturing = null;
         geometry.clear();
+        maxTextureSize = 0;
+        releaseAtlas();
+    }
+
+    private void releaseAtlas() {
         Arrays.fill(targets, null);
-        columns = rows = maxTextureSize = 0;
+        columns = rows = 0;
         for (String name : LAYERS) PostProcessTargetPool.getInstance().release(WorldLights.id(name));
     }
 }

@@ -38,10 +38,10 @@ public final class WorldLight implements RenderEffect, AutoCloseable {
     }
 
     /**
-     * Sets whether to omit this light in views where it cannot receive a shadow map.
+     * Sets whether to suppress direct lighting when a view cannot assign a shadow map.
      * The default is false. Required lights use spare slots after ordinary shadow casters,
-     * nearest first. Shadowed rectangles always require maps for their direct illumination.
-     * Their visible faces stay on independently of the sampling budget. This policy survives
+     * nearest first. For shadowed rectangles this applies independently to each emitting face.
+     * Visible faces stay on independently of the sampling budget. This policy survives
      * frame changes and keeps the handle alive when a view runs out of slots.
      *
      * @param required true to suppress unshadowed illumination starting with the next collection

@@ -42,7 +42,7 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
     private int maxTexels;
     private final List<LightFrame> lights = new ArrayList<>();
     private final List<LightFrame> requiredShadows = new ArrayList<>();
-    private final List<LightFrame> shadowedAreas = new ArrayList<>();
+    private final List<AreaShadows.Panel> shadowedAreas = new ArrayList<>();
     private final LightBuffer.Layout layout = new LightBuffer.Layout();
     private final RenderShaderHandle shader;
     private final Matrix4f inverse = new Matrix4f();
@@ -87,7 +87,8 @@ final class WorldLightRenderer implements EffectRenderer<WorldLight> {
         LightFrame frame = effect.frame();
         LightSource source = frame.source();
         if (source.type() == LightSource.Type.AREA && source.shadows()) {
-            if (source.surfaceLighting()) shadowedAreas.add(frame);
+            if (source.surfaceLighting()) shadowedAreas.add(new AreaShadows.Panel(frame, effect.shadowMapRequired()));
+            // LightBuffer disables direct lighting on this record. Samples and fallbacks supply it.
             if (source.emission() > 0) lights.add(frame);
             pointsOnly = false;
             return;

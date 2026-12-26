@@ -14,13 +14,15 @@ import java.util.List;
 final class AreaShadows {
     private AreaShadows() {}
 
-    static void append(List<LightFrame> lights, List<LightFrame> panels, Vec3 eye, double density,
+    record Panel(LightFrame frame, boolean shadowMapRequired) {}
+
+    static void append(List<LightFrame> lights, List<Panel> panels, Vec3 eye, double density,
                        int[] slots, float[] radii, int used, boolean shadowsReady) {
         if (panels.isEmpty()) return;
         List<Face> faces = new ArrayList<>();
-        for (LightFrame panel : panels) {
+        for (Panel panel : panels) {
             faces.add(new Face(panel, eye, density, false));
-            if (panel.source().twoSided()) faces.add(new Face(panel, eye, density, true));
+            if (panel.frame().source().twoSided()) faces.add(new Face(panel, eye, density, true));
         }
         faces.sort(Comparator.comparingDouble(face -> face.distance));
         // Give each nearby face coverage before refining any one of them.
@@ -35,27 +37,18 @@ final class AreaShadows {
             if (before == remaining) break;
         }
         for (Face face : faces) {
-            if (face.count == 0) continue;
+            if (face.count == 0) {
+                if (!face.panel.shadowMapRequired()) lights.add(face.fallback());
+                continue;
+            }
             face.append(lights, slots, radii, used);
             used += face.count;
-        }
-        for (LightFrame panel : panels) {
-            boolean sampled = false;
-            for (Face face : faces) {
-                if (face.panel == panel && face.count > 0) {
-                    sampled = true;
-                    break;
-                }
-            }
-            if (!sampled) {
-                LightSource fallback = panel.source().toBuilder().shadows(false).build();
-                lights.add(new LightFrame(fallback, panel.transform()));
-            }
         }
     }
 
     private static final class Face {
-        final LightFrame panel;
+        final Panel panel;
+        final boolean back;
         final LightSource source;
         final Vector3d center;
         final Vector3d u;
@@ -66,15 +59,17 @@ final class AreaShadows {
         final int requested;
         int count;
 
-        Face(LightFrame panel, Vec3 eye, double density, boolean back) {
+        Face(Panel panel, Vec3 eye, double density, boolean back) {
             this.panel = panel;
-            source = panel.source();
-            center = panel.position();
-            u = panel.axisU().mul(source.width());
-            v = panel.axisV().mul(source.height());
+            this.back = back;
+            LightFrame frame = panel.frame();
+            source = frame.source();
+            center = frame.position();
+            u = frame.axisU().mul(source.width());
+            v = frame.axisV().mul(source.height());
             normal = u.cross(v, new Vector3d());
             if (back) normal.negate();
-            range = (float) (source.range() * panel.rangeScale());
+            range = (float) (source.range() * frame.rangeScale());
             Vector3d offset = new Vector3d(eye.x, eye.y, eye.z).sub(center);
             double x = Math.clamp(offset.dot(u) / u.lengthSquared(), -.5, .5);
             double y = Math.clamp(offset.dot(v) / v.lengthSquared(), -.5, .5);
@@ -106,6 +101,14 @@ final class AreaShadows {
                 }
                 offset += columns;
             }
+        }
+
+        LightFrame fallback() {
+            // The original panel supplies the visible face. Reverse just U in local space
+            // for the back, preserving the full parent transform (including shear) and range.
+            LightSource.Builder light = source.toBuilder().twoSided(false).shadows(false).emission(0);
+            if (back) light.rotation(source.yaw() + 180, -source.pitch());
+            return new LightFrame(light.build(), panel.frame().transform());
         }
     }
 }
