@@ -16,8 +16,9 @@ uniform sampler2D VolumeSampler;
 uniform sampler2D SolidShadow;
 uniform sampler2D FirstShadow;
 uniform sampler2D SecondShadow;
-uniform ivec4 ShadowLights;
-uniform ivec2 ExtraShadowLights;
+uniform int ShadowTileSize;
+uniform int ShadowPeeling;
+uniform int AreaFilterSamples;
 in vec2 texCoord;
 out vec4 fragColor;
 
@@ -88,6 +89,30 @@ vec3 areaIrradiance(vec3 position, vec3 normal, vec4 center, vec4 radiance, vec4
     return radiance.rgb * radiance.a * result * emission * area / 16.0;
 }
 
+// Intersect the camera ray with the actual transformed rectangle. Dual axes also
+// cover sheared panels. The opaque scene clips both the diffuser and its halo.
+float areaFace(vec3 origin, vec3 ray, float sceneDistance, float pixelAngle,
+               vec4 center, vec4 axisU, vec4 axisV, bool twoSided) {
+    vec3 n = cross(axisU.xyz, axisV.xyz);
+    float scale = max(length(n), 1e-8);
+    n /= scale;
+    float angle = dot(n, ray);
+    if (abs(angle) < 1e-5 || (!twoSided && angle >= 0.0)) return 0.0;
+    vec3 delta = origin - center.xyz;
+    float t = -dot(n, delta) / angle;
+    if (t < 0.0 || t > sceneDistance + 0.001) return 0.0;
+    vec3 p = delta + ray * t;
+    vec3 dualU = cross(axisV.xyz, n);
+    vec3 dualV = cross(n, axisU.xyz);
+    vec2 edge = (abs(vec2(dot(p, dualU), dot(p, dualV))) - vec2(axisU.w, axisV.w) * scale)
+            / max(vec2(length(dualU), length(dualV)), vec2(1e-8));
+    float distanceToFace = length(max(edge, vec2(0.0)));
+    if (distanceToFace > min(1.2, center.w)) return 0.0;
+    float aa = max(0.0005, 0.55 * t * pixelAngle / abs(angle));
+    float face = 1.0 - smoothstep(-aa, aa, max(edge.x, edge.y));
+    return face + 0.025 * exp(-22.0 * distanceToFace) + 0.006 * exp(-4.5 * distanceToFace);
+}
+
 struct LightShape {
     mat3 basis;
     vec2 slopes;
@@ -97,22 +122,18 @@ struct LightShape {
     float baseRadius;
     bool surfaceLighting;
     bool gaussianBeam;
+    float sampleRadius;
     vec3 boundsMin;
     vec3 boundsMax;
     bool hasBounds;
 };
 
 LightShape readShape(int base, bool spot, int address, vec4 extra) {
-    LightShape shape = LightShape(mat3(1.0), vec2(0.0), -1, 0, 0, extra.x, extra.y > 0.5, extra.z > 0.5,
+    int flags = int(extra.y);
+    bool areaSample = (flags & 2) != 0;
+    LightShape shape = LightShape(mat3(1.0), vec2(0.0), (flags >> 2) - 1, 0, 0, extra.x,
+            (flags & 1) != 0, !areaSample && extra.z > 0.5, areaSample ? extra.z : 0.0,
             vec3(0.0), vec3(0.0), false);
-    if (spot) {
-        for (int i = 0; i < 4; ++i) {
-            if (ShadowLights[i] == base / 6) shape.shadow = i;
-        }
-        for (int i = 0; i < 2; ++i) {
-            if (ExtraShadowLights[i] == base / 6) shape.shadow = i + 4;
-        }
-    }
     if (!spot && address == 0) return shape;
     vec4 u = texelFetch(LightSampler, base + 2);
     vec4 v = texelFetch(LightSampler, base + 3);
@@ -182,6 +203,7 @@ float shapeWeight(LightShape shape, vec3 local, float range) {
 float shadowTap(ivec2 pixel, float z) {
     float solid = texelFetch(SolidShadow, pixel, 0).r;
     if (solid > 0.0 && z > solid) return 0.0;
+    if (ShadowPeeling == 0) return 1.0;
     vec2 first = texelFetch(FirstShadow, pixel, 0).rg;
     if (first.y == 0.0 || z <= first.x) return 1.0;
     vec2 second = texelFetch(SecondShadow, pixel, 0).rg;
@@ -190,8 +212,9 @@ float shadowTap(ivec2 pixel, float z) {
 
 float visibility(LightShape shape, vec3 local, vec3 normal, float depthError, bool filterSurface) {
     if (shape.shadow < 0) return 1.0;
-    int side = textureSize(SolidShadow, 0).y / 2;
-    ivec2 origin = ivec2(shape.shadow % 3, shape.shadow / 3) * side;
+    int side = ShadowTileSize;
+    int columns = textureSize(SolidShadow, 0).x / side;
+    ivec2 origin = ivec2(shape.shadow % columns, shape.shadow / columns) * side;
     // The shadow camera sits at the truncated cone's virtual apex, so receivers in the
     // widened beam project inside the atlas and depths compare apex-relative distance.
     vec2 uv = 0.5 + 0.5 * local.xy / (shape.baseRadius + local.z * shape.slopes.y);
@@ -210,9 +233,49 @@ float visibility(LightShape shape, vec3 local, vec3 normal, float depthError, bo
     vec2 slope = clamp(n.xy * (2.0 * depth * shape.slopes.y / (float(side) * incidence)), -0.5, 0.5);
     // A small error along the eye ray becomes much larger along a grazing beam.
     // Bound the correction so a block in front of the receiver still casts a shadow.
-    z -= dot(slope, f) + min(0.5, depthError / incidence);
-    return mix(mix(shadowTap(a, z), shadowTap(a + ivec2(1, 0), z + slope.x), f.x),
-               mix(shadowTap(a + ivec2(0, 1), z + slope.y), shadowTap(a + ivec2(1, 1), z + slope.x + slope.y), f.x), f.y);
+    z -= min(0.5, depthError / incidence);
+    float corner = z - dot(slope, f);
+    float center = mix(mix(shadowTap(a, corner), shadowTap(a + ivec2(1, 0), corner + slope.x), f.x),
+            mix(shadowTap(a + ivec2(0, 1), corner + slope.y),
+                shadowTap(a + ivec2(1, 1), corner + slope.x + slope.y), f.x), f.y);
+    if (shape.sampleRadius <= 0.0 || AreaFilterSamples == 0) return center;
+
+    // Each projection represents a finite patch. Widen its penumbra with the
+    // blocker-receiver separation, keeping contact shadows and atlas edges tight.
+    float radius = float(side) * shape.sampleRadius / (2.0 * depth * shape.slopes.y);
+    radius = min(radius, float(side) * 0.04);
+    if (radius < 0.75) return center;
+    ivec2 last = origin + ivec2(side - 1);
+    vec2 samplePoint = vec2(origin) + point;
+    float phase = float(shape.shadow) * 2.39996323;
+    vec2 direction = vec2(cos(phase), sin(phase));
+    const mat2 turn = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
+    float separation = 0.0;
+    float blockers = 0.0;
+    int search = max(1, AreaFilterSamples / 3);
+    for (int i = 0; i < search; ++i) {
+        float r = sqrt((float(i) + 0.5) / float(search));
+        ivec2 pixel = clamp(ivec2(samplePoint + direction * (radius * r) + 0.5), origin, last);
+        direction = turn * direction;
+        float receiver = z + clamp(dot(slope, vec2(pixel) - samplePoint), -0.2 * z, 0.2 * z);
+        float caster = texelFetch(SolidShadow, pixel, 0).r;
+        if (caster > 0.0 && receiver > caster) {
+            separation += (receiver - caster) / caster;
+            blockers += 1.0;
+        }
+    }
+    if (blockers == 0.0) return center;
+    radius *= min(1.0, separation / blockers);
+    if (radius < 0.75) return center;
+    float sum = center;
+    for (int i = 0; i < AreaFilterSamples; ++i) {
+        float r = sqrt((float(i) + 0.5) / float(AreaFilterSamples));
+        ivec2 pixel = clamp(ivec2(samplePoint + direction * (radius * r) + 0.5), origin, last);
+        direction = turn * direction;
+        float receiver = z + clamp(dot(slope, vec2(pixel) - samplePoint), -0.2 * z, 0.2 * z);
+        sum += shadowTap(pixel, receiver);
+    }
+    return sum / float(AreaFilterSamples + 1);
 }
 
 // Intersect the ray with the square pyramid enclosing the cone. Even a narrow shaft
@@ -333,15 +396,17 @@ float peak(vec3 rgb) {
     return max(rgb.r, max(rgb.g, rgb.b));
 }
 
-// The input is already shaded. Lift dark texels proportionally, so that dirt, grass and
-// mortar keep their local contrast and hue even when all three channels are below middle grey.
-vec3 projectedLight(vec3 scene, vec3 linearScene, vec3 irradiance) {
-    vec3 reflectance = max(linearScene, scene * 0.16);
-    // Roll off the incident light before modulation. A nearby, high-candela spot must still
-    // distinguish two neighboring texels. Use a common RGB gain to preserve the light's tint.
-    vec3 incoming = irradiance / (1.0 + peak(irradiance) / 40.0);
-    vec3 reflected = reflectance * incoming;
-    return reflected / (1.0 + peak(reflected));
+vec3 lightSurface(vec3 linearScene, vec3 irradiance) {
+    // The scene is already shaded. Recover dark detail with a shared RGB gain, so
+    // neutral light preserves the texel's hue and cannot add gray to black.
+    float luminance = dot(linearScene, vec3(0.2126, 0.7152, 0.0722));
+    float exposure = min(1.0, 4.0 * sqrt(max(luminance, 1e-6)));
+    // Roll off all direct light together. Even at unlimited irradiance the
+    // brightest channel is bounded by value^0.25, so light stone retains contrast.
+    float value = min(peak(linearScene), 1.0);
+    float shoulder = pow(value, 0.75);
+    float gain = (1.0 - shoulder) / (exposure + shoulder * peak(irradiance));
+    return linearScene * (1.0 + irradiance * gain);
 }
 
 void main() {
@@ -356,8 +421,9 @@ void main() {
     vec3 segment = position - origin;
     float sceneDistance = length(segment);
     vec3 ray = segment / max(sceneDistance, 0.0001);
+    float pixelAngle = max(length(dFdx(ray)), length(dFdy(ray)));
+    vec3 emission = vec3(0.0);
     vec3 irradiance = vec3(0.0);
-    vec3 spots = vec3(0.0);
     vec3 scattering = vec3(0.0);
     float opticalDepth = 0.0;
     bool integrate = true;
@@ -408,8 +474,15 @@ void main() {
         if (radiance.a <= 0.0) continue;
         int type = int(settings.x + 0.5);
         if (type == 1) {
-            if (surface) irradiance += areaIrradiance(position, normal, center, radiance,
-                    texelFetch(LightSampler, base + 2), texelFetch(LightSampler, base + 3), settings.y > 0.5);
+            vec4 u = texelFetch(LightSampler, base + 2);
+            vec4 v = texelFetch(LightSampler, base + 3);
+            bool twoSided = settings.y > 0.5;
+            if (surface && extra.y > 0.5) {
+                irradiance += areaIrradiance(position, normal, center, radiance, u, v, twoSided);
+            }
+            if (VolumeMode != 1 && extra.x > 0.0) {
+                emission += radiance.rgb * extra.x * areaFace(origin, ray, sceneDistance, pixelAngle, center, u, v, twoSided);
+            }
             continue;
         }
         if (type == 0) {
@@ -419,12 +492,14 @@ void main() {
         LightShape shape = readShape(base, type == 3, int(settings.y), extra);
         if (surface && shape.surfaceLighting) {
             vec3 delta = position - center.xyz;
-            vec3 local = delta * shape.basis;
-            float weight = shapeWeight(shape, local, center.w);
-            if (weight > 0.0) weight *= visibility(shape, local, normal, depthError, true);
-            vec3 direct = radiance.rgb * radiance.a * weight * diffuse(-delta, normal, center.w);
-            if (type == 3) spots += direct;
-            else irradiance += direct;
+            float falloff = diffuse(-delta, normal, center.w);
+            if (falloff > 0.0) {
+                vec3 local = delta * shape.basis;
+                float weight = shapeWeight(shape, local, center.w);
+                if (shape.sampleRadius > 0.0) weight *= local.z / max(length(delta), 0.0001);
+                if (weight > 0.0) weight *= visibility(shape, local, normal, depthError, true);
+                irradiance += radiance.rgb * radiance.a * weight * falloff;
+            }
         }
         float density = mix(settings.z, extra.w, RainLevel);
         if (integrate && density > 0.0) {
@@ -434,12 +509,18 @@ void main() {
         }
     }
     if (VolumeMode == 1) {
-        fragColor = vec4(scattering, opticalDepth);
+        scattering *= 65504.0 / max(65504.0, peak(scattering));
+        fragColor = vec4(scattering, min(opticalDepth, 65504.0));
         return;
     }
     vec3 linearScene = pow(max(scene.rgb, vec3(0.0)), vec3(2.2));
-    vec3 lit = linearScene + max(linearScene, vec3(0.02)) * irradiance;
-    if (peak(spots) > 0.0) lit += max(1.0 - lit, vec3(0.0)) * projectedLight(scene.rgb, linearScene, spots);
-    lit = lit * exp(-opticalDepth) + scattering;
+    float transmittance = exp(-opticalDepth);
+    vec3 lit = lightSurface(linearScene, irradiance);
+    lit += max(1.0 - lit, vec3(0.0)) * (emission / (1.0 + emission));
+    lit *= transmittance;
+    // Reserve contrast for the surface visible through a bright, optically thin
+    // shaft. Dense fog can still replace the entire background.
+    vec3 fog = scattering / (1.0 + (1.0 + transmittance) * peak(scattering));
+    lit += max(1.0 - lit, vec3(0.0)) * fog;
     fragColor = vec4(pow(max(lit, vec3(0.0)), vec3(1.0 / 2.2)), scene.a);
 }

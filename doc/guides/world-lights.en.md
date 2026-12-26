@@ -67,11 +67,21 @@ A 64³ volume mask takes 65,538 texels including its two-texel header. With one 
 
 ### Terrain, model and train window shadows
 
-Spots cast shadows by default. Disable them with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON. Each view assigns 512×512 shadow maps to the first six visible spots that request shadows and have positive intensity. Additional spots still illuminate surfaces and scatter light.
+Spots cast shadows by default. Enable area-light shadows with `.shadows(true)`. Disable shadows with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON.
+
+The client setting `world_lights.shadow_map_budget` requests 64 shadow maps per view by default. `shadow_resolution` defaults to 512×512 pixels per map. `shadow_memory_budget_mib` caps the estimated atlas size at 256 MiB per view by default. The estimate counts every tile in the rectangular atlas, including padding, and reserves three layers of RGBA16F color (8 bytes) and depth (budgeted at 4 bytes) per pixel. Ordinary spots take slots first, followed by required-shadow spots and then area-light samples. The GPU maximum texture size also limits capacity.
+
+The defaults allow up to 25 maps. A full atlas takes about 75 MiB for one layer or 225 MiB with both translucent peeling layers. Raise the memory budget to 576 MiB to allow 64 maps at the same resolution. Lower the map count, resolution or memory budget to reduce cost. Set the count or memory budget to zero to disable shadow map allocation.
+
+`area_samples_per_block` defaults to two target samples per block along each rectangle axis. Each face requests the product of the two segment counts, with at least one segment on a short edge. `area_filter_samples` defaults to 12 soft-penumbra taps per shadow sample. The allocator covers the nearest emitting faces first, then adds samples to refine each face. A two-sided light receives coverage independently on each side. Set visible face brightness with `.emission(3)`. Scene depth occludes the emitter, which is written once per light.
+
+When slots run out or shadow resources are loading, ordinary spots and uncovered area faces provide unshadowed illumination. To preserve occlusion, call `setShadowMapRequired(true)` on the `WorldLight`. The view then skips a spot without a map. For a rectangle it skips direct illumination only on faces without samples. The emitter stays visible and the handle stays alive.
 
 A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect direct light, scattering and extinction along the shaft.
 
 Terrain uses the occlusion shapes of occluding blocks in loaded client chunks. Stone stops the beam, slabs block their occupied half, and ordinary glass and short grass let light through. The shadow camera follows the lens, so a wall outside the player's view still blocks the beam. The same spotlight depth passes run with an Iris shader pack active.
+
+For opaque panels that opt out of vanilla face occlusion (`canOcclude() == false`), add the block to the `lattice:world_light_occluders` block tag. Terrain shadows use the explicit `occlusion` binding of tagged `RenderShape.MODEL` blocks when present, otherwise `getOcclusionShape`. This lets you set the shadow bounds independently of vanilla face culling and collision. Keep each shadow box within a quarter block of its host cell for reliable frustum culling. Leave glass and other light-transmitting blocks untagged.
 
 When separate spots represent a projected footprint and a visible shaft, enable shadows on both. These rainy-night captures toggle only the two low-beam shafts' shadow flags. The upper beam clears the wall in both views.
 
@@ -177,7 +187,7 @@ These lights do not change vanilla block lighting values and do not affect mob s
 By default, volumetric lights integrate across 24 steps at half resolution through a spherical medium with smooth radial density, extinction, and the Henyey–Greenstein phase function; the integration range is clamped to the visible scene depth along each ray and supports the camera being inside the medium. It is not a billboard.
 Step samples are stratified per pixel with interleaved gradient noise and always stay inside the clipped interval, keeping low step counts smooth. Volumes with 3D masks clip each ray to the tight bounds of their non-zero voxels first, so sparse masks skip the empty majority of the sphere.
 Multiple volumes add their scattered light and optical depths without solving multi-scattering between overlapping media.
-Area lights use 16 samples. With at least eight visible lights or any volume with positive density, the renderer tries 64×64 pixel tiles, preserving light order within each tile. Point lights, spots and volumes use the projected sphere silhouette. Spotlights also clip the ray to a pyramid enclosing the cone before integration. Area lights project both transformed half axes and include the light range on each clip axis. Lights crossing the eye plane cover every tile. Dense lists or lists exceeding texture buffer capacity fall back to direct iteration.
+Area-light shadow samples are determined by the shared `world_lights.shadow_map_budget` and `area_samples_per_block` settings. With at least eight visible lights or any volume with positive density, the renderer tries 64×64 pixel tiles, preserving light order within each tile. Point lights, spots and volumes use the projected sphere silhouette. Spotlights also clip the ray to a pyramid enclosing the cone before integration. Area lights project both transformed half axes and include the light range on each clip axis. Lights crossing the eye plane cover every tile. Dense lists or lists exceeding texture buffer capacity fall back to direct iteration.
 
 ### Adjusting volumetric quality
 

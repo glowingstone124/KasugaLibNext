@@ -14,7 +14,8 @@ import org.joml.Vector3d;
  *
  * <p>The slots contain camera-relative position/range, RGB/intensity, the first oriented
  * emitter axis/half-width, the second axis/half-height, type/flags/medium settings, and
- * spot aperture, surface lighting flag, Gaussian profile flag and rain density.
+ * spot aperture (or visible area brightness), surface and shadow flags, Gaussian profile
+ * (or area sample radius) and rain density.
  * The aperture scales with the frame transform like the range.
  * Spots and masked volumes use the two axis slots for their oriented basis and cone slopes,
  * and the flag slot for a mask texel address. Camera subtraction precedes float conversion.</p>
@@ -26,6 +27,27 @@ public final class LightBuffer {
     public static final int RECORD_TEXELS = BYTES_PER_LIGHT / 16;
 
     private LightBuffer() {}
+
+    /**
+     * Associates a packed spot with a shadow tile without changing the buffer position.
+     * Bit zero preserves surface lighting, bit one marks a sample of a rectangular source,
+     * and the remaining bits hold the one-based tile number. Zero denotes an unassigned tile.
+     *
+     * @param data packed records starting at byte zero
+     * @param index zero-based spot record index
+     * @param slot zero-based shadow atlas tile in row-major order
+     * @param sampleRadius area sample radius in world blocks, zero for an ordinary spot
+     * @throws IllegalArgumentException if the tile or radius cannot be encoded
+     */
+    public static void setShadow(ByteBuffer data, int index, int slot, float sampleRadius) {
+        if (slot < 0 || slot >= (1 << 22) - 1 || !Float.isFinite(sampleRadius) || sampleRadius < 0) {
+            throw new IllegalArgumentException("Invalid shadow tile or area sample radius");
+        }
+        int flags = index * BYTES_PER_LIGHT + 84;
+        int surface = (int) data.getFloat(flags) & 1;
+        data.putFloat(flags, ((slot + 1) << 2) | (sampleRadius > 0 ? 2 : 0) | surface);
+        if (sampleRadius > 0) data.putFloat(flags + Float.BYTES, sampleRadius);
+    }
 
     /** Reusable record-first allocation. Shader addresses are represented as exact floats. */
     public static final class Layout {
@@ -173,16 +195,16 @@ public final class LightBuffer {
                 .putFloat((float) (position.z - eyeZ)).putFloat((float) (light.range() * frame.rangeScale()));
         output.putFloat(light.color().red()).putFloat(light.color().green())
                 .putFloat(light.color().blue()).putFloat(light.intensity());
-        double yaw = Math.toRadians(light.yaw());
-        double pitch = Math.toRadians(light.pitch());
-        Matrix4d transform = frame.transform();
-        Vector3d axisU = transform.transformDirection(new Vector3d(Math.cos(yaw), 0, -Math.sin(yaw)));
-        Vector3d axisV = transform.transformDirection(new Vector3d(Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch)));
+        Vector3d axisU = frame.axisU();
+        Vector3d axisV = frame.axisV();
         float u = light.width() * .5f;
         float v = light.height() * .5f;
         int flags = light.type() == LightSource.Type.AREA && light.twoSided() ? 1 : 0;
         if (light.type() == LightSource.Type.SPOT || light.mask() != null) {
             // Keep the transformed aim under shear. The outer slope's sign preserves mirrored frames.
+            double yaw = Math.toRadians(light.yaw());
+            double pitch = Math.toRadians(light.pitch());
+            Matrix4d transform = frame.transform();
             Vector3d forward = transform.transformDirection(new Vector3d(Math.sin(yaw) * Math.cos(pitch),
                     -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))).normalize();
             axisU.fma(-forward.dot(axisU), forward).normalize();
@@ -196,8 +218,10 @@ public final class LightBuffer {
         output.putFloat((float) axisV.x).putFloat((float) axisV.y).putFloat((float) axisV.z).putFloat(v);
         output.putFloat(light.type().ordinal()).putFloat(flags)
                 .putFloat(light.density()).putFloat(light.anisotropy());
-        output.putFloat((float) (light.baseRadius() * frame.rangeScale()))
-                .putFloat(light.surfaceLighting() ? 1f : 0f)
+        // Shadowed rectangles contribute their surface light through separate projection samples.
+        boolean area = light.type() == LightSource.Type.AREA;
+        output.putFloat(area ? light.emission() : (float) (light.baseRadius() * frame.rangeScale()))
+                .putFloat(light.surfaceLighting() && !(area && light.shadows()) ? 1f : 0f)
                 .putFloat(light.gaussianBeam() ? 1f : 0f).putFloat(light.rainDensity());
     }
 }

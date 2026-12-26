@@ -40,17 +40,18 @@ import java.util.Objects;
  * @param baseRadius spot aperture radius at the emitter in blocks; zero keeps the cone apex at
  *        the light position, positive values turn the cone into a truncated frustum
  * @param mask optional projected spot mask or volumetric density field
- * @param surfaceLighting whether a spot or volumetric light also shades surfaces; {@code false}
- *        restricts it to volumetric scattering
- * @param shadows whether the spot requests terrain and model shadows
+ * @param surfaceLighting whether an area, spot or volumetric light illuminates surfaces
+ * @param shadows whether a spot or area light requests terrain and model shadows
  * @param gaussianBeam apply a soft radial spot profile and spread the near-source scattering peak
  * @param rainDensity scattering/extinction per block at full rain strength
+ * @param emission linear brightness of the visible area face, zero for an invisible emitter
  */
 public record LightSource(Type type, double x, double y, double z, float range,
                           LightColor color, float intensity, float width, float height,
                           float yaw, float pitch, boolean twoSided, float density, float anisotropy,
                           float innerAngle, float outerAngle, float baseRadius, LightMask mask,
-                          boolean surfaceLighting, boolean shadows, boolean gaussianBeam, float rainDensity) {
+                          boolean surfaceLighting, boolean shadows, boolean gaussianBeam, float rainDensity,
+                          float emission) {
     /** Supported light shapes. */
     public enum Type {
         /** Omnidirectional emitter located at one point. */
@@ -84,8 +85,8 @@ public record LightSource(Type type, double x, double y, double z, float range,
      * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
      * @param baseRadius finite, non-negative spot aperture radius in blocks; zero places the cone apex at the emitter
      * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
-     * @param surfaceLighting whether a spot or volumetric light also illuminates surfaces
-     * @param shadows whether a spotlight requests shadow occlusion
+     * @param surfaceLighting whether an area, spot or volumetric light illuminates surfaces
+     * @param shadows whether a spot or area light requests shadow occlusion
      * @throws NullPointerException if {@code type} or {@code color} is null
      * @throws IllegalArgumentException if numeric settings are invalid, or the mask does not match the shape
      */
@@ -117,7 +118,7 @@ public record LightSource(Type type, double x, double y, double z, float range,
      * @param innerAngle inner spot half-angle in degrees, from zero through {@code outerAngle}
      * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
      * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
-     * @param shadows whether a spotlight requests shadow occlusion
+     * @param shadows whether a spot or area light requests shadow occlusion
      * @throws NullPointerException if {@code type} or {@code color} is null
      * @throws IllegalArgumentException if numeric settings are invalid, or the mask does not match the shape
      */
@@ -189,6 +190,41 @@ public record LightSource(Type type, double x, double y, double z, float range,
     }
 
     /**
+     * Creates a light with a hidden emitting face.
+     *
+     * @param type emitter shape: point, area, volumetric or spot
+     * @param x finite X coordinate in blocks in the containing frame
+     * @param y finite Y coordinate in blocks in the containing frame
+     * @param z finite Z coordinate in blocks in the containing frame
+     * @param range finite, positive influence radius in blocks
+     * @param color linear RGB tint
+     * @param intensity finite, non-negative relative emission strength
+     * @param width finite, positive width in blocks, used as the emitting rectangle width for an area light
+     * @param height finite, positive height in blocks, used as the emitting rectangle height for an area light
+     * @param yaw finite yaw in degrees about the vertical axis
+     * @param pitch finite pitch in degrees, with positive pitch pointing downward
+     * @param twoSided whether both faces of an area light emit
+     * @param density finite, non-negative clear-weather scattering and extinction per block
+     * @param anisotropy scattering anisotropy from -0.9 through 0.9
+     * @param innerAngle inner spot half-angle in degrees, from zero through {@code outerAngle}
+     * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
+     * @param baseRadius finite, non-negative spot aperture radius in blocks; zero places the cone apex at the emitter
+     * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
+     * @param surfaceLighting whether an area, spot or volumetric light illuminates surfaces
+     * @param shadows whether a spot or area light requests shadow occlusion
+     * @param gaussianBeam whether a spot uses the soft radial beam profile; other shapes use false
+     * @param rainDensity finite, non-negative scattering and extinction per block at full rain strength
+     */
+    public LightSource(Type type, double x, double y, double z, float range, LightColor color,
+                       float intensity, float width, float height, float yaw, float pitch, boolean twoSided,
+                       float density, float anisotropy, float innerAngle, float outerAngle, float baseRadius,
+                       LightMask mask, boolean surfaceLighting, boolean shadows, boolean gaussianBeam, float rainDensity) {
+        this(type, x, y, z, range, color, intensity, width, height, yaw, pitch, twoSided,
+                density, anisotropy, innerAngle, outerAngle, baseRadius, mask, surfaceLighting,
+                shadows, gaussianBeam, rainDensity, 0);
+    }
+
+    /**
      * Creates an immutable source in its containing frame. Range, width and height must be
      * positive for every shape, even when the renderer uses rectangle dimensions only for an area light.
      *
@@ -210,10 +246,11 @@ public record LightSource(Type type, double x, double y, double z, float range,
      * @param outerAngle outer spot half-angle in degrees, strictly between zero and 90
      * @param baseRadius finite, non-negative spot aperture radius in blocks; zero places the cone apex at the emitter
      * @param mask projected mask for a spot, volume mask for a volumetric light, or null for an unmasked source
-     * @param surfaceLighting whether a spot or volumetric light also illuminates surfaces
-     * @param shadows whether a spotlight requests shadow occlusion
+     * @param surfaceLighting whether an area, spot or volumetric light illuminates surfaces
+     * @param shadows whether a spot or area light requests shadow occlusion
      * @param gaussianBeam whether a spot uses the soft radial beam profile; other shapes use false
      * @param rainDensity finite, non-negative scattering and extinction per block at full rain strength
+     * @param emission finite, nonnegative face brightness for area lights, zero for other shapes
      * @throws NullPointerException if {@code type} or {@code color} is null
      * @throws IllegalArgumentException if numeric settings are invalid, a mask does not match the shape,
      *         or the Gaussian beam profile is requested for a shape other than a spot
@@ -230,6 +267,8 @@ public record LightSource(Type type, double x, double y, double z, float range,
         nonnegative(intensity, "intensity");
         nonnegative(density, "density");
         nonnegative(rainDensity, "rainDensity");
+        nonnegative(emission, "emission");
+        if (emission > 0 && type != Type.AREA) throw new IllegalArgumentException("Visible faces require an area light");
         if (gaussianBeam && type != Type.SPOT) throw new IllegalArgumentException("Gaussian beams require a spot");
         if (!(innerAngle >= 0 && innerAngle <= outerAngle && outerAngle > 0 && outerAngle < 90)) {
             throw new IllegalArgumentException("Expected 0 <= innerAngle <= outerAngle < 90 and outerAngle > 0");
@@ -308,7 +347,7 @@ public record LightSource(Type type, double x, double y, double z, float range,
         Builder builder = new Builder(type, x, y, z).range(range).color(color).intensity(intensity)
                 .size(width, height).rotation(yaw, pitch).twoSided(twoSided).medium(density, anisotropy)
                 .cone(innerAngle, outerAngle).baseRadius(baseRadius).mask(mask)
-                .surfaceLighting(surfaceLighting).shadows(shadows).gaussianBeam(gaussianBeam);
+                .surfaceLighting(surfaceLighting).shadows(shadows).gaussianBeam(gaussianBeam).emission(emission);
         if (rainDensity != density) builder.rainDensity(rainDensity);
         return builder;
     }
@@ -365,6 +404,7 @@ public record LightSource(Type type, double x, double y, double z, float range,
         private LightMask mask;
         private boolean surfaceLighting = true;
         private boolean shadows;
+        private float emission;
 
         private Builder(Type type, double x, double y, double z) {
             this.type = type;
@@ -484,10 +524,10 @@ public record LightSource(Type type, double x, double y, double z, float range,
         }
 
         /**
-         * Sets whether a spot or volumetric light shades surfaces in addition to scattering.
+         * Sets whether an area, spot or volumetric light shades surfaces.
          * Disable it for beams that should brighten only the air.
          *
-         * @param value {@code true} to light surfaces (default), {@code false} for scatter-only
+         * @param value {@code true} to light surfaces (default), {@code false} to keep just the face or scattering
          * @return this builder
          */
         public Builder surfaceLighting(boolean value) { surfaceLighting = value; return this; }
@@ -502,9 +542,10 @@ public record LightSource(Type type, double x, double y, double z, float range,
 
         /**
          * Requests shadows from loaded terrain, two-sided models and registered block meshes.
-         * Enabled by default on spots. Affects both direct light and volumetric scattering.
+         * Spots enable this by default. A shadowed rectangle distributes the available shadow
+         * samples over its emitting face and keeps the face visible even when the budget is exhausted.
          *
-         * @param value whether to render occlusion for this spot
+         * @param value whether to render occlusion for a spot or rectangle
          * @return this builder
          */
         public Builder shadows(boolean value) { shadows = value; return this; }
@@ -516,6 +557,17 @@ public record LightSource(Type type, double x, double y, double z, float range,
          * @return this builder
          */
         public Builder twoSided(boolean value) { twoSided = value; return this; }
+
+        /**
+         * Shows an area light's rectangular face in its local frame. The face uses the light tint,
+         * respects scene depth and stays continuous as the shadow budget changes. Set the overall
+         * intensity to zero to turn off both the face and the illumination.
+         *
+         * @param value nonnegative linear face brightness, zero hides the face (default)
+         * @return this builder
+         */
+        public Builder emission(float value) { emission = value; return this; }
+
         /**
          * Sets the medium parameters used by volumetric and spot lights. Values are checked when
          * {@link #build()} is called.
@@ -539,7 +591,7 @@ public record LightSource(Type type, double x, double y, double z, float range,
         public LightSource build() {
             return new LightSource(type, x, y, z, range, color, intensity, width, height,
                     yaw, pitch, twoSided, density, anisotropy, innerAngle, outerAngle, baseRadius,
-                    mask, surfaceLighting, shadows, gaussianBeam, rainDensity < 0 ? density : rainDensity);
+                    mask, surfaceLighting, shadows, gaussianBeam, rainDensity < 0 ? density : rainDensity, emission);
         }
     }
 }

@@ -65,6 +65,28 @@ public record LightFrame(LightSource source, Matrix4d transform) {
     public Vector3d position() { return transform.transformPosition(new Vector3d(source.x(), source.y(), source.z())); }
 
     /**
+     * Returns the emitter's local horizontal unit vector transformed into world space.
+     *
+     * @return a new direction vector including parent scale and shear
+     */
+    public Vector3d axisU() {
+        double yaw = Math.toRadians(source.yaw());
+        return transform.transformDirection(new Vector3d(Math.cos(yaw), 0, -Math.sin(yaw)));
+    }
+
+    /**
+     * Returns the emitter's local vertical unit vector transformed into world space.
+     *
+     * @return a new direction vector including parent scale and shear
+     */
+    public Vector3d axisV() {
+        double yaw = Math.toRadians(source.yaw());
+        double pitch = Math.toRadians(source.pitch());
+        return transform.transformDirection(new Vector3d(Math.sin(yaw) * Math.sin(pitch),
+                Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch)));
+    }
+
+    /**
      * Returns the conservative scale factor used to enclose range and volume under the transform.
      *
      * <p>Orthogonal axes use the largest axis scale. Shear uses a matrix norm bound.</p>

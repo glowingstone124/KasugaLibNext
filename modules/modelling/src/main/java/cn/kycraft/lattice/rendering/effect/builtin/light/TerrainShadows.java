@@ -1,5 +1,7 @@
 package cn.kycraft.lattice.rendering.effect.builtin.light;
 
+import cn.kycraft.lattice.Lattice;
+import cn.kycraft.lattice.registration.minecraft.block.shape.BlockShapeBindings;
 import cn.kycraft.lattice.rendering.effect.RenderPipelineRegistrar;
 import cn.kycraft.lattice.rendering.effect.shader.RenderShaderDescriptor;
 import cn.kycraft.lattice.rendering.effect.shader.RenderShaderHandle;
@@ -16,12 +18,17 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.FrustumIntersection;
 import org.joml.Vector3d;
 import org.lwjgl.opengl.GL11;
@@ -29,12 +36,16 @@ import org.lwjgl.opengl.GL11;
 /** Draws the occlusion shapes of loaded terrain into a spot's existing solid depth layer. */
 final class TerrainShadows {
     private static final int MAX_RADIUS = 512;
+    private static final TagKey<Block> WORLD_LIGHT_OCCLUDERS = TagKey.create(Registries.BLOCK,
+            ResourceLocation.fromNamespaceAndPath(Lattice.MODID, "world_light_occluders"));
     private final RenderShaderHandle shader;
 
     TerrainShadows(RenderPipelineRegistrar registrar) {
         shader = registrar.shader(RenderShaderDescriptor.standard(WorldLights.id("terrain_shadow"),
                 DefaultVertexFormat.POSITION_COLOR)).handle();
     }
+
+    boolean ready() { return shader.isReady(); }
 
     void draw(ClientLevel level, SpotShadowView view) {
         if (!shader.isReady()) return;
@@ -58,6 +69,14 @@ final class TerrainShadows {
             BufferUploader.reset();
             program.clear();
         }
+    }
+
+    // Thin panels can extend past the host cell. Pad every level of the traversal, including
+    // section boundaries, so a grazing ray reaches the actual box even if it misses the cell.
+    static boolean intersectsCasterCell(FrustumIntersection frustum, float x, float y, float z, int size) {
+        float margin = 0.25f;
+        return frustum.testAab(x - margin, y - margin, z - margin,
+                x + size + margin, y + size + margin, z + size + margin);
     }
 
     private static final class Casters implements Shapes.DoubleLineConsumer {
@@ -107,7 +126,7 @@ final class TerrainShadows {
             float rx = (float) (x - eye.x);
             float ry = (float) (y - eye.y);
             float rz = (float) (z - eye.z);
-            if (!frustum.testAab(rx, ry, rz, rx + size, ry + size, rz + size)) return;
+            if (!intersectsCasterCell(frustum, rx, ry, rz, size)) return;
             if (size == 16) {
                 LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
                 if (chunk == null) return;
@@ -117,8 +136,17 @@ final class TerrainShadows {
             if (size == 1) {
                 remainingBlocks--;
                 BlockState state = section.getBlockState(x & 15, y & 15, z & 15);
-                if (!state.canOcclude() || state.getRenderShape() != RenderShape.MODEL) return;
+                if (state.isAir() || state.getRenderShape() != RenderShape.MODEL) return;
                 pos.set(x, y, z);
+                if (!state.canOcclude()) {
+                    if (!state.is(WORLD_LIGHT_OCCLUDERS)) return;
+                    // Vanilla masks bound occlusion shapes on blocks that disable face culling.
+                    VoxelShape authored = BlockShapeBindings.authoredOcclusion(state);
+                    if (authored != null) {
+                        authored.forAllBoxes(this);
+                        return;
+                    }
+                }
                 if (state.isSolidRender(level, pos)) consume(0, 0, 0, 1, 1, 1);
                 else state.getOcclusionShape(level, pos).forAllBoxes(this);
                 return;
