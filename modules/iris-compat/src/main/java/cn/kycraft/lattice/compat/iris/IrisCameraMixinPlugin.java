@@ -182,6 +182,7 @@ public final class IrisCameraMixinPlugin implements IMixinConfigPlugin {
     }
 
     private static boolean hasField(ClassNode node, String name, String descriptor, int requiredAccess) {
+        if (node == null) return false;
         for (FieldNode field : node.fields) {
             if (field.name.equals(name) && field.desc.equals(descriptor)
                     && (field.access & requiredAccess) == requiredAccess) return true;
