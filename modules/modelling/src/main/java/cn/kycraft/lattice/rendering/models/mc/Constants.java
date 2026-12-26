@@ -315,11 +315,19 @@ public class Constants {
         event.registerRenderBuffer(RenderState.IRIS_OIT_REVEALAGE_RENDER_TYPE);
     }
 
+    /**
+     * Initial byte capacity of each dedicated per-pass render buffer. Vanilla's default render
+     * type buffer is 256 bytes and the main section buffer 768 KiB; 4 MiB per pass comfortably
+     * holds large batched model scenes and the builders grow on demand. The previous 64 MiB
+     * per-pass value made startup allocate ~832 MiB across the 13 registered buffers at once.
+     */
+    private static final int MODEL_RENDER_BUFFER_SIZE = 4 * 1024 * 1024;
+
     private static RenderType createModelRenderType(String name,
                                                      RenderStateShard.ShaderStateShard shader,
                                                      boolean translucent) {
         return RenderType.create(name, UML_VERTEX_FORMAT, VertexFormat.Mode.QUADS,
-                64 * 1024 * 1024, true, translucent,
+                MODEL_RENDER_BUFFER_SIZE, true, translucent,
                 RenderType.CompositeState.builder()
                         .setTextureState(RenderState.UML_TEXTURE_STATE)
                         .setShaderState(shader)
@@ -345,7 +353,7 @@ public class Constants {
                                                     RenderStateShard.ShaderStateShard shader,
                                                     boolean translucent) {
         return RenderType.create(name, DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
-                64 * 1024 * 1024, true, translucent,
+                MODEL_RENDER_BUFFER_SIZE, true, translucent,
                 RenderType.CompositeState.builder()
                         .setTextureState(RenderState.UML_TEXTURE_STATE)
                         .setShaderState(shader)
@@ -369,7 +377,7 @@ public class Constants {
 
     private static RenderType createIrisEmissiveRenderType(String name) {
         return RenderType.create(name, DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
-                64 * 1024 * 1024, true, true,
+                MODEL_RENDER_BUFFER_SIZE, true, true,
                 RenderType.CompositeState.builder()
                         .setTextureState(RenderState.UML_EMISSIVE_TEXTURE_STATE)
                         .setShaderState(RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_EMISSIVE_SHADER)
@@ -390,7 +398,7 @@ public class Constants {
     private static RenderType createOitRenderType(
             String name, RenderStateShard.TransparencyStateShard transparency) {
         return RenderType.create(name, UML_VERTEX_FORMAT, VertexFormat.Mode.QUADS,
-                64 * 1024 * 1024, true, false,
+                MODEL_RENDER_BUFFER_SIZE, true, false,
                 RenderType.CompositeState.builder()
                         .setTextureState(RenderState.UML_TEXTURE_STATE)
                         .setShaderState(RenderState.UML_SHADER)
@@ -413,7 +421,7 @@ public class Constants {
     private static RenderType createIrisOitRenderType(
             String name, RenderStateShard.TransparencyStateShard transparency) {
         return RenderType.create(name, DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS,
-                64 * 1024 * 1024, true, false,
+                MODEL_RENDER_BUFFER_SIZE, true, false,
                 RenderType.CompositeState.builder()
                         .setTextureState(RenderState.UML_TEXTURE_STATE)
                         .setShaderState(RenderStateShard.RENDERTYPE_ENTITY_TRANSLUCENT_SHADER)

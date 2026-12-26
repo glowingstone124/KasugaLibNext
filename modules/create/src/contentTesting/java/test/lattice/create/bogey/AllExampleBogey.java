@@ -1,6 +1,8 @@
 package test.lattice.create.bogey;
 
+import cn.kycraft.lattice.create.compat.simrail.SimrailCompat;
 import cn.kycraft.lattice.create.proxy.BogeyModels;
+import com.google.gson.JsonObject;
 import cn.kycraft.lattice.create.proxy.BogeyRoots;
 import cn.kycraft.lattice.create.proxy.ContraptionBogey;
 import cn.kycraft.lattice.create.proxy.ContraptionBogeyProxy;
@@ -152,16 +154,30 @@ public final class AllExampleBogey {
     public static final BogeyGroupReg STANDARD_GROUP = new BogeyGroupReg("standard", "test_bogey")
             .displayName(Component.literal("Standard Bogey"))
             .bogey(PK209P, STANDARD_BOGEY, PK209P_RENDERER)
-            .onCommitted(style -> BogeyModels.register(
-                    style.id, PK209P.getEntry(), PK209P_PARTS, PK209P_Y_OFFSET
-            ));
+            .onCommitted(style -> {
+                BogeyModels.register(style.id, PK209P.getEntry(), PK209P_PARTS, PK209P_Y_OFFSET);
+                // Simurail compat anchors: an empty form applies no overrides, so the physics
+                // bogey reads every value from this style's own block geometry; the menu entry
+                // makes the style selectable on physics bogeys.
+                SimrailCompat.applyBogeyPropertyOverrides(style, PK209P.getEntry(), new JsonObject());
+                SimrailCompat.registerBogeyMenuCategory(
+                        Component.literal("Standard Bogey"),
+                        new SimrailCompat.BogeyMenuEntry(style.id, Component.literal("Standard Bogey"), style, PK209P.getEntry()));
+            });
 
     public static final BogeyGroupReg CW2_GROUP = new BogeyGroupReg("test", "test_bogey")
             .displayName(Component.literal("Test Bogey"))
             .bogey(CW2, CW2_BOGEY, CW2_RENDERER)
-            .onCommitted(style -> BogeyModels.register(
-                    style.id, CW2.getEntry(), CW2_MODEL, BogeyRoots.CREATE_Y_OFFSET
-            ));
+            .onCommitted(style -> {
+                BogeyModels.register(style.id, CW2.getEntry(), CW2_MODEL, BogeyRoots.CREATE_Y_OFFSET);
+                // Simurail compat anchors: an empty form applies no overrides, so the physics
+                // bogey reads every value from this style's own block geometry; the menu entry
+                // makes the style selectable on physics bogeys.
+                SimrailCompat.applyBogeyPropertyOverrides(style, CW2.getEntry(), new JsonObject());
+                SimrailCompat.registerBogeyMenuCategory(
+                        Component.literal("Test Bogey"),
+                        new SimrailCompat.BogeyMenuEntry(style.id, Component.literal("Test Bogey"), style, CW2.getEntry()));
+            });
 
     public static final BlockEntityReg<ExampleBogeyBlockEntity> STANDARD_BOGEY_ENTITY =
             registerPlacedProxy(new BlockEntityReg<ExampleBogeyBlockEntity>(
