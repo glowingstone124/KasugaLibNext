@@ -1,0 +1,7 @@
+name: Setup Linux software display
+description: Xvfb and Mesa for headless client and OpenGL checks
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/install.sh"

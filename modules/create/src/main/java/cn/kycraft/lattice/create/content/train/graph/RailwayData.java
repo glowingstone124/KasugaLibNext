@@ -1,0 +1,234 @@
+package cn.kycraft.lattice.create.content.train.graph;
+
+import com.simibubi.create.content.trains.graph.DimensionPalette;
+import com.simibubi.create.content.trains.graph.EdgePointType;
+import com.simibubi.create.content.trains.graph.TrackGraph;
+import cn.kycraft.lattice.create.content.train.signal.BoundarySegmentRegistry;
+import cn.kycraft.lattice.create.content.train.signal.CustomBoundary;
+import cn.kycraft.lattice.create.content.train.signal.CustomTrackSegment;
+import cn.kycraft.lattice.create.content.train.signal.ResourcePalette;
+import net.createmod.catnip.data.Iterate;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.saveddata.SavedData;
+
+import java.util.*;
+
+public class RailwayData extends SavedData {
+
+    public RailwayData() {}
+
+
+    HashMap<ResourceLocation, HashMap<UUID, CustomTrackSegment>> segmentInstances = new HashMap<>();
+
+    public HashMap<UUID, GraphExtraData> extraData = new HashMap<>();
+
+    public void createExtraData(UUID graphId){
+        this.extraData.computeIfAbsent(graphId, (id)->new GraphExtraData());
+    }
+
+    public void removeExtraData(UUID graphId){
+        if (this.extraData.remove(graphId) != null) {
+            setDirty();
+        }
+    }
+
+
+    public GraphExtraData withGraph(TrackGraph target) {
+        if(this.extraData.containsKey(target.id)){
+            return this.extraData.get(target.id);
+        }else{
+            createExtraData(target.id);
+            return this.extraData.get(target.id);
+        }
+    }
+
+
+    public void syncExtraData(Set<UUID> uuids) {
+        Set<UUID> keySets = new HashSet<>(extraData.keySet());
+        HashSet<UUID> shouldAddSets = new HashSet<>();
+        for (UUID uuid : uuids) {
+            if(keySets.contains(uuid)){
+                keySets.remove(uuid);
+            }else{
+                shouldAddSets.add(uuid);
+            }
+        }
+        shouldAddSets.forEach(this::createExtraData);
+        keySets.forEach(this::removeExtraData);
+        setDirty();
+    }
+
+    public CompoundTag write(DimensionPalette dimensions, ResourcePalette resourcePalette) {
+        CompoundTag tag = new CompoundTag();
+        ListTag extraDataTags = new ListTag();
+        for (Map.Entry<UUID, GraphExtraData> entry : this.extraData.entrySet()) {
+            CompoundTag graphExtraDataTag = new CompoundTag();
+            graphExtraDataTag.putUUID("Id", entry.getKey());
+            graphExtraDataTag.put("Data", entry.getValue().write(dimensions, resourcePalette));
+            extraDataTags.add(graphExtraDataTag);
+        }
+        tag.put("ExtraData", extraDataTags);
+
+        ListTag segmentListTag = new ListTag();
+        for (Map.Entry<ResourceLocation, HashMap<UUID, CustomTrackSegment>> entry : segmentInstances.entrySet()) {
+            for (Map.Entry<UUID, CustomTrackSegment> segmentEntry : entry.getValue().entrySet()) {
+                CompoundTag segmentTag = new CompoundTag();
+                segmentTag.putUUID("FeatureId", segmentEntry.getKey());
+                segmentTag.putString("FeatureName", entry.getKey().toString());
+                segmentTag.put("Data", segmentEntry.getValue().write());
+                segmentListTag.add(segmentTag);
+            }
+        }
+        tag.put("Segments", segmentListTag);
+
+        return tag;
+    }
+
+    public void read(CompoundTag compoundTag, DimensionPalette dimensions, ResourcePalette resourcePalette) {
+        setDirty();
+        extraData.clear();
+        segmentInstances.clear();
+        ListTag extraDataTags = compoundTag.getList("ExtraData", Tag.TAG_COMPOUND);
+        for(int i=0;i<extraDataTags.size();i++){
+            CompoundTag tag = extraDataTags.getCompound(i);
+            UUID id = tag.getUUID("Id");
+            GraphExtraData extraData = this.extraData.computeIfAbsent(id, (x)->new GraphExtraData());
+            extraData.read(tag.getCompound("Data"), dimensions, resourcePalette);
+        }
+
+        ListTag segmentListTag = compoundTag.getList("Segments", ListTag.TAG_COMPOUND);
+        for(int i=0;i<segmentListTag.size();i++){
+            CompoundTag segmentTag = segmentListTag.getCompound(i);
+            ResourceLocation featureName = ResourceLocation.tryParse(segmentTag.getString("FeatureName"));
+            //@TODO:Validate featureName
+            UUID featureId = segmentTag.getUUID("FeatureId");
+            CustomTrackSegment segment = BoundarySegmentRegistry.createSegmentByFeatureName(featureName, featureId);
+            segment.read(segmentTag.getCompound("Data"));
+            addSegment(featureName, featureId, segment);
+        }
+    }
+
+    public void addSegment(ResourceLocation featureName, UUID featureId, CustomTrackSegment segment){
+        segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
+        setDirty();
+    }
+
+    public void removeSegment(ResourceLocation featureName, UUID featureId) {
+        if (featureName == null || featureId == null) return;
+        var segments = segmentInstances.get(featureName);
+        if (segments == null) return;
+        var removed = segments.remove(featureId);
+        if (segments.isEmpty()) {
+            segmentInstances.remove(featureName);
+        }
+        if (removed != null) {
+            setDirty();
+            removed.onRemoved();
+        }
+    }
+
+    /**
+     * Removes every segment that is no longer referenced by any surviving graph's edge data or
+     * boundary edge points.
+     */
+    public int pruneUnreferencedSegments(Collection<TrackGraph> graphs) {
+        if (segmentInstances.isEmpty()) return 0;
+        Map<ResourceLocation, Set<UUID>> referenced = new HashMap<>();
+        for (GraphExtraData graphData : extraData.values()) {
+            graphData.collectReferencedSegments(referenced);
+        }
+        if (graphs != null) {
+            List<EdgePointType<? extends CustomBoundary>> boundaryTypes =
+                    BoundarySegmentRegistry.getBoundaries();
+            for (TrackGraph graph : graphs) {
+                if (graph == null) continue;
+                for (EdgePointType<? extends CustomBoundary> boundaryType : boundaryTypes) {
+                    ResourceLocation featureName =
+                            BoundarySegmentRegistry.getFeatureName(boundaryType);
+                    if (featureName == null) continue;
+                    for (CustomBoundary boundary : graph.getPoints(boundaryType)) {
+                        for (boolean front : Iterate.trueAndFalse) {
+                            UUID id = boundary.getGroupId(front);
+                            if (id != null && !EdgeExtraData.passiveBoundaryGroup.equals(id)) {
+                                referenced
+                                        .computeIfAbsent(featureName, k -> new HashSet<>())
+                                        .add(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        int removed = 0;
+        for (ResourceLocation featureName : List.copyOf(segmentInstances.keySet())) {
+            HashMap<UUID, CustomTrackSegment> segments = segmentInstances.get(featureName);
+            if (segments == null || segments.isEmpty()) {
+                segmentInstances.remove(featureName);
+                continue;
+            }
+            Set<UUID> live = referenced.getOrDefault(featureName, Set.of());
+            List<UUID> stale = new ArrayList<>();
+            for (UUID id : segments.keySet()) {
+                if (!live.contains(id)) stale.add(id);
+            }
+            for (UUID id : stale) {
+                removeSegment(featureName, id);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    public CustomTrackSegment getSegment(ResourceLocation featureName, UUID featureId) {
+        if(!segmentInstances.containsKey(featureName))
+            return null;
+        return segmentInstances.get(featureName).get(featureId);
+    }
+
+    /** Stable iteration even when a listener changes track topology. */
+    public List<CustomTrackSegment> getSegments(ResourceLocation featureName) {
+        var segments = segmentInstances.get(featureName);
+        return segments == null ? List.of() : List.copyOf(segments.values());
+    }
+
+    public boolean hasSegment(ResourceLocation featureName, UUID featureId){
+        if(!segmentInstances.containsKey(featureName))
+            return false;
+        return segmentInstances.get(featureName).containsKey(featureId);
+    }
+
+    @Override
+    public CompoundTag save(CompoundTag compoundTag, HolderLookup.Provider provider) {
+        ResourcePalette palette = new ResourcePalette();
+        DimensionPalette dimensions = new DimensionPalette();
+        compoundTag.put("Data", this.write(dimensions, palette));
+        dimensions.write(compoundTag);
+        palette.write(compoundTag);
+        return compoundTag;
+    }
+
+    public static RailwayData create() {
+        return new RailwayData();
+    }
+
+    public static RailwayData load(CompoundTag tag, HolderLookup.Provider provider) {
+        RailwayData railwayData = new RailwayData();
+        ResourcePalette palette = ResourcePalette.read(tag);
+        DimensionPalette dimensions = DimensionPalette.read(tag);
+        railwayData.read(tag.getCompound("Data"), dimensions, palette);
+        return railwayData;
+    }
+
+    public void onEarlyGlobalTick(Level level) {
+        for (HashMap<UUID, CustomTrackSegment> value : segmentInstances.values()) {
+            for (CustomTrackSegment segment : value.values()) {
+                segment.onEarlyGlobalTick();
+            }
+        }
+    }
+}

@@ -1,0 +1,67 @@
+name: Client compatibility matrix (optional)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 3 * * 0'
+  push:
+    paths:
+      - 'modules/create/**'
+      - 'modules/iris-compat/**'
+      - 'modules/modelling/src/main/java/cn/kycraft/lattice/rendering/models/mc/compat/iris/**'
+      - 'modules/modelling/libs/sodium-*.jar'
+      - 'modules/core/src/main/java/cn/kycraft/lattice/core/compat/**'
+      - '.github/ci/fixtures/client/**'
+      - '.github/workflows/client-compat-matrix.yml'
+      - '.github/workflows/reuse-client-startup-check.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC"
+
+jobs:
+  distribution:
+    uses: ./.github/workflows/reuse-distribution.yml
+    with:
+      source-sha: ${{ github.sha }}
+      bundle-only: true
+  compat-matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      combinations: ${{ steps.matrix.outputs.combinations }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: matrix
+        name: Generate pairwise compat combinations
+        shell: bash
+        run: python .github/ci/pipeline.py compat-matrix --mods create,iris --destination build/ci-compat-matrix.json
+      - name: Upload compatibility matrix report
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-matrix-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci-compat-matrix.json
+          if-no-files-found: error
+          retention-days: 14
+  client:
+    needs: [distribution, compat-matrix]
+    name: Verify client startup compatibility (${{ matrix.compat }})
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        compat: ${{ fromJSON(needs.compat-matrix.outputs.combinations) }}
+    uses: ./.github/workflows/reuse-client-startup-check.yml
+    with:
+      source-sha: ${{ github.sha }}
+      bundle-artifact-id: ${{ needs.distribution.outputs.bundle-artifact-id }}
+      compat: ${{ matrix.compat }}

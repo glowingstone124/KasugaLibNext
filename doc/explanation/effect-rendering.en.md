@@ -1,6 +1,6 @@
 # How custom render pipelines work
 
-For the interfaces, Shader DSL, and integration examples see the [API reference](../reference/effect-rendering.md).
+For the interfaces, Shader DSL, and integration examples see the [Javadoc](https://lib.kycraft.cn/en/docs/reference/README?type=cn.kycraft.lattice.rendering.effect.RenderPipelineRegistrar).
 
 ## Descriptor and execution separation
 
@@ -50,10 +50,10 @@ graphics program checks, at build time, the names and types of vertex outputs an
 consistency of uniform and sampler declarations across stages. The current backend converts IR into GLSL 150 and
 Minecraft core-shader resources.
 
-The optional `shader-graal` frontend calls these same builders in an independent GraalJS context.
+The optional `shader-v8` frontend calls these same builders in a separate V8 runtime via Javet.
 Callbacks still execute immediately during construction; the returned program contains only Java IR,
-and the context closes when construction ends. Scripts do not run per pixel or per frame.
-See [GraalJS scripting](../reference/shader-dsl.md#graaljs-scripting) for dependencies and usage.
+and the runtime closes when construction ends. Scripts do not run per pixel or per frame.
+See [JavaScript shaders on V8](../guides/shader-dsl.md) for dependencies and usage.
 
 ## Effect instances and post-processing graphs
 

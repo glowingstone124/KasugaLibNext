@@ -1,0 +1,304 @@
+package cn.kycraft.lattice.create.registration.train;
+
+import cn.kycraft.lattice.content.equipment.InstalledDevice;
+import cn.kycraft.lattice.create.content.train.device.*;
+import cn.kycraft.lattice.registration.lattice.equipment.DeviceReg;
+
+import java.util.*;
+import java.util.function.*;
+
+/**
+ * Carrier-local bindings. Registration declares capabilities, attaching a unit acquires them.
+ *
+ * @param <D> installed device runtime passed to the configured hooks and bindings
+ */
+public final class TrainDeviceReg<D extends InstalledDevice> {
+    /**
+     * Identifies where one installed device is being attached. The route is checked when the physical
+     * carriage is requested.
+     *
+     * @param id device instance UUID
+     * @param manager train manager used for this mount
+     * @param location current route and block position of the device
+     */
+    public record Mount(UUID id, TrainDeviceManager manager, TrainDeviceLocation location) {
+        /**
+         * Resolves the physical carriage through the train manager, checking the supplied address rather
+         * than trusting its index alone.
+         *
+         * @return the indexed carriage for this mount
+         * @throws IllegalArgumentException if the carriage is unknown or the route is stale
+         */
+        public CarriageDeviceManager carriage() {
+            return manager.carriage(location);
+        }
+    }
+
+    private static final Map<DeviceReg<?>, TrainDeviceReg<?>> REGISTRY = new IdentityHashMap<>();
+
+    /**
+     * Looks up a train binding by the equipment descriptor's identity, not its resource ID.
+     *
+     * @param type equipment descriptor used as the lookup key
+     * @return its registered train binding, or null
+     */
+    public static TrainDeviceReg<?> find(DeviceReg<?> type) {
+        return REGISTRY.get(type);
+    }
+
+    /**
+     * Installs this binding under its equipment descriptor. Registering that same descriptor a second
+     * time is rejected.
+     *
+     * @return this registered binding
+     * @throws IllegalArgumentException if a binding already exists for this equipment descriptor
+     */
+    public TrainDeviceReg<D> register() {
+        synchronized (REGISTRY) {
+            if (REGISTRY.putIfAbsent(device, this) != null)
+                throw new IllegalArgumentException("Duplicate train device " + device.id());
+        }
+        return this;
+    }
+
+    /** Captures the typed runtime once. A carrier can move an instance without re-creating it. */
+    public final class Instance {
+        private final D runtime;
+        private Connection current;
+
+        private Instance(D runtime) {
+            this.runtime = Objects.requireNonNull(runtime);
+        }
+
+        /**
+         * Returns the same installed runtime across refreshes and changes of mount.
+         *
+         * @return the retained device instance
+         */
+        public D runtime() {
+            return runtime;
+        }
+
+        /**
+         * Closes this instance's previous connection, then acquires the configured bindings at the new
+         * mount using the same runtime.
+         *
+         * @param location route at which to mount the device
+         * @return the new aggregate connection
+         */
+        public Connection mount(Mount location) {
+            if (current != null) current.close();
+            current = attach(location, runtime);
+            return current;
+        }
+
+        /**
+         * Calls the configured refresh hook for this runtime and address. Without a hook this is a no-op.
+         *
+         * @param location current mount to pass to the hook
+         */
+        public void refresh(Mount location) {
+            refresh.accept(location, runtime);
+        }
+
+        /**
+         * Calls the configured input hook with this runtime and the supplied tick.
+         *
+         * @param tick control tick passed to the input hook
+         */
+        public void inputs(long tick) {
+            inputs.accept(runtime, tick);
+        }
+
+        /**
+         * Calls the configured monitoring hook with this runtime and the supplied tick.
+         *
+         * @param tick control tick passed to the monitoring hook
+         */
+        public void monitors(long tick) {
+            monitors.accept(runtime, tick);
+        }
+    }
+
+    /**
+     * Calls the equipment factory once with the supplied UUID and compound. The returned runtime is
+     * retained but no mount is acquired yet.
+     *
+     * @param id installed device identity
+     * @param data device data passed to the factory without copying
+     * @return a new, not-yet-mounted runtime holder
+     * @throws NullPointerException if the equipment factory returns null
+     */
+    public Instance create(UUID id, net.minecraft.nbt.CompoundTag data) {
+        return new Instance(device.factory().apply(id, data));
+    }
+
+    private BiConsumer<Mount, D> refresh = (mount, device) -> {};
+    private ObjLongConsumer<D> inputs = (device, tick) -> {};
+    private ObjLongConsumer<D> monitors = (device, tick) -> {};
+
+    /**
+     * Replaces this binding's mount-refresh hook; the default does nothing.
+     *
+     * @param refresh hook receiving a mount and the retained runtime
+     * @return this binding for further configuration
+     */
+    public TrainDeviceReg<D> refresh(BiConsumer<Mount, D> refresh) {
+        this.refresh = Objects.requireNonNull(refresh);
+        return this;
+    }
+
+    /**
+     * Replaces the hook used to publish the installed device's inputs.
+     *
+     * @param inputs hook receiving the runtime and control tick
+     * @return this binding for further configuration
+     */
+    public TrainDeviceReg<D> inputs(ObjLongConsumer<D> inputs) {
+        this.inputs = Objects.requireNonNull(inputs);
+        return this;
+    }
+
+    /**
+     * Replaces the hook used for the installed device's monitoring phase.
+     *
+     * @param monitors hook receiving the runtime and control tick
+     * @return this binding for further configuration
+     */
+    public TrainDeviceReg<D> monitors(ObjLongConsumer<D> monitors) {
+        this.monitors = Objects.requireNonNull(monitors);
+        return this;
+    }
+
+    private final List<BiFunction<Mount, D, AutoCloseable>> bindings = new ArrayList<>();
+    private final DeviceReg<D> device;
+
+    private TrainDeviceReg(DeviceReg<D> device) {
+        this.device = Objects.requireNonNull(device);
+    }
+
+    /**
+     * Starts configuring carrier bindings for a device definition. This neither enters the binding in
+     * the registry nor attaches an instance.
+     *
+     * @param <D> installed device type
+     * @param device equipment descriptor whose factory creates instances
+     * @return a new unregistered binding
+     */
+    public static <D extends InstalledDevice> TrainDeviceReg<D> bind(DeviceReg<D> device) {
+        return new TrainDeviceReg<>(device);
+    }
+
+    /**
+     * Returns the equipment definition from which the installed runtime is created.
+     *
+     * @return the original equipment descriptor
+     */
+    public DeviceReg<D> device() {
+        return device;
+    }
+
+    /**
+     * Appends one acquisition in attachment order. It must return a non-null handle that releases the
+     * resources it acquires.
+     *
+     * @param binding function of the mount and installed runtime
+     * @return this binding for further configuration
+     */
+    public TrainDeviceReg<D> connect(BiFunction<Mount, D, AutoCloseable> binding) {
+        bindings.add(Objects.requireNonNull(binding));
+        return this;
+    }
+
+    /**
+     * Adds a binding that resolves a train-level system from the mount's train manager and registers
+     * the device in that system at attachment time.
+     *
+     * @param <C> capability accepted by the destination system
+     * @param <T> train-level registration system
+     * @param system descriptor for the train's system
+     * @param capability maps the installed runtime to the capability to register
+     * @return this binding for further configuration
+     */
+    public <C, T extends TrainDeviceSystem & ITrainDeviceRegistration<C>> TrainDeviceReg<D> connect(
+            TrainSystemReg<T> system, Function<D, C> capability) {
+        return connect(
+                (mount, instance) ->
+                        system.get(mount.manager())
+                                .register(
+                                        mount.location(), mount.id(), capability.apply(instance)));
+    }
+
+    /**
+     * Adds a binding that checks the mount's current physical carriage and registers the capability
+     * with that carriage's system, not with a train-level instance.
+     *
+     * @param <C> capability accepted by the destination system
+     * @param <T> carriage-level registration system
+     * @param system descriptor for the physical carriage's system
+     * @param capability maps the installed runtime to the capability to register
+     * @return this binding for further configuration
+     */
+    public <C, T extends CarriageDeviceSystem & ITrainDeviceRegistration<C>>
+            TrainDeviceReg<D> connect(CarriageSystemReg<T> system, Function<D, C> capability) {
+        return connect(
+                (mount, instance) ->
+                        system.get(mount.carriage())
+                                .register(
+                                        mount.location(), mount.id(), capability.apply(instance)));
+    }
+
+    /**
+     * Acquires the configured bindings in order. If an acquisition throws a runtime exception,
+     * previously acquired handles are closed in reverse order and any cleanup failure is suppressed on
+     * the original exception.
+     *
+     * @param mount physical mount and current train route
+     * @param instance already created runtime passed to every binding
+     * @return one connection owning all successfully acquired handles
+     */
+    public Connection attach(Mount mount, D instance) {
+        var active = new Connection();
+        try {
+            for (var binding : bindings)
+                active.parts.add(Objects.requireNonNull(binding.apply(mount, instance)));
+            return active;
+        } catch (RuntimeException e) {
+            try {
+                active.close();
+            } catch (RuntimeException failure) {
+                e.addSuppressed(failure);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Owns the handles acquired for a mount. Closing the connection does not discard the installed
+     * device runtime.
+     */
+    public static final class Connection implements AutoCloseable {
+        private final List<AutoCloseable> parts = new ArrayList<>();
+
+        /**
+         * Releases the acquired handles in reverse order. Exceptions from close operations are collected
+         * while the remaining handles are attempted. Closing an already emptied connection has no effect.
+         *
+         * @throws IllegalStateException if one or more handles fail to close; the underlying exceptions
+         * are suppressed
+         */
+        public void close() {
+            IllegalStateException failure = null;
+            while (!parts.isEmpty()) {
+                try {
+                    parts.removeLast().close();
+                } catch (Exception e) {
+                    if (failure == null)
+                        failure = new IllegalStateException("Device disconnect failed");
+                    failure.addSuppressed(e);
+                }
+            }
+            if (failure != null) throw failure;
+        }
+    }
+}

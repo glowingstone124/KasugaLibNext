@@ -1,7 +1,7 @@
 # Model 子系统的格式边界
 
-接口参考见 [通用姿态与动画](../reference/model-posing.md) 和
-[骨骼动力学](../reference/skeleton-dynamics.md)。
+接口参考见 [通用姿态与动画](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.uml.dynamic.ModelPosing) 和
+[骨骼动力学](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.uml.structure.skeleton.SkeletonDynamics)。
 
 Model 只描述公共的几何、材质、骨架、morph 和命名动画。模型文件的格式决定如何读取这些内容，
 不决定运行时能使用哪些能力。原始文件记录可以保存在 metadata 中，运行时子系统通过已转换的
@@ -35,11 +35,22 @@ IK 开关也是 Pose 中的公共通道，因此动画和状态机都能使用�
 渲染核心的构建检查禁止公共结构、动态运行时、数学和 framework 依赖具体格式包，
 将格式访问限制在 Reader/Converter/Sampler 边界。
 
+## 自发光贴图与 Iris 光影
+
+Blockbench 的 `render_mode: emissive` 贴图在加载时拆成 albedo、specular 和 emissive 三层：
+albedo 保留覆盖 alpha，specular 的 alpha 存发光强度（供原生 `lattice_main.fsh` 使用），emissive
+图集则使用与 albedo 图集相同的布局，把发光强度放进 alpha。原生渲染只走 `lattice_main.fsh`；
+启用 Iris 光影包后，模型由光影包的实体程序绘制，Lattice 在模型材质 pass 之后追加一次叠加发光
+pass：使用 vanilla `rendertype_entity_translucent_emissive` 着色器状态、绑定 emissive 图集，并复用
+同一份 Iris 顶点缓冲做加法混合，因此 `gbuffers_spidereyes` / `entities_glowing` 类程序会把这层
+自发光叠加到画面。该路径仅覆盖 bbmodel emissive 材质；非 bbmodel 格式的发光仍由原生着色器处理，
+且 Iris 路径不应用 Lattice 的逐实例 `emissiveStrength`。
+
 ## 服装组装与缓存的边界
 
 公共 Model 的组装能力将衣服骨骼映射到身体骨架，重映射顶点绑定、morph、材质、动画与动力学，
 形成可复用的共享模型定义。具名身体区域由资源接入方提供，隐藏后删除面及不再使用的顶点。
-接口参考见 [组装与缓存 API](../reference/model-assembly.md)。
+接口参考见 [组装与缓存 API](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.uml.loaders.assembly.ModelAssemblyBuilder)。
 
 缓存键覆盖来源对象及其版本、组件顺序、骨骼映射、最终隐藏区域和接入设置。
 只在缓存未命中时重建；相同穿搭的多个实例共享组装结果，各自持有姿态状态。
@@ -74,4 +85,4 @@ Anchor 描述骨骼上的显示坐标系，在动画、IK 和物理完成后求�
 整体运动的装备、工具和武器通过 Anchor 放置，宿主 renderer 决定它们的显示方式。
 服装的顶点可能同时受多个骨骼控制，共享骨架组装保存这种变形语义。穿搭槽位可以同时组织两类
 附件，但单个刚体挂接坐标系不能提供服装的逐顶点蒙皮，也不会替换绑定空间适配。
-接口与 Minecraft 物品接入见 [Anchor API](../reference/anchors.md)。
+接口与 Minecraft 物品接入见 [Anchor API](https://lib.kycraft.cn/docs/reference/README?type=cn.kycraft.lattice.rendering.models.uml.structure.skeleton.Anchor)。

@@ -1,36 +1,114 @@
 # World-Space Lights
 
-`WorldLights` provides client-side dynamic point lights, rectangular area lights, and spherical volumetric lights. Each light belongs to a specific `ClientLevel` and uses the existing `EffectRenderPipeline` for visibility culling, ticking, removal, and cleanup on world switches.
+`WorldLights` provides dynamic point lights, rectangular area lights, spotlights and shaped volumes on the client. Each light belongs to a specific `ClientLevel` and uses the existing `EffectRenderPipeline` for visibility culling, ticking, removal, and cleanup on world switches.
 No lights are created by default; when no lights are visible, the scene is neither copied nor shaded by the lighting pass.
 
 ```java
 EffectHandle<WorldLight> lamp = WorldLights.spawn(level,
-        LightSource.point(10, 65, 10)
-                .temperature(2700)
-                .intensity(30)
-                .range(14)
-                .build());
-
+        LightSource.point(10, 65, 10).temperature(2700).intensity(30).range(14).build());
 EffectHandle<WorldLight> panel = WorldLights.spawn(level,
-        LightSource.area(10, 69, 10, 4, 2)
-                .rotation(0, 90)
-                .temperature(4500)
-                .intensity(8)
-                .range(16)
-                .build());
-
+        LightSource.area(10, 69, 10, 4, 2).rotation(0, 90)
+                .temperature(4500).intensity(8).range(16).build());
 EffectHandle<WorldLight> mist = WorldLights.spawn(level,
-        LightSource.volumetric(13, 65, 10)
-                .temperature(9000)
-                .intensity(120)
-                .range(4)
-                .medium(0.12f, 0.2f)
-                .build());
+        LightSource.volumetric(13, 65, 10).temperature(9000).intensity(120)
+                .range(4).medium(0.12f, 0.2f).build());
 ```
 
-Import `lib.kasuga.rendering.lighting.LightSource`, `lib.kasuga.rendering.effect.EffectHandle`, and `WorldLights` / `WorldLight` from `lib.kasuga.rendering.effect.builtin.light`.
+Import `cn.kycraft.lattice.rendering.lighting.LightSource`, `cn.kycraft.lattice.rendering.effect.EffectHandle`, and `WorldLights` / `WorldLight` from `cn.kycraft.lattice.rendering.effect.builtin.light`.
 Spawn lights after client registration completes; `WorldLights.ready()` reports whether the resource shader is ready.
 Rendering and updates are client-only; the server does not load these classes.
+
+## Spotlights and custom shapes
+
+```java
+EffectHandle<WorldLight> spot = WorldLights.spawn(level,
+        LightSource.spot(10, 74, 10).rotation(0, 90).cone(10, 18)
+                .temperature(3200).intensity(750).range(20).medium(.05f, .1f).build());
+```
+
+`rotation(0, 0)` faces local +Z. Positive yaw turns toward +X and pitch 90° aims down.
+`cone(inner, outer)` takes half-angles measured from the axis, defaulting to 15° and 25°.
+The core is fully lit, with a smooth transition to zero illumination and extinction at the outer edge.
+Use `0 ≤ inner ≤ outer < 90` with `outer > 0`. Equal angles give a hard edge. `medium(0, 0)` keeps only the surface spot.
+`baseRadius(radius)` offsets the cone from its apex so the beam starts with an aperture matching the lamp lens, a truncated frustum that removes the pinpoint artifact at the emitter; it stays pure ALU with zero-step cone culling and composes with projected masks and shadows. When the light rides a model or scene, the aperture scales with the same bounding-sphere factor as the range (non-uniform scale uses the same conservative factor). Spots with an aperture move the shadow camera to the virtual apex, so blockers in the widened rim still enter the shadow map.
+
+Keep `surfaceLighting(true)` on a locomotive's main headlight: the beam must visibly brighten the rails and ballast it hits, not just cast a column in the air. Leave `range` headroom beyond the intended throw so the far footprint does not fade early; tune the fog down with `density` and the direct footprint up with `intensity` independently. Reserve `surfaceLighting(false)` for scatter-only effects and marker lamps.
+
+Use `cn.kycraft.lattice.rendering.lighting.LightMask` for a projected pattern or a 3D density field.
+This example projects a cross and creates a separate ring of scattering medium.
+
+```java
+LightMask cross = LightMask.projected(128, (u, v) -> Math.min(Math.abs(u), Math.abs(v)) < .15 ? 1 : 0);
+WorldLight beam = spot.effect();
+beam.source(beam.source().toBuilder().mask(cross).build());
+
+LightMask ring = LightMask.volume(40, (x, y, z) ->
+        Math.max(0, 1 - Math.hypot(Math.hypot(x, y) - .55, z) / .12));
+EffectHandle<WorldLight> halo = WorldLights.spawn(level,
+        LightSource.volumetric(4, 68, 12).mask(ring).range(5).intensity(600).medium(.2f, 0).build());
+```
+
+- `projected` applies to spots. The outer cone maps to the unit disk. A square grid of 2–256 samples per side uses bilinear interpolation.
+- `volume` applies to volumetric lights. Local coordinates divided by `range` map to the unit sphere. A grid of 2–64 samples per axis uses trilinear interpolation.
+- The callback runs at creation across the entire `[-1, 1]` square or cube and must return values in `[0, 1]`. The mask modulates direct lighting, scattering and extinction. Reuse one instance across lights to share its upload. Each mask takes a two-texel header (kind and tight bounds) followed by one RGBA32F texel per four samples. Volume masks compute the tight bounds of their non-zero voxels automatically; the shader clips integration rays against them.
+- Scene and bone transforms rotate both the axis and the pattern. Nonuniform scale and shear preserve the transformed aim, handedness and original cone angles while scaling range by a bounding sphere.
+
+Scene scripts accept `type: "spot"`, `innerAngle` and `outerAngle`. Blockbench `lattice.lights` uses `type: "spot"`, `inner_angle` and `outer_angle` with orientation from the Locator and bone. Define custom masks in Java.
+
+Run `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)` to [record the demo](film-capture.en.md).
+
+![Two tracking beams, a projected flower and a ring of scattering medium](images/world-lights/aperture.jpg)
+
+### When masks exceed buffer capacity
+
+The renderer reserves six texels per visible light first, then packs complete masks in collection order. It skips a mask that does not fit for that view. The light retains its intensity, direction, cone and scattering settings. Smaller masks later in the list can still use the remaining space. If the records alone exceed capacity, the renderer keeps as many complete records as fit, starting with the first.
+
+A 64³ volume mask takes 65,538 texels including its two-texel header. With one light, a 65,536-texel buffer yields the original spherical volume. A 65,544-texel buffer fits the entire mask and light. Spots revert to their original cones. Multiple carriages can share storage by reusing one `LightMask` instance.
+
+### Terrain, model and train window shadows
+
+Spots cast shadows by default. Enable area-light shadows with `.shadows(true)`. Disable shadows with `.shadows(false)` in Java or `"shadows": false` in scripts and model JSON.
+
+The client setting `world_lights.shadow_map_budget` requests 64 shadow maps per view by default. `shadow_resolution` defaults to 512×512 pixels per map. `shadow_memory_budget_mib` caps the estimated atlas size at 256 MiB per view by default. The estimate counts every tile in the rectangular atlas, including padding, and reserves three layers of RGBA16F color (8 bytes) and depth (budgeted at 4 bytes) per pixel. Ordinary spots take slots first, followed by required-shadow spots and then area-light samples. The GPU maximum texture size also limits capacity.
+
+The defaults allow up to 25 maps. A full atlas takes about 75 MiB for one layer or 225 MiB with both translucent peeling layers. Raise the memory budget to 576 MiB to allow 64 maps at the same resolution. Lower the map count, resolution or memory budget to reduce cost. Set the count or memory budget to zero to disable shadow map allocation.
+
+`area_samples_per_block` defaults to two target samples per block along each rectangle axis. Each face requests the product of the two segment counts, with at least one segment on a short edge. `area_filter_samples` defaults to 12 soft-penumbra taps per shadow sample. The allocator covers the nearest emitting faces first, then adds samples to refine each face. A two-sided light receives coverage independently on each side. Set visible face brightness with `.emission(3)`. Scene depth occludes the emitter, which is written once per light.
+
+When slots run out or shadow resources are loading, ordinary spots and uncovered area faces provide unshadowed illumination. To preserve occlusion, call `setShadowMapRequired(true)` on the `WorldLight`. The view then skips a spot without a map. For a rectangle it skips direct illumination only on faces without samples. The emitter stays visible and the handle stays alive.
+
+A single model face casts from either side. The renderer samples both texture and vertex alpha at each hit. Clear pixels transmit light, opaque pixels block it, and translucent pixels transmit `1 − alpha`. Masked materials use their alpha cutoff. The nearest two translucent layers multiply their transmittances. The nearest opaque hit is stored separately so a wall behind glass still blocks light. Shadows affect direct light, scattering and extinction along the shaft.
+
+Terrain uses the occlusion shapes of occluding blocks in loaded client chunks. Stone stops the beam, slabs block their occupied half, and ordinary glass and short grass let light through. The shadow camera follows the lens, so a wall outside the player's view still blocks the beam. The same spotlight depth passes run with an Iris shader pack active.
+
+For opaque panels that opt out of vanilla face occlusion (`canOcclude() == false`), add the block to the `lattice:world_light_occluders` block tag. Terrain shadows use the explicit `occlusion` binding of tagged `RenderShape.MODEL` blocks when present, otherwise `getOcclusionShape`. This lets you set the shadow bounds independently of vanilla face culling and collision. Keep each shadow box within a quarter block of its host cell for reliable frustum culling. Leave glass and other light-transmitting blocks untagged.
+
+When separate spots represent a projected footprint and a visible shaft, enable shadows on both. These rainy-night captures toggle only the two low-beam shafts' shadow flags. The upper beam clears the wall in both views.
+
+| Low-beam shaft shadows off | Low-beam shaft shadows on |
+| --- | --- |
+| ![Low beams continue through the wall](images/world-lights/shaft-off.jpg) | ![Low beams stop while the high beam clears the wall](images/world-lights/shaft-on.jpg) |
+
+Spotlights lift dark texels in proportion to their scene color, compress intense incident light and use the remaining highlight headroom. This keeps dirt and grass distinguishable within a bright spot. Each pair below uses a fixed camera.
+
+| Scene | Previous rendering | Current rendering |
+| --- | --- | --- |
+| Dirt with shaders | ![Washed-out spot on dirt](images/world-lights/soil-before.jpg) | ![Dirt texture remains visible](images/world-lights/soil-after.jpg) |
+| Stone wall without shaders | ![Headlights illuminate the grass behind the wall](images/world-lights/wall-before.jpg) | ![Wall blocks the headlights](images/world-lights/wall-after.jpg) |
+
+These headlight examples use the [KuaYue](https://github.com/KuaYueTeam/KuaYue) DFH2 ([asset license](https://github.com/KuaYueTeam/KuaYue/blob/main/LICENSE-RESOURCES)). Shader-enabled captures use Complementary Unbound r5.9.3.
+
+The image below uses an unmasked spot behind one rotating `.bbmodel` face. Record it with `the optional film workflow in [Lattice-Demos](https://github.com/KasugaLibGroup/Lattice-Demos)`.
+
+![Opaque frame with alternating clear and translucent petals](images/world-lights/rose.jpg)
+
+The Create adapter uses the interpolated pose and cached block geometry of assembled contraptions. Windows transmit light according to their block textures independently of weather filtering. Both captures below use the same carriage, camera and lamp.
+
+| Shadows enabled | Shadows disabled |
+| --- | --- |
+| ![Window shadows across the aisle](images/world-lights/train-on.jpg) | ![Same view without shadows](images/world-lights/train-off.jpg) |
+
+![Skylight panes and beams projected onto the aisle](images/world-lights/train-sky.jpg)
 
 ## Parameters and Updates
 
@@ -47,7 +125,7 @@ WorldLightTarget light = scene.add(new WorldLightTarget(
 SceneModels models = SceneModels.open(level);
 SceneModels.Entry mount = models.add(scene, new Vec3(10, 64, 10));
 
-light.moveBy(2, 0, 0);                      // Move one light in parent scene coordinates
+light.moveBy(2, 0, 0);                      // Move one light in node-local coordinates
 light.position(new Vec3(0, 4, 0));          // Set one light's local position
 scene.transform(new Matrix4f().translation(3, 0, 0).rotateY(0.5f));
 mount.position(new Vec3(20, 64, 10));       // Move the whole world mount
@@ -57,7 +135,8 @@ scene.remove(light);                        // Close this node and remove its li
 models.close();                             // Close the mount, scene, and all child lights
 ```
 
-Call all of these APIs on the client render thread. `WorldDisplayScene` and `WorldLightTarget` live in `lib.kasuga.rendering.models.mc.scene.display`; `SceneModels` lives in `lib.kasuga.scene`.
+Call all of these APIs on the client render thread. `WorldDisplayScene` and `WorldLightTarget` live in `cn.kycraft.lattice.rendering.models.mc.scene.display`; `SceneModels` lives in `cn.kycraft.lattice.scene`.
+`light.position(...)` and `light.moveBy(...)` edit the source position before the light node's own transform. With the default identity node transform, those axes match the parent scene's axes.
 `mount.follow(host)` can reuse a `SceneHost` to follow moving objects; each camera view only samples the current pose without advancing scene time.
 When a scene closes, a node is removed, or a host disappears, the mount's lifecycle cleans up the lights. Hiding removes the rendered light instances and re-mounts them when made visible again.
 
@@ -73,7 +152,11 @@ Area lights preserve full rotation (including roll) and panel scale. Under non-u
 | Area size | Rectangle width and height in blocks; intensity represents radiance per unit area, so enlarging the panel increases total output |
 | `rotation(yaw, pitch)` | Degrees; zero faces `+Z` and pitch `+90` points downward. The rectangle's width axis rotates with yaw |
 | `twoSided(true)` | Emits from both faces of the rectangle (single-sided by default); creates no visible fixture geometry |
-| `medium(density, anisotropy)` | Non-negative scattering/extinction coefficient; anisotropy in `[-0.9, 0.9]`. Used only by volumetric lights |
+| `medium(density, anisotropy)` | Non-negative scattering/extinction coefficient for spotlights and volumes. Anisotropy in `[-0.9, 0.9]` |
+| `rainDensity(value)` | Medium density at full world rain strength. Defaults to the density set by `medium`. Rain affects scattering and extinction only |
+| `gaussianBeam(true)` | Gaussian radial falloff for the spot footprint and shaft, with a five-block softening radius for near-source scattering |
+| `baseRadius(radius)` | Spotlight aperture radius at the emitter in blocks, default 0 (point apex). Match the lamp lens to turn the cone into a truncated frustum with pure ALU cost, no 3D mask and no voxel undersampling |
+| `surfaceLighting(bool)` | Whether the light shades surfaces, default true. Set false to keep only volumetric scattering and avoid blowing out nearby surfaces on HDR displays |
 
 `LightSource` is immutable; replace it atomically on update so ticking and rendering never observe partially mutated state:
 
@@ -91,27 +174,36 @@ Color temperature uses [Tanner Helland's approximation fit](https://tannerhellan
 
 Reuses the existing shader registration, post-process graph, scene color/depth copy, fullscreen draw, and `TBOBuffer`.
 Collection and shading run at `POST_PROCESS` priorities 700 and 701, before the built-in water pass.
-All three light types are evaluated in a single fullscreen pass, uploading only the actually visible lights with no fixed count cap.
+The default path evaluates all light types in one fullscreen pass and uploads the visible lights.
 Each camera view uses its own matrices, world, position, and output dimensions; rendering never advances light time.
 
-The shader files are at `assets/kasuga_lib/shaders/core/lighting/world_lights.{json,vsh,fsh}`, loaded from resources and compatible with the standard resource reload flow. No new GLSL is embedded in Java code.
+The shader files are at `assets/lattice/shaders/core/lighting/world_lights.{json,vsh,fsh}`, loaded from resources and compatible with the standard resource reload flow. No new GLSL is embedded in Java code.
 
-This is screen-depth dynamic lighting: it illuminates vanilla blocks and Kasuga models that write to scene depth, reconstructing surface normals from neighboring depth samples.
-Scene color approximates surface albedo; there are no separate PBR material channels, shadow maps, offscreen occlusion queries, or indirect light bounces.
-Consequently, walls do not cast shadows from these lights onto surfaces behind them, and translucent materials without separate depth/normals are not shaded independently.
+This is screen-depth dynamic lighting: it illuminates vanilla blocks and Lattice models that write to scene depth, reconstructing surface normals from neighboring depth samples.
+Scene color approximates surface albedo without separate PBR channels or indirect bounces. Translucent surfaces without separate depth and normals cannot receive independent shading.
+Each shadowed spot searches loaded terrain outward from the emitter within a section-aligned cube up to 1,024 blocks across. Per frame each light tests up to 65,536 blocks and submits up to 8,192 occlusion boxes. Nearby terrain has priority when the budget runs out.
 These lights do not change vanilla block lighting values and do not affect mob spawning or game logic. When a shader pack is enabled, its depth and color conventions must be verified separately.
 
-Volumetric lights integrate across 48 steps through a spherical medium with smooth radial density, extinction, and the Henyey–Greenstein phase function; the integration range is clamped to the visible scene depth along each ray and supports the camera being inside the medium. It is not a billboard.
+By default, volumetric lights integrate across 24 steps at half resolution through a spherical medium with smooth radial density, extinction, and the Henyey–Greenstein phase function; the integration range is clamped to the visible scene depth along each ray and supports the camera being inside the medium. It is not a billboard.
+Step samples are stratified per pixel with interleaved gradient noise and always stay inside the clipped interval, keeping low step counts smooth. Volumes with 3D masks clip each ray to the tight bounds of their non-zero voxels first, so sparse masks skip the empty majority of the sphere.
 Multiple volumes add their scattered light and optical depths without solving multi-scattering between overlapping media.
-Cost scales with visible light count: area lights take 16 samples per pixel, and each intersected volumetric light takes 48 steps.
+Area-light shadow samples are determined by the shared `world_lights.shadow_map_budget` and `area_samples_per_block` settings. With at least eight visible lights or any volume with positive density, the renderer tries 64×64 pixel tiles, preserving light order within each tile. Point lights, spots and volumes use the projected sphere silhouette. Spotlights also clip the ray to a pyramid enclosing the cone before integration. Area lights project both transformed half axes and include the light range on each clip axis. Lights crossing the eye plane cover every tile. Dense lists or lists exceeding texture buffer capacity fall back to direct iteration.
+
+### Adjusting volumetric quality
+
+```java
+WorldLights.setVolumeQuality(new WorldLights.VolumeQuality(24, true));
+```
+
+This setting applies to every view. The first argument selects 1–128 integration steps per ray. The second enables a scattering buffer at half width and half height. The composite filters nearby samples by depth and integrates again when an edge has no suitable neighbors. Surface lighting stays at full resolution. Lower step counts and half resolution can soften details. The default is `new WorldLights.VolumeQuality(24, true)`; pass `new WorldLights.VolumeQuality(48, false)` for the full-quality path. Add `-PlatticeTestHalfVolume=true` to the client command below to try the example settings.
 
 ## Demo and Verification
 
 ```sh
 ./gradlew :modules:modelling:modelUnitTest :modules:modelling:renderGlTest --offline
 ./gradlew :modules:modelling:runClientHeadless \
-  -PkasugaTestWorldLights=true \
-  -PkasugaClientDirectory=run/world-lights-demo --offline
+  -PlatticeTestWorldLights=true \
+  -PlatticeClientDirectory=run/world-lights-demo --offline
 ```
 
 Each client run automatically creates a disposable `world-light-demo-<timestamp>` world, builds a test room near spawn, and captures 30 images across two camera views (`960×600` and `480×300`) covering baseline, warm/cool point lights, intensity, area light, volumetric light, combined lights, single-light movement, parent scene movement, hide, restore, close, and Blockbench exported lights before and after bone rotation and model close.

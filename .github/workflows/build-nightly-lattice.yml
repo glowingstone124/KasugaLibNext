@@ -1,0 +1,25 @@
+name: build nightly for lattice
+on:
+  schedule:
+    - cron: '13 22 * * *'
+  workflow_dispatch:
+    inputs:
+      cache-warmup:
+        description: Explicitly authorize Gradle cache writes for this manual run on the default branch
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nightly:
+    if: github.repository == 'LatticeTeam/Lattice' && github.ref_name == github.event.repository.default_branch
+    uses: ./.github/workflows/reuse-distribution.yml
+    with:
+      source-sha: ${{ github.sha }}
+      channel: nightly
+      publish: true
+      gradle-cache-write: ${{ github.event_name == 'schedule' || inputs.cache-warmup == true }}
+    secrets:
+      reposilite-name: ${{ secrets.KUAYUE_MAVEN_USERNAME }}
+      reposilite-token: ${{ secrets.KUAYUE_MAVEN_PASSWORD }}

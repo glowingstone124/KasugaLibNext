@@ -1,0 +1,123 @@
+name: Build and export Lattice Maven artifacts
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        type: string
+        required: true
+      plan-artifact-id:
+        type: string
+        required: true
+      gradle-cache-write:
+        type: boolean
+        default: false
+      bundle-only:
+        type: boolean
+        default: false
+    outputs:
+      artifact-id:
+        value: ${{ jobs.jvm_export.outputs.artifact-id }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  jvm_export:
+    name: Build JVM artifacts and run regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g'
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+      - uses: ./.github/actions/setup-lattice
+        with:
+          gradle-cache-write: ${{ inputs.gradle-cache-write }}
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.plan-artifact-id }}
+          path: build/ci-plan
+          merge-multiple: true
+      - name: Check publication and artifact regressions
+        shell: bash
+        if: ${{ !inputs.bundle-only }}
+        run: python -m unittest discover -s .github/ci -p 'test_*.py'
+      - name: Build main JVM artifacts and export base repository
+        shell: bash
+        env:
+          PART: ${{ inputs.bundle-only && 'bundle' || 'main' }}
+        run: python .github/ci/pipeline.py build --part "$PART" --destination build/ci-base-repository
+      - id: upload
+        name: Upload node result
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-maven-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci-base-repository
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jvm-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: '**/build/test-results/**'
+          if-no-files-found: warn
+
+  plugin_test:
+    if: ${{ !inputs.bundle-only }}
+    name: Run Gradle plugin regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+      - uses: ./.github/actions/setup-lattice
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.plan-artifact-id }}
+          path: build/ci-plan
+          merge-multiple: true
+      - name: Run Gradle plugin composite tests
+        shell: bash
+        run: python .github/ci/pipeline.py build --part plugin-test --destination build/ci-base-repository
+      - name: Upload plugin test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: 'modules/gradle-plugin/build/test-results/**'
+          if-no-files-found: warn
+
+  external_build:
+    if: ${{ !inputs.bundle-only }}
+    name: Build external integration modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+      - uses: ./.github/actions/setup-lattice
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.plan-artifact-id }}
+          path: build/ci-plan
+          merge-multiple: true
+      - name: Build external integration modules
+        shell: bash
+        run: python .github/ci/pipeline.py build --part external --destination build/ci-base-repository
+      - name: Upload external test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: 'external/*/*/build/test-results/**'
+          if-no-files-found: warn
