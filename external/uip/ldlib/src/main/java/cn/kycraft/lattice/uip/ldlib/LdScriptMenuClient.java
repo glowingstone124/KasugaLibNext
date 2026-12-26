@@ -11,5 +11,6 @@ final class LdScriptMenuClient {
     @SubscribeEvent
     static void screens(RegisterMenuScreensEvent event) {
         event.register(LdScriptMenuProvider.MENU.get(), ModularUIContainerScreen::new);
+        event.register(SharedMenu.TYPE.get(), SharedScreen::new);
     }
 }

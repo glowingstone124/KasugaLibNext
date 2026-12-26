@@ -1,0 +1,49 @@
+.shared-host {
+  align-items: center;
+  justify-content: center;
+}
+.files {
+  width: 288;
+  height: 250;
+  padding-all: 12;
+  gap-all: 6;
+  background: sdf(#ff202b3b, 6);
+}
+.heading {
+  text-color: #ff93c7ff;
+}
+.toolbar {
+  flex-direction: row;
+  align-items: center;
+  gap-all: 4;
+  height: 18;
+}
+.action {
+  width: 63;
+  height: 17;
+}
+.file-list {
+  height: 104;
+  width: 264;
+  background: sdf(#ff111925, 3);
+  padding-all: 3;
+}
+.file {
+  height: 17;
+  width: 245;
+  flex-shrink: 0;
+  base-background: sdf(#ff32475e, 2);
+  hover-background: sdf(#ff476584, 2);
+}
+.draft { width: 130; height: 17; }
+.choice { width: 128; height: 17; }
+.prompt {
+  position: absolute;
+  left: 44;
+  top: 88;
+  width: 200;
+  height: 66;
+  padding-all: 12;
+  gap-all: 9;
+  background: sdf(#ff563531, 5, 1, #ffdc9c68);
+}
