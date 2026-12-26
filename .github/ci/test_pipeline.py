@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import tempfile
 import threading
@@ -496,12 +497,16 @@ class PublicationTest(unittest.TestCase):
                 args = SimpleNamespace(bundle=bundle, destination=evidence / 'consumer.json')
                 pipeline.evidence(args, 'consumer', 'consumer fixture')
                 gate = SimpleNamespace(bundle=bundle, evidence=evidence, destination=destination)
-                with self.assertRaisesRegex(ValueError, 'client:none'):
-                    pipeline.gate(gate)
-                pipeline.evidence(SimpleNamespace(bundle=bundle, destination=evidence / 'client.json'),
-                                  'client:none', 'client fixture')
+                for compat in ('none', 'create', 'create-iris'):
+                    with self.assertRaisesRegex(ValueError, f"'client:{compat}'"):
+                        pipeline.gate(gate)
+                    pipeline.evidence(SimpleNamespace(bundle=bundle, destination=evidence / f'{compat}.json'),
+                                      f'client:{compat}', 'client fixture')
                 pipeline.gate(gate)
-                self.assertEqual(native, json.loads(destination.read_text())['native'])
+                verification = json.loads(destination.read_text())
+                self.assertEqual(native, verification['native'])
+                self.assertIn('client:create', verification['checks'])
+                self.assertIn('client:create-iris', verification['checks'])
                 archive = bundle / 'maven' / pipeline.library_path(plan)
                 archive.write_bytes(b'tampered')
                 with self.assertRaisesRegex(ValueError, 'Distribution checksum mismatch'):
@@ -1068,15 +1073,21 @@ class CacheAndArtifactGovernanceTest(unittest.TestCase):
             self.assertNotIn('gradle-cache-write:', text, name)
             self.assertNotIn('gradle-cache-read-only: false', text, name)
 
-    def test_client_matrix_is_single_none_baseline_with_standalone_compat_workflow(self):
-        self.assertEqual(('none',), pipeline.CLIENT_COMBINATIONS)
+    def test_distribution_requires_create_without_simurail_alongside_standalone_compat_workflow(self):
+        self.assertEqual(('none', 'create', 'create-iris'), pipeline.CLIENT_COMBINATIONS)
         self.assertEqual(('none', 'create', 'iris', 'create-iris'),
                          pipeline.CLIENT_PROBE_COMBINATIONS)
         root = Path(__file__).resolve().parents[2]
         distribution = (root / '.github/workflows/reuse-distribution.yml').read_text()
-        self.assertNotIn('Client compatibility matrix', distribution)
-        self.assertIn('compat: none', distribution)
-        self.assertIn('needs.client.outputs.artifact-id', distribution)
+        jobs = dict(re.findall(r'^  (\w+):\n((?:    .*\n)+)', distribution, re.MULTILINE))
+        gate = jobs['verification']
+        for job_name, combination in [('client', 'none'), ('client_create', 'create'),
+                                      ('client_create_iris', 'create-iris')]:
+            job = jobs[job_name]
+            self.assertIn('uses: ./.github/workflows/reuse-client-startup-check.yml', job)
+            self.assertIn(f'      compat: {combination}', job.splitlines())
+            self.assertRegex(gate.splitlines()[0], rf'\b{job_name}\b')
+            self.assertIn(f'needs.{job_name}.outputs.artifact-id', gate)
         client = (root / '.github/workflows/reuse-client-startup-check.yml').read_text()
         self.assertNotIn('gradle-cache-write', client)
         compat = (root / '.github/workflows/client-compat-matrix.yml').read_text()

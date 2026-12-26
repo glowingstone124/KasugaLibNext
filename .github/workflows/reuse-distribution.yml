@@ -115,8 +115,25 @@ jobs:
       source-sha: ${{ inputs.source-sha }}
       bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
       compat: none
+  # Separate jobs keep each receipt ID available to the gate, including on partial reruns.
+  client_create:
+    needs: assemble
+    if: ${{ !inputs.bundle-only }}
+    uses: ./.github/workflows/reuse-client-startup-check.yml
+    with:
+      source-sha: ${{ inputs.source-sha }}
+      bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
+      compat: create
+  client_create_iris:
+    needs: assemble
+    if: ${{ !inputs.bundle-only }}
+    uses: ./.github/workflows/reuse-client-startup-check.yml
+    with:
+      source-sha: ${{ inputs.source-sha }}
+      bundle-artifact-id: ${{ needs.assemble.outputs.artifact-id }}
+      compat: create-iris
   verification:
-    needs: [prepare, build, assemble, consumer, client]
+    needs: [prepare, build, assemble, consumer, client, client_create, client_create_iris]
     if: ${{ always() && !inputs.bundle-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -148,7 +165,7 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.consumer.outputs.artifact-id }},${{ needs.client.outputs.artifact-id }}
+          artifact-ids: ${{ needs.consumer.outputs.artifact-id }},${{ needs.client.outputs.artifact-id }},${{ needs.client_create.outputs.artifact-id }},${{ needs.client_create_iris.outputs.artifact-id }}
           path: build/evidence
       - run: python .github/ci/pipeline.py gate --evidence build/evidence --destination build/verification.json
       - id: upload

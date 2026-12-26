@@ -7,9 +7,12 @@
 
 ```bash
 ./gradlew :modules:create:createCompatTest
+./gradlew :modules:create:test --tests 'cn.kycraft.lattice.create.compat.simrail.*'
 ```
 
-独立 JVM 检查缺 Create 的 Mixin 跳过、曲线 API 选择及自动事件订阅的方法类型隔离，不启动完整 FML 测试环境；`renderingReleaseCheck` 已包含该任务。它不能替代游戏启动或世界内行为验收。当前 macOS ARM64 已分别在无 Create/无 Iris 及有 Create/无 Iris 实例中验证到纹理加载后持续运行；其他组合与平台仍单独记录。
+`createCompatTest` 在独立 JVM 中检查缺少 Create 时的 Mixin 跳过、曲线 API 选择和自动事件订阅的方法类型隔离。`renderingReleaseCheck` 已包含该任务。第二条命令在装有 Simurail 的 NeoForge 环境中验证延迟注册、转向架菜单、轨道和属性覆盖。
+
+PR 构建和 nightly 发布都要求同一个发行 JAR 在 `none`、`create` 和 `create-iris` 三组中启动到标题画面。后两组检查 Create 适配已启用且未安装 Simurail，并调用菜单注册和 JSON 解码入口。独立兼容性矩阵还会运行仅安装 Iris 的组合。
 
 ## JVM 与发布检查
 

@@ -13,7 +13,9 @@ repositories {
 }
 configurations { probeMods }
 dependencies {
-    probeMods files(providers.gradleProperty('libraryJar').get())
+    def library = files(providers.gradleProperty('libraryJar').get())
+    compileOnly library
+    probeMods library
     if (compat.contains('create')) {
         probeMods('com.simibubi.create:create-1.21.1:6.0.10-280:slim') { transitive = false }
         probeMods 'net.createmod.ponder:ponder-neoforge:1.0.82+mc1.21.1'
