@@ -14,6 +14,20 @@ import java.util.Objects;
 public final class SharedFields {
     private CompoundTag values = new CompoundTag();
     private long revision;
+    private final int textLimit;
+
+    /** Use the standard 2048 UTF-16 unit limit for text fields. */
+    public SharedFields() { this(2048); }
+
+    /**
+     * Set the per-field text limit for this application. List elements keep their own 2048-unit limit.
+     * @param textLimit maximum UTF-16 units in a scalar string, from 1 through 4096
+     * @throws IllegalArgumentException if the limit is outside that range
+     */
+    public SharedFields(int textLimit) {
+        if (textLimit < 1 || textLimit > 4096) throw new IllegalArgumentException("Invalid field length");
+        this.textLimit = textLimit;
+    }
 
     /** Current application-wide revision, advanced by each effective batch of changes. */
     public long revision() { return revision; }
@@ -31,13 +45,15 @@ public final class SharedFields {
 
     /**
      * Merge a bounded patch atomically. Returns false on malformed fields or size overflow.
-     * Keys are limited to 80 characters, strings to 2048, the entire set to 128 KiB of accounted NBT.
+     * Keys are limited to 80 UTF-16 units, text fields to the configured limit and list entries to 2048.
+     * A snapshot holds at most 256 fields and 128 KiB of accounted NBT. The transport owns
+     * the key {@code LatticeFrame}.
      */
     public boolean apply(CompoundTag patch) {
         if (patch.size() > 256 || patch.sizeInBytes() > 131072) return false;
         for (String key : patch.getAllKeys()) {
             var value = patch.get(key);
-            if (key.isEmpty() || key.length() > 80) return false;
+            if (key.isEmpty() || key.length() > 80 || SharedFrames.ID.equals(key)) return false;
             if (value instanceof NumericTag number) {
                 if (!Double.isFinite(number.getAsDouble())) return false;
             } else if (value instanceof net.minecraft.nbt.IntArrayTag) {
@@ -47,7 +63,7 @@ public final class SharedFields {
                 if (!strings.isEmpty() && strings.getElementType() != net.minecraft.nbt.Tag.TAG_STRING) return false;
                 for (int i = 0; i < strings.size(); i++)
                     if (strings.getString(i).length() > 2048) return false;
-            } else if (!(value instanceof StringTag string) || string.getAsString().length() > 2048) return false;
+            } else if (!(value instanceof StringTag string) || string.getAsString().length() > textLimit) return false;
         }
         var next = values.copy().merge(patch);
         if (next.size() > 256 || next.sizeInBytes() > 131072) return false;

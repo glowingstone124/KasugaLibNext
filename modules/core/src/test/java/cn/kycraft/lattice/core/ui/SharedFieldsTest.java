@@ -25,6 +25,23 @@ class SharedFieldsTest {
         assertTrue(new SharedFields().snapshot().isEmpty());
     }
 
+    @Test void completeMemoFitsAndAnInvalidUpdateCannotPoisonTheNextSnapshot() {
+        var fields = new SharedFields(4096);
+        var memo = new CompoundTag();
+        memo.putString("body", "记".repeat(3000));
+        assertFalse(new SharedFields().apply(memo));
+        assertTrue(fields.apply(memo));
+        var invalid = new CompoundTag();
+        invalid.putString("body", "字".repeat(4097));
+        assertFalse(fields.apply(invalid));
+        invalid.putString("body", "new");
+        invalid.putInt("LatticeFrame", 1);
+        assertFalse(fields.apply(invalid));
+        assertEquals(memo, fields.snapshot());
+        assertEquals(1, fields.revision());
+        assertDoesNotThrow(() -> { SharedFrames.encode(fields.snapshot()); });
+    }
+
     @Test void compactTablesAreIsolatedAndUseTheSameBudgetAsOtherFields() {
         var fields = new SharedFields();
         var patch = new CompoundTag();

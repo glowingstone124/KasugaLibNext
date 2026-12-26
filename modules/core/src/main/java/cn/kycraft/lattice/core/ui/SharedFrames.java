@@ -21,7 +21,7 @@ public final class SharedFrames {
     private static final int MAX_BYTES = 16 << 20;
     private static final long MAX_NBT = 64L << 20;
     private static final long TIMEOUT = 15_000_000_000L;
-    private static final String ID = "LatticeFrame";
+    static final String ID = "LatticeFrame";
 
     private SharedFrames() {}
 
