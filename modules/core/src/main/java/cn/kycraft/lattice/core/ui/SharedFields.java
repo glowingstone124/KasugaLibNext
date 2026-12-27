@@ -12,6 +12,7 @@ import java.util.Objects;
  * A patch only modifies its named fields. Concurrent changes to unrelated controls compose.
  */
 public final class SharedFields {
+    private static final long MAX_NBT = 128L << 10;
     private CompoundTag values = new CompoundTag();
     private long revision;
     private final int textLimit;
@@ -50,7 +51,7 @@ public final class SharedFields {
      * the key {@code LatticeFrame}.
      */
     public boolean apply(CompoundTag patch) {
-        if (patch.size() > 256 || patch.sizeInBytes() > 131072) return false;
+        if (patch.size() > 256) return false;
         for (String key : patch.getAllKeys()) {
             var value = patch.get(key);
             if (key.isEmpty() || key.length() > 80 || SharedFrames.ID.equals(key)) return false;
@@ -65,8 +66,16 @@ public final class SharedFields {
                     if (strings.getString(i).length() > 2048) return false;
             } else if (!(value instanceof StringTag string) || string.getAsString().length() > textLimit) return false;
         }
-        var next = values.copy().merge(patch);
-        if (next.size() > 256 || next.sizeInBytes() > 131072) return false;
+        CompoundTag next;
+        try {
+            // Bound the input before copying it, then account the complete late-join snapshot.
+            SharedFrames.accountedSize(patch, MAX_NBT);
+            next = values.copy().merge(patch);
+            if (next.size() > 256) return false;
+            SharedFrames.accountedSize(next, MAX_NBT);
+        } catch (IllegalArgumentException tooLarge) {
+            return false;
+        }
         if (!next.equals(values)) {
             values = next;
             revision++;

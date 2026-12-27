@@ -138,3 +138,5 @@ and check recovery. Both options are confined to the development fixture.
 Keep shared `TextField` values within 2,048 UTF-16 code units on both sides, including initial values and updates inside `update`. A longer value fails snapshot validation and closes the affected application. Use a custom view with `SharedFields` and its explicit per-field limit for longer notes. A failed application callback returns an error acknowledgement and releases the matching text edit. The next update shows the authoritative value.
 
 Pass only application children to `reorder`. LDLib keeps its internal children in their existing slots. Each NBT key and string must fit 65,535 modified UTF-8 bytes. Snapshots are limited to 64 MiB of accounted NBT and 16 MiB compressed.
+
+A full resync clears focus in the requesting view. The server releases that view's text edit before sending the snapshot. Other viewers keep their edits. For custom controls using `SharedFields`, the 128 KiB accounted NBT limit applies to the entire merged snapshot. If an update exceeds it, `apply` returns false and the previous values and revision remain available.

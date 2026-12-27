@@ -212,6 +212,9 @@ public final class SharedModularUI extends ModularUI implements AutoCloseable {
         // previous viewers must terminate its pending attachment.
         boolean delivered = false;
         try {
+            // Applying a full tree clears this mirror's focus without sending BLUR.
+            // Publish the release to existing viewers before preparing the replacement tree.
+            leases.entrySet().removeIf(entry -> entry.getValue().view == view);
             dirty = true;
             flush(view.actor());
             if (closed) return;

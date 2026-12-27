@@ -75,4 +75,18 @@ class SharedFieldsTest {
         assertEquals(1, fields.revision());
         assertFalse(fields.snapshot().getList("selected", 8).isEmpty());
     }
+
+    @Test void multibytePatchesMustFitTogetherInTheReceiverBudget() {
+        var fields = new SharedFields();
+        var first = new CompoundTag();
+        var second = new CompoundTag();
+        for (int i = 0; i < 24; i++)
+            (i < 12 ? first : second).putString("name" + i, "车".repeat(2000));
+        assertTrue(fields.apply(first));
+        assertTrue(new SharedFields().apply(second));
+        assertFalse(fields.apply(second));
+        assertEquals(1, fields.revision());
+        assertEquals(first, fields.snapshot());
+        assertTrue(SharedFrames.accountedSize(fields.snapshot(), 131072) <= 131072);
+    }
 }
