@@ -232,7 +232,7 @@ final class SharedMirror {
                 }
             }
             if (!children.isEmpty()) {
-                (node instanceof ScrollerView scroll ? scroll.viewContainer : node).reorderChildren(children);
+                SharedTree.reorder(node, children);
             }
         }
         int nextModal = body.getInt("modal");

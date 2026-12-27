@@ -3,10 +3,16 @@ package cn.kycraft.lattice.core.ui;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtAccounterException;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 
 import java.io.*;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.zip.GZIPOutputStream;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -32,13 +38,14 @@ public final class SharedFrames {
      */
     public static Frame encode(CompoundTag data) {
         if (data.contains(ID)) throw new IllegalArgumentException("Reserved frame key");
-        int size = data.sizeInBytes();
-        if (size < 0 || size > MAX_NBT) throw new IllegalArgumentException("Shared screen exceeds NBT limit");
-        if (size <= PART / 2) return send -> send.accept(data);
+        if (accountedSize(data, MAX_NBT) <= PART / 2) return send -> send.accept(data);
         byte[] bytes;
         try {
             var output = new ByteArrayOutputStream();
-            NbtIo.writeCompressed(data, output);
+            // writeCompressed silently substitutes empty strings for malformed writeUTF input.
+            try (var stream = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(output)))) {
+                NbtIo.writeUnnamedTag(data, stream);
+            }
             bytes = output.toByteArray();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -57,6 +64,51 @@ public final class SharedFrames {
         };
     }
 
+    // Match the NeoForge 1.21.1 read path before allocating compressed storage or emitting a part.
+    // Tag.sizeInBytes() estimates the heap footprint and uses UTF-16 for both names and values.
+    static long accountedSize(CompoundTag data, long limit) {
+        var budget = NbtAccounter.create(limit);
+        try {
+            budget.accountBytes(1 + 2 + 4); // unnamed root type, empty UTF name, allocation
+            account(data, budget);
+            return budget.getUsage();
+        } catch (NbtAccounterException e) {
+            throw new IllegalArgumentException("Shared screen exceeds NBT limit", e);
+        }
+    }
+
+    private static void account(Tag tag, NbtAccounter budget) {
+        if (tag instanceof CompoundTag compound) {
+            budget.pushDepth();
+            budget.accountBytes(48 + 2); // compound and end tag
+            for (String key : compound.getAllKeys()) {
+                budget.accountBytes(2 + 4 + 36); // named type, allocation, map entry
+                accountUtf(key, budget);
+                account(compound.get(key), budget);
+            }
+            budget.popDepth();
+        } else if (tag instanceof ListTag list) {
+            budget.pushDepth();
+            budget.accountBytes(37L + 4L * list.size());
+            for (Tag child : list) account(child, budget);
+            budget.popDepth();
+        } else if (tag instanceof StringTag string) {
+            budget.accountBytes(36);
+            accountUtf(string.getAsString(), budget);
+        } else {
+            int bytes = tag.sizeInBytes();
+            if (bytes < 0) throw new IllegalArgumentException("Invalid NBT size");
+            budget.accountBytes(bytes);
+        }
+    }
+
+    private static void accountUtf(String text, NbtAccounter budget) {
+        long before = budget.getUsage();
+        budget.readUTF(text);
+        if (budget.getUsage() - before - 2 > 65535)
+            throw new IllegalArgumentException("NBT key or string exceeds 65535 modified UTF-8 bytes");
+    }
+
     /** A prepared frame. The network layer supplies routing information outside each part. */
     @FunctionalInterface
     public interface Frame {
@@ -71,7 +123,8 @@ public final class SharedFrames {
         private UUID transfer, rejected;
         private int length;
         private long start;
-        private ByteArrayOutputStream buffer;
+        private ArrayList<InputStream> buffer;
+        private int received;
 
         /** Accept server snapshots up to 16 MiB compressed and 64 MiB of accounted NBT. */
         public Receiver() { this(MAX_BYTES, MAX_NBT); }
@@ -107,7 +160,8 @@ public final class SharedFrames {
             try {
                 if (expire()) throw new IOException("Frame timed out");
                 if (!part.contains(ID)) {
-                    if (buffer != null || part.sizeInBytes() > decodedLimit) throw new IOException("Interrupted frame");
+                    if (buffer != null) throw new IOException("Interrupted frame");
+                    accountedSize(part, decodedLimit);
                     return part;
                 }
                 if (!part.hasUUID(ID) || !part.contains("Offset", Tag.TAG_INT)
@@ -125,15 +179,18 @@ public final class SharedFrames {
                     start = System.nanoTime();
                     transfer = id;
                     length = total;
-                    buffer = new ByteArrayOutputStream(chunk.length);
+                    buffer = new ArrayList<>();
+                    received = 0;
                 }
-                if (!id.equals(transfer) || length != total || offset != buffer.size())
+                if (!id.equals(transfer) || length != total || offset != received)
                     throw new IOException("Frame out of order");
-                buffer.writeBytes(chunk);
-                if (buffer.size() < total) return null;
-                var input = new ByteArrayInputStream(buffer.toByteArray());
-                reset();
-                return NbtIo.readCompressed(input, NbtAccounter.create(decodedLimit));
+                buffer.add(new ByteArrayInputStream(chunk.clone()));
+                received += chunk.length;
+                if (received < total) return null;
+                try (var input = new SequenceInputStream(Collections.enumeration(buffer))) {
+                    reset();
+                    return NbtIo.readCompressed(input, NbtAccounter.create(decodedLimit));
+                }
             } catch (IOException | RuntimeException failure) {
                 rejected = part.hasUUID(ID) ? part.getUUID(ID) : transfer;
                 reset();

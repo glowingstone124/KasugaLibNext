@@ -20,6 +20,19 @@ final class SharedTree {
         return host.getChildren().stream().filter(child -> !child.isInternalUI()).toList();
     }
 
+    static void reorder(UIElement node, List<UIElement> order) {
+        var host = node instanceof ScrollerView scroll ? scroll.viewContainer : node;
+        var all = new java.util.ArrayList<>(host.getChildren());
+        var next = order.iterator();
+        for (int index = 0; index < all.size(); index++) {
+            if (all.get(index).isInternalUI()) continue;
+            if (!next.hasNext()) throw new IllegalArgumentException("Missing application child");
+            all.set(index, next.next());
+        }
+        if (next.hasNext()) throw new IllegalArgumentException("Unexpected application child");
+        host.reorderChildren(all);
+    }
+
     static String kind(UIElement node) {
         var type = node.getClass();
         if (type == UIElement.class) return "panel";
@@ -61,7 +74,11 @@ final class SharedTree {
             tag.put("options", candidates);
             if (selector.getValue() != null) tag.putString("value", (String) selector.getValue());
         } else if (node instanceof TextField field) {
-            tag.putString("value", field.getValue());
+            String text = field.getValue();
+            if (text.length() > SharedWire.MAX_TEXT)
+                throw new IllegalArgumentException("Shared TextField '" + field.getId()
+                        + "' exceeds " + SharedWire.MAX_TEXT + " UTF-16 code units");
+            tag.putString("value", text);
         }
         return tag;
     }

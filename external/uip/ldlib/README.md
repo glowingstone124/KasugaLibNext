@@ -132,3 +132,9 @@ Both classes and the demo stylesheet belong to `contentTesting`.
 Use `-Dlattice.sharedLarge=true` on the test server to include incompressible
 test labels. Set `-Dlattice.dropPart=true` on a test client to drop one part
 and check recovery. Both options are confined to the development fixture.
+
+### Input and snapshot limits
+
+Keep shared `TextField` values within 2,048 UTF-16 code units on both sides, including initial values and updates inside `update`. A longer value fails snapshot validation and closes the affected application. Use a custom view with `SharedFields` and its explicit per-field limit for longer notes. A failed application callback returns an error acknowledgement and releases the matching text edit. The next update shows the authoritative value.
+
+Pass only application children to `reorder`. LDLib keeps its internal children in their existing slots. Each NBT key and string must fit 65,535 modified UTF-8 bytes. Snapshots are limited to 64 MiB of accounted NBT and 16 MiB compressed.

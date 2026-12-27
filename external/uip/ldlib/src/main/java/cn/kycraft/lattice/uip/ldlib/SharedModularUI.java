@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 /**
  * One application-owned LDLib tree. Construct, mutate and close it on the logical server thread.
  * Each attachment receives its own menu. All viewers share the same state revision. The device owns ticking and lifetime.
+ * Limit server-set TextField values to 2048 UTF-16 code units, matching the edit codec.
  * Use style classes for layout and {@link #update} for mutations outside an input callback.
  */
 public final class SharedModularUI extends ModularUI implements AutoCloseable {
@@ -122,9 +123,9 @@ public final class SharedModularUI extends ModularUI implements AutoCloseable {
         if (ids.containsKey(node)) dirty = true;
     }
 
-    /** Reorder a panel's children or a scroller's content, retaining mounts. Order must be a full permutation. */
+    /** Supply a permutation of the application children. Internal LDLib widgets retain their slots. */
     public void reorder(UIElement panel, List<UIElement> order) {
-        update(() -> (panel instanceof ScrollerView scroll ? scroll.viewContainer : panel).reorderChildren(order));
+        update(() -> SharedTree.reorder(panel, order));
     }
 
     /** Each LDLib mount gets a fresh identity, even when the same object is reinserted. */
@@ -207,17 +208,22 @@ public final class SharedModularUI extends ModularUI implements AutoCloseable {
     }
 
     void snapshot(SharedMenu view) {
-        dirty = true;
-        flush(view.actor());
-        if (closed) {
-            view.actor().closeContainer();
-            return;
+        // A newcomer is not yet a patch recipient. Even a failure while flushing the
+        // previous viewers must terminate its pending attachment.
+        boolean delivered = false;
+        try {
+            dirty = true;
+            flush(view.actor());
+            if (closed) return;
+            var frame = SharedFrames.encode(tree.snapshot());
+            viewers.add(view);
+            frame.send(view::send);
+            for (var other : viewers) if (other != view && other.pointer != 0) view.send(pointer(other));
+            view.ready = true;
+            delivered = true;
+        } finally {
+            if (!delivered && view.actor().containerMenu == view) view.actor().closeContainer();
         }
-        viewers.add(view);
-        view.ready = true;
-        var snapshot = tree.snapshot();
-        SharedFrames.encode(snapshot).send(view::send);
-        for (var other : viewers) if (other != view && other.pointer != 0) view.send(pointer(other));
     }
 
     void accept(SharedMenu view, SharedWire.Input input) {
@@ -239,10 +245,22 @@ public final class SharedModularUI extends ModularUI implements AutoCloseable {
         }
         if (!view.attachment.consume(input.view(), input.request())) return;
         String status;
-        if (!control.test(player)) status = "denied";
-        else if (node == null || !tree.contains(input.node())) status = "expired";
-        else if (!allowed(node)) status = "blocked";
-        else status = dispatch(view, input, node, tick);
+        try {
+            if (!control.test(player)) status = "denied";
+            else if (node == null || !tree.contains(input.node())) status = "expired";
+            else if (!allowed(node)) status = "blocked";
+            else status = dispatch(view, input, node, tick);
+        } catch (RuntimeException failure) {
+            com.mojang.logging.LogUtils.getLogger().error("Shared UI callback failed for {} on node {}",
+                    input.op(), input.node(), failure);
+            if (node instanceof TextField field) {
+                var lease = leases.get(field);
+                if (lease != null && lease.view == view && lease.token == input.position())
+                    leases.remove(field);
+            }
+            dirty = true;
+            status = "error";
+        }
         if (input.op() == SharedWire.Op.EDIT && node instanceof TextField && ids.containsKey(node)) {
             if (status.equals("ok")) view.rejectedEdits.remove(input.node());
             else view.rejectedEdits.add(input.node());
@@ -301,7 +319,7 @@ public final class SharedModularUI extends ModularUI implements AutoCloseable {
                         leases.put(field, new Lease(view, lease.token, tick + 160));
                         if (input.op() == SharedWire.Op.EDIT) {
                             var validator = validators.get(field);
-                            if (validator != null && !validator.test(input.value())) {
+                            if (input.value().length() > SharedWire.MAX_TEXT || validator != null && !validator.test(input.value())) {
                                 // The client drops focus on rejection. Release before processing another viewer.
                                 leases.remove(field);
                                 dirty = true;

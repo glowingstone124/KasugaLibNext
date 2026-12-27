@@ -100,7 +100,7 @@ final class SharedMenu extends ModularUIContainerMenu {
                 needsSnapshot = false;
                 owner.snapshot(this);
             } else if (ready) owner.flush(actor());
-        } catch (IllegalArgumentException | java.io.UncheckedIOException failure) {
+        } catch (RuntimeException failure) {
             com.mojang.logging.LogUtils.getLogger().error("Cannot send shared screen", failure);
             actor().sendSystemMessage(net.minecraft.network.chat.Component.literal("Shared screen transfer failed"));
             owner.close();

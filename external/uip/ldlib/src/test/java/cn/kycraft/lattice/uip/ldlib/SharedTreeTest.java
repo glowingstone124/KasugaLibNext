@@ -6,6 +6,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import com.lowdragmc.lowdraglib2.gui.ui.elements.Button;
+import com.lowdragmc.lowdraglib2.gui.ui.elements.Label;
+import com.lowdragmc.lowdraglib2.gui.ui.elements.TextField;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -53,5 +57,28 @@ class SharedTreeTest {
         assertArrayEquals(new int[]{3}, removal.getIntArray("removed"));
         assertFalse(tree.contains(3));
         assertEquals(0, tree.snapshot().getInt("modal"));
+    }
+
+    @Test void internalButtonCaptionKeepsItsSlotWhileApplicationChildrenMove() {
+        var button = new Button().setText("One", false);
+        var a = new Label();
+        var b = new Label();
+        button.addChild(a);
+        button.addChild(b);
+        int slot = button.getChildren().indexOf(button.text);
+        assertTrue(slot >= 0);
+        SharedTree.reorder(button, List.of(b, a));
+        assertEquals(List.of(b, a), SharedTree.children(button));
+        assertSame(button.text, button.getChildren().get(slot));
+        assertThrows(IllegalArgumentException.class, () -> SharedTree.reorder(button, List.of(a)));
+    }
+
+    @Test void serverValuesMatchTheEditCodecLimit() {
+        var field = new TextField();
+        String limit = "车".repeat(SharedWire.MAX_TEXT);
+        field.setValue(limit, false);
+        assertEquals(limit, SharedTree.encode(field, ignored -> 1, null).getString("value"));
+        field.setValue(limit + "次", false);
+        assertThrows(IllegalArgumentException.class, () -> SharedTree.encode(field, ignored -> 1, null));
     }
 }

@@ -79,4 +79,44 @@ class SharedFramesTest {
         assertTrue(first.consume(first.id(), 99));
         assertTrue(first.consume(first.id(), 2));
     }
+
+    @Test void modifiedUtfLimitsApplyToNestedValuesAndKeys() throws IOException {
+        var data = new CompoundTag();
+        var list = new net.minecraft.nbt.ListTag();
+        var inner = new CompoundTag();
+        list.add(inner);
+        data.put("labels", list);
+        var oversized = "车".repeat(22000);
+        inner.putString("text", oversized);
+        assertThrows(IllegalArgumentException.class, () -> SharedFrames.encode(data));
+        inner.remove("text");
+        inner.putInt(oversized, 1);
+        assertThrows(IllegalArgumentException.class, () -> SharedFrames.encode(data));
+        inner.remove(oversized);
+        inner.putString("text", "车".repeat(21845));
+        var receiver = new SharedFrames.Receiver();
+        CompoundTag result = null;
+        for (var part : send(SharedFrames.encode(data))) result = receiver.accept(part);
+        assertEquals(data, result);
+    }
+
+    @Test void senderUsesTheActualReaderBudgetForMultibyteLabels() throws IOException {
+        var data = new CompoundTag();
+        var labels = new net.minecraft.nbt.ListTag();
+        var value = net.minecraft.nbt.StringTag.valueOf("车".repeat(4000));
+        for (int i = 0; i < 5700; i++) labels.add(value);
+        data.put("labels", labels);
+        assertThrows(IllegalArgumentException.class, () -> SharedFrames.encode(data));
+        labels.clear();
+        labels.add(value);
+        data.putString("车次", "A\0😀");
+        data.putIntArray("ids", new int[]{1,2,3});
+        data.put("nested", payload());
+        var bytes = new java.io.ByteArrayOutputStream();
+        net.minecraft.nbt.NbtIo.writeCompressed(data, bytes);
+        var budget = net.minecraft.nbt.NbtAccounter.unlimitedHeap();
+        net.minecraft.nbt.NbtIo.readCompressed(new java.io.ByteArrayInputStream(bytes.toByteArray()), budget);
+        assertEquals(budget.getUsage(), SharedFrames.accountedSize(data, budget.getUsage()));
+        assertThrows(IllegalArgumentException.class, () -> SharedFrames.accountedSize(data, budget.getUsage()-1));
+    }
 }
