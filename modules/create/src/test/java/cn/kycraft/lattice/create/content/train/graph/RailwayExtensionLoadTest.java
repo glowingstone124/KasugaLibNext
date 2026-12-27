@@ -7,11 +7,15 @@ import com.simibubi.create.content.trains.graph.EdgePointType;
 import com.simibubi.create.content.trains.graph.TrackEdge;
 import com.simibubi.create.content.trains.graph.TrackNode;
 import com.simibubi.create.content.trains.graph.TrackNodeLocation;
+import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.IOUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -125,5 +129,84 @@ class RailwayExtensionLoadTest {
         assertThrows(IllegalArgumentException.class, () -> BoundarySegmentRegistry.register(OK,
                 new EdgePointType<>(OK, () -> null), id -> { throw new AssertionError(); }));
         assertNotNull(BoundarySegmentRegistry.createSegmentByFeatureName(OK, UUID.randomUUID()));
+    }
+
+    @Test
+    void registeredDecoderFailuresPreserveRawRecordsAcrossSyncAndSave() throws IOException {
+        var broken = ResourceLocation.parse("present:incompatible");
+        var fail = new java.util.concurrent.atomic.AtomicBoolean(true);
+        BoundarySegmentRegistry.register(broken, new EdgePointType<>(broken, () -> null), id ->
+                new CustomTrackSegment(id) {
+                    @Override public void read(CompoundTag raw) {
+                        assertEquals(42, raw.getInt("revision"));
+                        raw.remove("revision");
+                        if (fail.get()) throw new IllegalArgumentException("unsupported segment");
+                    }
+                });
+        EdgeExtraPayloadRegistry.register(broken, new EdgeExtraPayloadType.Builder<>(Note::new, raw -> {
+            assertEquals(42, raw.getInt("revision"));
+            raw.remove("revision");
+            if (fail.get()) throw new IllegalArgumentException("unsupported payload");
+            return new Note();
+        }).build());
+        var data = new RailwayData();
+        var graph = UUID.randomUUID();
+        var good = UUID.randomUUID();
+        var bad = UUID.randomUUID();
+        data.createExtraData(graph);
+        data.addSegment(OK, good, new CustomTrackSegment(good));
+        data.addSegment(broken, bad, new CustomTrackSegment(bad));
+        var edge = new EdgeExtraData();
+        edge.payload.put(broken, new Note());
+        edge.setPayload(new Note());
+        data.extraData.get(graph).addEdge(new TrackEdgeLocation(new TrackNodeLocation(0,0,0).in(Level.OVERWORLD),
+                new TrackNodeLocation(10,0,0).in(Level.OVERWORLD)), edge);
+        var tag = data.save(new CompoundTag(), null);
+        var rows = tag.getCompound("Data");
+        for (var row : rows.getList("Segments", 10))
+            ((CompoundTag)row).getCompound("Data").putInt("revision", 42);
+        var fields = rows.getList("ExtraData",10).getCompound(0).getCompound("Data")
+                .getList("EdgeExtraData",10).getCompound(0).getCompound("Data");
+        for (var row : fields.getList("Payload", 10))
+            ((CompoundTag)row).getCompound("Data").putInt("revision", 42);
+        SharedConstants.tryDetectVersion();
+        var directory = store(tag, true).getParent().toFile();
+        var factory = new SavedData.Factory<>(RailwayData::create, RailwayData::load);
+        var storage = new DimensionDataStorage(directory, null, null);
+        var restored = storage.computeIfAbsent(factory, RailwayManager.DATA_NAME);
+        restored.requireReadable();
+        assertEquals(Map.of(broken.toString(), 2), restored.loadWarning().orElseThrow().unavailable());
+        assertTrue(restored.hasSegment(OK, good));
+        assertFalse(restored.hasSegment(broken, bad));
+        restored.syncExtraData(java.util.Set.of(graph));
+        storage.save();
+        IOUtilities.waitUntilIOWorkerComplete();
+        assertFalse(restored.isDirty());
+        fail.set(false);
+        var retry = new DimensionDataStorage(directory, null, null)
+                .computeIfAbsent(factory, RailwayManager.DATA_NAME);
+        retry.requireReadable();
+        assertTrue(retry.hasSegment(OK, good));
+        assertTrue(retry.hasSegment(broken, bad));
+        assertTrue(retry.loadWarning().isEmpty());
+        var persisted = retry.save(new CompoundTag(), null);
+        assertEquals(2, persisted.getList("ResourcePalette", 8).size());
+        assertEquals(2, persisted.getCompound("Data").getList("ExtraData", 10).getCompound(0)
+                .getCompound("Data").getList("EdgeExtraData", 10).getCompound(0)
+                .getCompound("Data").getList("Payload", 10).size());
+    }
+
+    @Test
+    void structuralFailureCannotFallBackToAnEmptySave() {
+        var tag = new CompoundTag();
+        var data = new CompoundTag();
+        var graphs = new net.minecraft.nbt.ListTag();
+        graphs.add(new CompoundTag()); // missing graph UUID
+        data.put("ExtraData", graphs);
+        tag.put("Data", data);
+        var result = RailwayData.load(tag, null);
+        assertThrows(IllegalStateException.class, result::requireReadable);
+        result.syncExtraData(java.util.Set.of(UUID.randomUUID()));
+        assertEquals(tag, result.save(new CompoundTag(), null));
     }
 }

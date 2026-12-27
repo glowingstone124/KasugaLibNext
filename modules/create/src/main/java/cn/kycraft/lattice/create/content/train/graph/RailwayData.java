@@ -22,6 +22,16 @@ public class RailwayData extends SavedData {
 
     public RailwayData() {}
 
+    private record SegmentKey(ResourceLocation type, UUID id) {}
+    private final Map<SegmentKey, CompoundTag> unreadable = new LinkedHashMap<>();
+    private CompoundTag original;
+    private RuntimeException loadFailure;
+
+    void requireReadable() {
+        if (loadFailure != null)
+            throw new IllegalStateException("Cannot safely load railway data. Original NBT retained", loadFailure);
+    }
+
     private Optional<RailwayLoadWarning> loadWarning = Optional.empty();
 
     Optional<RailwayLoadWarning> loadWarning() {
@@ -90,6 +100,7 @@ public class RailwayData extends SavedData {
                 segmentListTag.add(segmentTag);
             }
         }
+        unreadable.values().forEach(row -> segmentListTag.add(row.copy()));
         tag.put("Segments", segmentListTag);
 
         return tag;
@@ -101,6 +112,7 @@ public class RailwayData extends SavedData {
         setDirty();
         extraData.clear();
         segmentInstances.clear();
+        unreadable.clear();
         ListTag extraDataTags = compoundTag.getList("ExtraData", Tag.TAG_COMPOUND);
         for(int i=0;i<extraDataTags.size();i++){
             CompoundTag tag = extraDataTags.getCompound(i);
@@ -115,8 +127,15 @@ public class RailwayData extends SavedData {
             ResourceLocation featureName = ResourceLocation.tryParse(segmentTag.getString("FeatureName"));
             if (!loadReport.hasSection(featureName)) continue;
             UUID featureId = segmentTag.getUUID("FeatureId");
-            CustomTrackSegment segment = BoundarySegmentRegistry.createSegmentByFeatureName(featureName, featureId);
-            segment.read(segmentTag.getCompound("Data"));
+            CustomTrackSegment segment;
+            try {
+                segment = BoundarySegmentRegistry.createSegmentByFeatureName(featureName, featureId);
+                segment.read(segmentTag.getCompound("Data").copy());
+            } catch (RuntimeException failure) {
+                loadReport.failed(featureName, failure);
+                unreadable.put(new SegmentKey(featureName, featureId), segmentTag.copy());
+                continue;
+            }
             addSegment(featureName, featureId, segment);
         }
         loadWarning = loadReport.warning();
@@ -124,6 +143,7 @@ public class RailwayData extends SavedData {
 
     /** Retires an older instance if a graph rebuild reuses its section ID. */
     public void addSegment(ResourceLocation featureName, UUID featureId, CustomTrackSegment segment){
+        unreadable.remove(new SegmentKey(featureName, featureId));
         var old = segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
         if (old != null && old != segment) old.onRemoved();
         setDirty();
@@ -131,6 +151,7 @@ public class RailwayData extends SavedData {
 
     public void removeSegment(ResourceLocation featureName, UUID featureId) {
         if (featureName == null || featureId == null) return;
+        if (unreadable.remove(new SegmentKey(featureName, featureId)) != null) setDirty();
         var segments = segmentInstances.get(featureName);
         if (segments == null) return;
         var removed = segments.remove(featureId);
@@ -215,6 +236,7 @@ public class RailwayData extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag compoundTag, HolderLookup.Provider provider) {
+        if (original != null) return original.copy();
         ResourcePalette palette = new ResourcePalette();
         DimensionPalette dimensions = new DimensionPalette();
         compoundTag.put("Data", this.write(dimensions, palette));
@@ -227,11 +249,24 @@ public class RailwayData extends SavedData {
         return new RailwayData();
     }
 
+    /**
+     * Keeps undecodable registered extensions for a later load. If the container itself is
+     * unreadable, retains the original NBT until the railway manager can fail outside
+     * DimensionDataStorage's missing-file fallback.
+     */
     public static RailwayData load(CompoundTag tag, HolderLookup.Provider provider) {
         RailwayData railwayData = new RailwayData();
-        ResourcePalette palette = ResourcePalette.read(tag);
-        DimensionPalette dimensions = DimensionPalette.read(tag);
-        railwayData.read(tag.getCompound("Data"), dimensions, palette);
+        // DimensionDataStorage treats an escaping decode exception as a missing file.
+        // Defer structural errors until the owner can stop startup outside that fallback.
+        try {
+            ResourcePalette palette = ResourcePalette.read(tag);
+            DimensionPalette dimensions = DimensionPalette.read(tag);
+            railwayData.read(tag.getCompound("Data"), dimensions, palette);
+        } catch (RuntimeException failure) {
+            railwayData = new RailwayData();
+            railwayData.original = tag.copy();
+            railwayData.loadFailure = failure;
+        }
         return railwayData;
     }
 

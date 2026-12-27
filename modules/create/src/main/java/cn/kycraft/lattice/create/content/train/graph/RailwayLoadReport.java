@@ -20,6 +20,12 @@ final class RailwayLoadReport {
         return type;
     }
 
+    void failed(ResourceLocation type, RuntimeException reason) {
+        skip(type);
+        com.mojang.logging.LogUtils.getLogger().error(
+                "Cannot decode railway record {}. Preserving its original NBT for recovery", type, reason);
+    }
+
     private void skip(ResourceLocation type) {
         skipped.merge(type == null ? "?" : type.toString(), 1, Integer::sum);
     }

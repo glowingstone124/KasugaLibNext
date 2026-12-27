@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 
-/** Counts of records that need unavailable railway types, in stable type ID order. */
+/** Counts of records with missing types or failed server-side decoders, in stable type ID order. */
 public record RailwayLoadWarning(Map<String, Integer> unavailable) {
     /** Snapshots counts for comparison between the world-open check and the actual load. */
     public RailwayLoadWarning {

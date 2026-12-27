@@ -23,11 +23,11 @@ public class CustomTrackSegmentPropagator{
     @Inject()
     RailwayManager railwayManager;
 
-    private record End(CustomBoundary boundary, boolean side) {}
+    record End(CustomBoundary boundary, boolean side) {}
 
     /**
      * Resolves a connected circuit before publishing any of its sides. An incomplete graph
-     * keeps the starting side dirty for a later tick and withdraws its previous circuit.
+     * withdraws every visited side and edge together and schedules the affected sides for retry.
      */
     public void propagate(TrackGraph graph, CustomBoundary boundary, boolean direction) {
         ResourceLocation feature = BoundarySegmentRegistry.getFeatureName(boundary);
@@ -44,9 +44,11 @@ public class CustomTrackSegmentPropagator{
                     return true;
                 }, edges::add, null, false, updates);
         if (!complete) {
-            data.removeSegment(feature, boundary.getGroupId(direction));
-            boundary.setSegment(direction, null);
-            boundary.markDirty(direction);
+            if (withdrawIncomplete(data, feature, ends, edges)) {
+                for (End end : ends) Create.RAILWAYS.sync.pointAdded(graph, end.boundary);
+                graph.markDirty();
+                updates.send(graph);
+            }
             return;
         }
         UUID id = UUID.randomUUID();
@@ -62,6 +64,25 @@ public class CustomTrackSegmentPropagator{
         for (End end : ends) Create.RAILWAYS.sync.pointAdded(graph, end.boundary);
         graph.markDirty();
         updates.send(graph);
+    }
+
+    static boolean withdrawIncomplete(RailwayData data, ResourceLocation feature,
+                                      Collection<End> ends, Collection<EdgeExtraData> edges) {
+        var retired = new LinkedHashSet<UUID>();
+        for (End end : ends) {
+            retired.add(end.boundary.getGroupId(end.side));
+            end.boundary.setSegment(end.side, null);
+            end.boundary.markDirty(end.side);
+        }
+        for (var edge : edges) {
+            if (edge.hasCustomBoundaryInThisEdge(feature)) continue;
+            retired.add(edge.getBoundaryFeature(feature));
+            edge.setBoundaryFeaturePassive(feature);
+        }
+        retired.remove(null);
+        retired.remove(EdgeExtraData.passiveBoundaryGroup);
+        for (var id : retired) data.removeSegment(feature, id);
+        return !retired.isEmpty();
     }
 
     /** Rechecks all registered boundary types at a node in a single train notification batch. */

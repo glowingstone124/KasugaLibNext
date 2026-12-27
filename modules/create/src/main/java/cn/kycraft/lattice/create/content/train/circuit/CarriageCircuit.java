@@ -484,8 +484,8 @@ final class CarriageCircuit {
         tag.putBoolean("TractionResetRequired", tractionResetRequired);
         if (selected != null) tag.putUUID("SelectedCab", selected);
         ListTag settings = new ListTag();
-        Set<UUID> ids = new HashSet<>(bypassed);
-        devices.values().forEach(d -> ids.add(d.id));
+        Set<UUID> ids = new LinkedHashSet<>(devices.keySet());
+        bypassed.stream().filter(id -> !devices.containsKey(id)).sorted().forEach(ids::add);
         for (UUID id : ids) {
             Device d = devices.get(id);
             CompoundTag t = new CompoundTag();

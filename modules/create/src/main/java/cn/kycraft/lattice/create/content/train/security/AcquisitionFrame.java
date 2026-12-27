@@ -87,9 +87,9 @@ final class AcquisitionFrame {
         passages.clear();
     }
 
-    void reset() {
+    void resetSamples() {
         finish();
-        model = null;
-        modelDirty = false;
+        // A model describes this connected provider, independent of a single speed vote.
+        modelDirty = model != null;
     }
 }

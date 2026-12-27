@@ -80,15 +80,19 @@ public class RailwayManager {
         return railwayData.get();
     }
 
-    /** Binds the server's store and reports losses not already announced during the mod-list check. */
+    /**
+     * Binds the active server's store and reports skipped records on its tick thread.
+     * @throws IllegalStateException outside the active server thread or when the store cannot be safely read
+     */
     public void load(MinecraftServer server) {
         if (server != ServerLifecycleHooks.getCurrentServer() || !isServerThread())
             throw new IllegalStateException("Only the active server thread can load railway data");
         railwayData.onLoad(server);
+        getData().requireReadable();
         var actual = getData().loadWarning();
         if (!actual.equals(announced)) {
             actual.ifPresent(warning -> LOGGER.warn(WORLD_PERSISTENCE,
-                    "Skipped {} railway records for unavailable types (ID=count) {}. Saving will discard them.",
+                    "Skipped {} railway records (ID=count) {}. Failed decodes are retained. Missing extensions are discarded on save.",
                     warning.count(), warning.unavailable()));
         }
         announced = Optional.empty();

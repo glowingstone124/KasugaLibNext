@@ -46,7 +46,9 @@ class TrainDeviceRegTest {
         assertThrows(IllegalArgumentException.class, () -> TrainDeviceReg.bind(device).register());
         UUID id = UUID.randomUUID();
         var instance = binding.create(id, new CompoundTag());
-        var mount = new TrainDeviceReg.Mount(id, null, null);
+        var mount = new TrainDeviceReg.Mount(id, null,
+                new cn.kycraft.lattice.create.content.train.device.TrainDeviceLocation(
+                        UUID.randomUUID(), 0, UUID.randomUUID(), net.minecraft.core.BlockPos.ZERO));
         var old = instance.mount(mount);
         instance.inputs(5);
         instance.monitors(5);
@@ -84,9 +86,9 @@ class TrainDeviceRegTest {
         AutoCloseable shared = () -> events.add("shared");
         var reject = new java.util.concurrent.atomic.AtomicBoolean();
         var device = TrainDeviceReg.bind(definition())
-                .connect((at, runtime) -> shared)
-                .connect((at, runtime) -> () -> events.add("separate"))
-                .connect((at, runtime) -> {
+                .connectShared((at, runtime) -> shared)
+                .connectShared((at, runtime) -> () -> events.add("separate"))
+                .connectShared((at, runtime) -> {
                     if (reject.get()) throw new IllegalStateException("test");
                     return () -> events.add("last");
                 }).create(id, new CompoundTag());

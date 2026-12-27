@@ -320,4 +320,53 @@ class TrainSecuritySystemTest {
         s.sample(2);
         assertEquals(List.of("false"), events);
     }
+
+    @Test
+    void standbyReplaysItsOwnPreselectionModelOnTakeoverAndRecovery() {
+        var s = new TrainSecuritySystem(null);
+        var at = location(UUID.randomUUID());
+        var a = sensor(s, at, "group");
+        var b = sensor(s, at, "group");
+        var host = s.register(at, UUID.randomUUID(), TrainSecuritySystem.Capability.endpoint("host"));
+        var models = new ArrayList<TrainInputEvents.Model>();
+        host.subscribe(TrainInputEvents.MODEL, e -> models.add(e.payload()));
+        var first = new TrainInputEvents.Model(cn.kycraft.lattice.create.content.train.drive.TrainGradeModel.create());
+        var second = new TrainInputEvents.Model(cn.kycraft.lattice.create.content.train.drive.TrainGradeModel.lattice());
+        a.emit(TrainInputEvents.MODEL, first, 0);
+        b.emit(TrainInputEvents.MODEL, second, 0);
+        s.sample(0);
+        assertTrue(models.isEmpty());
+        s.selectProvider(at, a.deviceId());
+        a.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(3), 1);
+        b.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(3), 1);
+        s.sample(1);
+        assertEquals(List.of(first), models);
+        b.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(3), 2);
+        s.sample(2);
+        s.sample(3);
+        b.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(4), 4);
+        s.sample(4);
+        assertEquals(List.of(first, second, second), models);
+    }
+
+    @Test
+    void missingSpeedPreservesModelAndIndependentEvents() {
+        var s = new TrainSecuritySystem(null);
+        var at = location(UUID.randomUUID());
+        var source = provider(s, at, UUID.randomUUID());
+        var host = s.register(at, UUID.randomUUID(), TrainSecuritySystem.Capability.endpoint("host"));
+        var events = new ArrayList<String>();
+        host.subscribe(TrainInputEvents.MODEL, e -> events.add("model"));
+        host.subscribe(TrainInputEvents.SIGNAL_TEST, e -> events.add("test"));
+        host.subscribe(TrainInputEvents.VALIDITY, e -> events.add("valid=" + e.payload().valid()));
+        s.selectProvider(at, source.deviceId());
+        source.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(2), 1);
+        s.sample(1);
+        events.clear();
+        source.emit(TrainInputEvents.MODEL, new TrainInputEvents.Model(
+                cn.kycraft.lattice.create.content.train.drive.TrainGradeModel.create()), 2);
+        source.emit(TrainInputEvents.SIGNAL_TEST, new TrainInputEvents.Signal(UUID.randomUUID(), true, true), 2);
+        s.sample(2);
+        assertEquals(List.of("model", "test", "valid=false"), events);
+    }
 }

@@ -326,6 +326,12 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
                             || type.equals(TrainInputEvents.JOINT)
                             || type.equals(TrainInputEvents.JOINT_LEVEL);
             if (acquisition) {
+                // Providers may publish a model just once, even before group selection.
+                // Cache it on its own frame without admitting any ineligible speed or pulses.
+                if (type.equals(TrainInputEvents.MODEL) && !group.isEmpty()) {
+                    frame.accept(value, tick);
+                    return;
+                }
                 if (!eligible()) return;
                 // A manually selected, non-redundant model is retained even without a speed pulse.
                 if (group.isEmpty() && type.equals(TrainInputEvents.MODEL)) port.emit(type, value, tick);
@@ -343,7 +349,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         }
 
         private void resetInput() {
-            frame.reset();
+            frame.resetSamples();
             if (capability.provider() == null) return;
             try {
                 capability.provider().resetTransientInput();
@@ -377,11 +383,24 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     }
 
     private void invalidate(Context c, UUID reportedSelection, String reason) {
+        publishInvalidity(c, reportedSelection, reason, true);
+    }
+
+    private void publishInvalidity(Context c, UUID reportedSelection, String reason, boolean disconnect) {
         c.lastSample = Long.MIN_VALUE;
         c.control.invalidate();
         var old = c.devices.get(c.selected);
         if (old != null) {
-            old.port.invalidate();
+            if (disconnect) {
+                old.port.invalidate();
+            } else {
+                // A missing speed vote does not disconnect the provider's unrelated channels.
+                old.port.discardQueued(TrainInputEvents.SPEED);
+                old.port.discardQueued(TrainInputEvents.TRACK_CODES);
+                old.port.discardQueued(TrainInputEvents.JOINT);
+                old.port.discardQueued(TrainInputEvents.JOINT_LEVEL);
+                if (!old.group.isEmpty()) old.port.discardQueued(TrainInputEvents.MODEL);
+            }
             old.resetInput();
         }
         c.control.emit(
@@ -498,7 +517,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
                 if (d.eligible()) candidates.put(d.deviceId(), d.frame);
             UUID winner = AcquisitionFrame.elect(candidates, c.selected, c.minimum, tick);
             if (winner == null) {
-                invalidate(c, c.selected == null ? "未选择采集来源" : "速度信号故障");
+                publishInvalidity(c, c.selected, c.selected == null ? "未选择采集来源" : "速度信号故障", false);
             } else {
                 boolean switched = !winner.equals(c.selected);
                 if (switched) {

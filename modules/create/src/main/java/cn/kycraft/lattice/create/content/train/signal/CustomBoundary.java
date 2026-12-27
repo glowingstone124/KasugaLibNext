@@ -20,7 +20,11 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
     Map<Boolean, Boolean> dirty = new HashMap<>();
 
     protected CustomBoundary(){
-        this.propagator = Lattice.getBean(CustomTrackSegmentPropagator.class);
+        this(Lattice.getBean(CustomTrackSegmentPropagator.class));
+    }
+
+    CustomBoundary(CustomTrackSegmentPropagator propagator) {
+        this.propagator = propagator;
         dirty.put(false,true);
         dirty.put(true,true);
     }
@@ -59,6 +63,12 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
         }
     }
 
+    /**
+     * Runs after this boundary's own propagation attempt publishes a complete side.
+     * Incomplete walks keep the side dirty and retry on later graph ticks without calling this hook.
+     *
+     * @param direction side whose group has just been assigned
+     */
     protected void onPropagateFinished(boolean direction) {}
 
     public boolean shouldUpdate(boolean direction) {

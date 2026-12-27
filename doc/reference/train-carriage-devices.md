@@ -28,3 +28,10 @@ TrainDeviceReg.bind(transceiver)
 - 在本车的 `scan` 中建立连接，在 `updateInputs` 中发布输入，在 `updateMonitors` 中计算保护。扫描结果可由同车系统共享。不要用运行顺序决定设备之间的绑定。
 - 换序后在 `rerouted` 中更新地址。移交或卸载会先调用 `suspended` 释放旧连接。此时方块可能已经不可写。实际拆回方块由 `notifyDisassemble` 处理。
 - `cds.circuit().resolution()` 是本车的执行结果。整列入口保留给既有调用者和共享执行机构。逐车施力时使用各车的结果，不能把整列摘要分别施加到每一根车轴。
+
+## 共享显示版本的接口迁移
+
+* `TrainDistanceIntegrator.getAndResetDistance(observer)` 首次读取或重置后首次读取返回 0。以后每次读取返回当前累计距离减去该观察者上次读取值，仅推进该观察者的基准。旧实现按相反顺序相减，读取后基准不变。曾手动取反的调用方应去掉取反。需要重复查看同一段累计距离时，用 `getDistance(observer)`。
+* `CustomBoundary.onPropagateFinished(side)` 在本端发起的传播成功发布区段后调用。遇到不完整的图，已访问的端点和边会撤回旧区段，端点保持待更新。重试期间不会触发完成回调。依赖每次尝试的逻辑应放到自己的更新周期。
+* `TrainDeviceReg.connect` 在重新挂载前关闭原绑定。仅当同一路由的注册可以安全重叠，且旧句柄可以独立释放或返回完全相同的句柄时，使用 `connectShared`。绑定到运行对象整体的 `runtime::detach` 应使用普通 `connect`。
+* 铁路扩展读取发生异常时，服务端按类型记录错误，被拒绝的区段或边载荷保留原 NBT。修复解码器后再加载存档即可重试。缺少已注册类型的存档仍按世界加载提示处理。

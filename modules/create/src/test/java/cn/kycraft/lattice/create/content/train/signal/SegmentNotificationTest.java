@@ -112,4 +112,30 @@ class SegmentNotificationTest {
             BoundarySegmentRegistry.FEATURE_LOCATION.remove(type);
         }
     }
+
+    @Test
+    void midWalkFailureWithdrawsTheVisitedMembersAndRetriesBothEnds() {
+        var data = new RailwayData();
+        var propagator = new CustomTrackSegmentPropagator();
+        var a = new CustomBoundary(propagator) {};
+        var b = new CustomBoundary(propagator) {};
+        var edge = new cn.kycraft.lattice.create.content.train.graph.EdgeExtraData();
+        var first = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        data.addSegment(FEATURE, first, new CustomTrackSegment(first));
+        data.addSegment(FEATURE, other, new CustomTrackSegment(other));
+        a.setSegmentAndUpdate(true, first);
+        b.setSegmentAndUpdate(false, first);
+        edge.setBoundaryFeature(FEATURE, other);
+        var ends = List.of(new CustomTrackSegmentPropagator.End(a,true),
+                new CustomTrackSegmentPropagator.End(b,false));
+        assertTrue(CustomTrackSegmentPropagator.withdrawIncomplete(data, FEATURE, ends, List.of(edge)));
+        assertTrue(data.getSegments(FEATURE).isEmpty());
+        assertNull(a.getGroupId(true));
+        assertNull(b.getGroupId(false));
+        assertTrue(a.shouldUpdate(true) && b.shouldUpdate(false));
+        assertEquals(cn.kycraft.lattice.create.content.train.graph.EdgeExtraData.passiveBoundaryGroup,
+                edge.getBoundaryFeature(FEATURE));
+        assertFalse(CustomTrackSegmentPropagator.withdrawIncomplete(data, FEATURE, ends, List.of(edge)));
+    }
 }

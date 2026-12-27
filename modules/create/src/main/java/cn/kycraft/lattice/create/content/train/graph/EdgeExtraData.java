@@ -24,6 +24,9 @@ public class EdgeExtraData {
     public static final UUID passiveBoundaryGroup = UUID.fromString("00000000-0000-0000-0000-000000000000");
     HashMap<ResourceLocation, UUID> customBoundaryGroups = new HashMap<>();
     HashMap<ResourceLocation, EdgeExtraPayload> payload = new HashMap<>();
+    // Allocate recovery storage only on edges with an unreadable registered extension.
+    private Map<ResourceLocation, CompoundTag> unreadable = Map.of();
+
     /**
      * Encodes per-feature group IDs and payloads into distinct lists, preserving explicit null boundaries.
      *
@@ -51,6 +54,11 @@ public class EdgeExtraData {
             entryTag.put("Data", entry.getValue().write());
             payloadTag.add(entryTag);
         }
+        unreadable.forEach((id, saved) -> {
+            var row = saved.copy();
+            row.putInt("Id", resourcePalette.encode(id));
+            payloadTag.add(row);
+        });
         tag.put("Payload", payloadTag);
         return tag;
     }
@@ -63,6 +71,7 @@ public class EdgeExtraData {
     void read(CompoundTag data, ResourcePalette resourcePalette, RailwayLoadReport report) {
         customBoundaryGroups.clear();
         payload.clear();
+        unreadable = Map.of();
         ListTag tag = data.getList("BoundaryGroups", Tag.TAG_COMPOUND);
         for(int i=0;i<tag.size();i++){
             CompoundTag entryTag = tag.getCompound(i);
@@ -81,7 +90,14 @@ public class EdgeExtraData {
             var id = resourcePalette.decode(entryTag.getInt("Id"));
             EdgeExtraPayloadType<?> type = report.payloadType(id);
             if (type == null) continue;
-            payload.put(id, type.read(entryTag.getCompound("Data")));
+            try {
+                var value = type.read(entryTag.getCompound("Data").copy());
+                payload.put(id, Objects.requireNonNull(value, "Null railway payload"));
+            } catch (RuntimeException failure) {
+                report.failed(id, failure);
+                if (unreadable.isEmpty()) unreadable = new HashMap<>();
+                unreadable.put(id, entryTag.copy());
+            }
         }
     }
 
@@ -153,16 +169,19 @@ public class EdgeExtraData {
      * @param payload payload instance to retain for this edge
      */
     public void setPayload(EdgeExtraPayload payload) {
-        this.payload.put(EdgeExtraPayloadRegistry.getId(payload.getType()), payload);
+        var id = EdgeExtraPayloadRegistry.getId(payload.getType());
+        if (unreadable.containsKey(id)) unreadable.remove(id);
+        this.payload.put(id, payload);
     }
 
     /**
      * Returns a cached payload or creates one with the registered type's factory on first access.
      *
      * @param featureName payload type identifier
-     * @return the cached or newly created payload, or null when no type or value is available
+     * @return the cached or newly created payload, or null when the type is absent or its saved data failed to decode
      */
     public EdgeExtraPayload getPayload(ResourceLocation featureName) {
+        if (unreadable.containsKey(featureName)) return null;
         return payload.computeIfAbsent(featureName, (x)->{
             EdgeExtraPayloadType<?> type = EdgeExtraPayloadRegistry.get(featureName);
             if(type == null)
