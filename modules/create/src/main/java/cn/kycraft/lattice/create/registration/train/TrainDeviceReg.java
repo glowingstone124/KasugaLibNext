@@ -86,6 +86,8 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
          *
          * @param location route at which to mount the device
          * @return the new aggregate connection
+         * @throws IllegalStateException if an old handle fails to close. If the replacement was
+         *         already acquired, all its handles are released before the failure is reported.
          */
         public Connection mount(Mount location) {
             var old = current;
@@ -94,17 +96,30 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
                     || !mountedAt.id().equals(location.id())
                     || !mountedAt.location().sameRouting(location.location()))) {
                 current = null;
+                mountedAt = null;
                 old.close();
                 old = null;
             }
             if (old != null) old.closeExclusive();
             var next = attach(location, runtime, old);
-            mountedAt = location;
-            current = next;
             if (old != null) {
                 old.relinquishShared(next);
-                old.close();
+                current = null;
+                mountedAt = null;
+                try {
+                    old.close();
+                } catch (RuntimeException failure) {
+                    // No caller owns next yet, including any handles just transferred to it.
+                    try {
+                        next.close();
+                    } catch (RuntimeException cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
+                    throw failure;
+                }
             }
+            mountedAt = location;
+            current = next;
             return next;
         }
 

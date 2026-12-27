@@ -5,6 +5,7 @@ import cn.kycraft.lattice.create.content.train.device.CarriageDeviceManager;
 import net.minecraft.nbt.CompoundTag;
 
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** State is owned by the physical Carriage and travels with it, never by a global train table. */
@@ -95,6 +96,21 @@ public interface CarriageDeviceState {
          */
         public CompoundTag saved(String key) {
             return saved.getCompound(key).copy();
+        }
+
+        /**
+         * Imports a missing slot when loading an older save. A local entry, even an empty one,
+         * always wins. If the manager already exists, update its live slot before committing
+         * the copy. A failed callback leaves the saved slot untouched.
+         *
+         * @param key physical store slot
+         * @param value validated state to copy
+         * @param restoreLive loader for a manager initialized before the train was read
+         */
+        public void restoreIfMissing(String key, CompoundTag value, Consumer<CarriageDeviceManager> restoreLive) {
+            if (saved.contains(key)) return;
+            if (manager != null) restoreLive.accept(manager);
+            saved.put(key, value.copy());
         }
 
         /**

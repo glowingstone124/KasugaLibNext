@@ -422,4 +422,21 @@ class CarriageDeviceManagerTest {
         assertEquals(2, store.write().getCompound("A").getInt("n"));
         assertTrue(store.errors().isEmpty());
     }
+
+    @Test
+    void localConflictTracksThePhysicalControlGroupWhenTheJumperChanges() {
+        var manager = TrainDeviceManager.getManager(train(2));
+        var line = TestControlLine.install(manager);
+        for (var car : manager.carriages()) master(car, CabCommand.Reverser.FORWARD);
+        long tick = 0;
+        for (boolean connected : new boolean[]{false, true, false}) {
+            line.connected = connected;
+            manager.prepareControl(null, ++tick);
+            assertEquals(connected, manager.circuit().sharedExecutionConflict());
+            for (var car : manager.carriages()) {
+                assertEquals(connected, manager.circuit().controlConflict(car.location(BlockPos.ZERO)));
+                assertEquals(connected, car.circuit().sharedExecutionConflict());
+            }
+        }
+    }
 }

@@ -104,4 +104,32 @@ class TrainDeviceRegTest {
         current.close();
         assertEquals(List.of("separate", "last", "separate", "last", "separate", "shared"), events);
     }
+
+    @Test
+    void failedRetirementClosesTheReplacementIncludingTransferredHandles() {
+        var id = UUID.randomUUID();
+        var mount = new TrainDeviceReg.Mount(id, null,
+                new cn.kycraft.lattice.create.content.train.device.TrainDeviceLocation(
+                        UUID.randomUUID(), 0, UUID.randomUUID(), net.minecraft.core.BlockPos.ZERO));
+        var events = new ArrayList<String>();
+        AutoCloseable shared = () -> events.add("shared");
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var instance = TrainDeviceReg.bind(definition())
+                .connectShared((at, runtime) -> shared)
+                .connectShared((at, runtime) -> {
+                    int key = calls.incrementAndGet();
+                    return () -> {
+                        events.add("close " + key);
+                        if (key <= 2) throw new IllegalStateException("failure " + key);
+                    };
+                }).create(id, new CompoundTag());
+        var previous = instance.mount(mount);
+        var failure = assertThrows(IllegalStateException.class, () -> instance.mount(mount));
+        assertEquals("failure 1", failure.getSuppressed()[0].getMessage());
+        assertEquals("failure 2", failure.getSuppressed()[1].getSuppressed()[0].getMessage());
+        previous.close();
+        assertEquals(List.of("close 1", "close 2", "shared"), events);
+        instance.mount(mount).close();
+        assertEquals(List.of("close 1", "close 2", "shared", "close 3", "shared"), events);
+    }
 }

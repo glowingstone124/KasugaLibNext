@@ -1047,10 +1047,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      * Reports conflicts recorded by the last resolve pass. On a train these mean multiple eligible
      * cabs in a connected control group, not merely cabs on disconnected groups.
      *
-     * @return whether the most recent pass found a local group conflict
+     * @return the physical carriage's own control group conflict, or any group conflict on a train view
      */
     public boolean sharedExecutionConflict() {
-        return conflict;
+        return cds != null ? local.controlConflict : conflict;
     }
 
     /**

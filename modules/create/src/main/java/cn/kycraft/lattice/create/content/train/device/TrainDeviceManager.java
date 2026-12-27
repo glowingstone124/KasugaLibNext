@@ -438,6 +438,8 @@ public class TrainDeviceManager {
      * and filling missing context devices. Unknown entries and entries whose reader throws an
      * exception are kept as copies of their original NBT compounds for the next save. When
      * the system-list key is absent, only the configured context-device set is installed.
+     * Older train-level circuit and acquisition rows fill missing physical slots by carriage
+     * UUID. Unmatched, ambiguous and unreadable rows remain in the train save for recovery.
      * This also resets control adapters and refreshes the consist baseline and slowdown cache.
      *
      * @param tag train tag containing the saved device list
@@ -476,10 +478,13 @@ public class TrainDeviceManager {
 
         ListTag systemList = tag.getList(TAG_SYSTEMS, Tag.TAG_COMPOUND);
         var seen = new HashSet<TrainDeviceSystemType<?>>();
+        var duplicateViews = new HashSet<TrainDeviceSystemType<?>>();
         for (Tag item : systemList) {
             var id = ResourceLocation.tryParse(((CompoundTag) item).getString(TAG_SYSTEM_TYPE));
             var type = id == null ? null : TrainDeviceRegistry.get(id);
-            if (type != null && !carriageView(type) && !seen.add(type) && unreadableTypes.add(type))
+            if (type == null || seen.add(type)) continue;
+            if (carriageView(type)) duplicateViews.add(type);
+            else if (unreadableTypes.add(type))
                 LOGGER.error("列车 {} 的设备表重复声明 {}，保留全部原始条目", describeTrain(), id);
         }
         for (int i = 0; i < systemList.size(); i++) {
@@ -499,7 +504,11 @@ public class TrainDeviceManager {
                 preserved.add(raw);
                 continue;
             }
-            if (carriageView(type)) continue;
+            if (carriageView(type)) {
+                if (duplicateViews.contains(type) || LegacyCarriageSystems.retainAfterRestore(train, type, raw))
+                    preserved.add(raw);
+                continue;
+            }
             if (unreadableTypes.contains(type)) {
                 preserved.add(raw);
                 continue;

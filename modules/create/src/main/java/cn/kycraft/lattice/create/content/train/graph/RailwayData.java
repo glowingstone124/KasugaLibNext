@@ -259,15 +259,65 @@ public class RailwayData extends SavedData {
         // DimensionDataStorage treats an escaping decode exception as a missing file.
         // Defer structural errors until the owner can stop startup outside that fallback.
         try {
+            CompoundTag data = checkedData(tag);
             ResourcePalette palette = ResourcePalette.read(tag);
             DimensionPalette dimensions = DimensionPalette.read(tag);
-            railwayData.read(tag.getCompound("Data"), dimensions, palette);
+            railwayData.read(data, dimensions, palette);
         } catch (RuntimeException failure) {
             railwayData = new RailwayData();
             railwayData.original = tag.copy();
             railwayData.loadFailure = failure;
         }
         return railwayData;
+    }
+
+    // getList/getCompound silently return empty containers on type mismatches.
+    // Check only the railway envelope. Extension-specific payloads belong to their own readers.
+    static CompoundTag checkedData(CompoundTag save) {
+        list(save, "DimensionPalette", Tag.TAG_COMPOUND);
+        list(save, "ResourcePalette", Tag.TAG_STRING);
+        var data = compound(save, "Data");
+        for (var row : list(data, "Segments", Tag.TAG_COMPOUND)) {
+            var segment = (CompoundTag) row;
+            if (!segment.hasUUID("FeatureId") || !segment.contains("FeatureName", Tag.TAG_STRING))
+                throw new IllegalArgumentException("Invalid railway segment identity");
+            compound(segment, "Data");
+        }
+        for (var row : list(data, "ExtraData", Tag.TAG_COMPOUND)) {
+            var graph = (CompoundTag) row;
+            if (!graph.hasUUID("Id")) throw new IllegalArgumentException("Invalid railway graph ID");
+            for (var item : list(compound(graph, "Data"), "EdgeExtraData", Tag.TAG_COMPOUND)) {
+                var edge = (CompoundTag) item;
+                var location = compound(edge, "Location");
+                compound(location, "First");
+                compound(location, "Second");
+                var fields = compound(edge, "Data");
+                for (var group : list(fields, "BoundaryGroups", Tag.TAG_COMPOUND)) {
+                    var entry = (CompoundTag) group;
+                    if (!entry.contains("Id", Tag.TAG_INT)
+                            || !entry.getBoolean("NullValue") && !entry.hasUUID("Value"))
+                        throw new IllegalArgumentException("Invalid railway group");
+                }
+                for (var payload : list(fields, "Payload", Tag.TAG_COMPOUND)) {
+                    var entry = (CompoundTag) payload;
+                    if (!entry.contains("Id", Tag.TAG_INT)) throw new IllegalArgumentException("Invalid payload ID");
+                    compound(entry, "Data");
+                }
+            }
+        }
+        return data;
+    }
+
+    private static CompoundTag compound(CompoundTag parent, String key) {
+        if (parent.get(key) instanceof CompoundTag value) return value;
+        throw new IllegalArgumentException("Expected railway compound " + key);
+    }
+
+    private static ListTag list(CompoundTag parent, String key, int type) {
+        if (!parent.contains(key)) return new ListTag();
+        if (parent.get(key) instanceof ListTag rows && (rows.isEmpty() || rows.getElementType() == type))
+            return rows;
+        throw new IllegalArgumentException("Invalid railway list " + key);
     }
 
     public void onEarlyGlobalTick(Level level) {

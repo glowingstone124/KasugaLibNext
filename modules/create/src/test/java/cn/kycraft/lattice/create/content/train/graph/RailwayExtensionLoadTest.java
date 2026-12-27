@@ -67,7 +67,7 @@ class RailwayExtensionLoadTest {
         var file = store(new CompoundTag(), true);
         Files.write(file, new byte[]{31, (byte) 139, 8});
         assertThrows(IOException.class, () -> RailwayLoadWarning.inspect(world));
-        assertEquals(3L, Files.size(file));
+        assertRejectedWithoutOverwrite(file);
     }
 
     @Test
@@ -208,5 +208,47 @@ class RailwayExtensionLoadTest {
         assertThrows(IllegalStateException.class, result::requireReadable);
         result.syncExtraData(java.util.Set.of(UUID.randomUUID()));
         assertEquals(tag, result.save(new CompoundTag(), null));
+    }
+
+    private void assertRejectedWithoutOverwrite(Path file) throws IOException {
+        SharedConstants.tryDetectVersion();
+        var before = Files.readAllBytes(file);
+        var storage = new DimensionDataStorage(file.getParent().toFile(), null, null);
+        assertThrows(IllegalStateException.class, () -> RailwayManager.open(storage, world));
+        storage.save();
+        IOUtilities.waitUntilIOWorkerComplete();
+        assertArrayEquals(before, Files.readAllBytes(file));
+    }
+
+    @Test
+    void onlyAnAbsentFileAllowsAnEmptyWritableRailway() throws IOException {
+        SharedConstants.tryDetectVersion();
+        var storage = new DimensionDataStorage(Files.createDirectories(world.resolve("data")).toFile(), null, null);
+        var data = RailwayManager.open(storage, world);
+        data.syncExtraData(java.util.Set.of(UUID.randomUUID()));
+        storage.save();
+        IOUtilities.waitUntilIOWorkerComplete();
+        assertTrue(Files.exists(RailwayManager.file(world)));
+        assertTrue(RailwayLoadWarning.inspect(world).isEmpty());
+        assertSame(data, RailwayManager.open(storage, world));
+    }
+
+    @Test
+    void preflightAndStorageRejectIncorrectContainerAndElementTypes() throws IOException {
+        var tag = new RailwayData().save(new CompoundTag(), null);
+        var list = new net.minecraft.nbt.ListTag();
+        list.add(net.minecraft.nbt.StringTag.valueOf("bad"));
+        var invalid = tag.copy();
+        invalid.putString("Data", "bad");
+        var invalidList = tag.copy();
+        invalidList.getCompound("Data").putIntArray("Segments", new int[]{1});
+        var wrongRow = tag.copy();
+        wrongRow.getCompound("Data").put("ExtraData", list);
+        for (var bad : java.util.List.of(invalid, invalidList, wrongRow)) {
+            var file = store(bad, true);
+            assertThrows(IOException.class, () -> RailwayLoadWarning.inspect(world));
+            assertRejectedWithoutOverwrite(file);
+            assertEquals(bad, RailwayData.load(bad, null).save(new CompoundTag(), null));
+        }
     }
 }

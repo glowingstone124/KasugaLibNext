@@ -369,4 +369,31 @@ class TrainSecuritySystemTest {
         s.sample(2);
         assertEquals(List.of("model", "test", "valid=false"), events);
     }
+
+    @Test
+    void automaticHandoverPreservesIndependentPublicationsAndReplay() {
+        var system = new TrainSecuritySystem(null);
+        var at = location(UUID.randomUUID());
+        var a = sensor(system, at, "group");
+        var b = sensor(system, at, "group");
+        var host = system.register(at, UUID.randomUUID(), TrainSecuritySystem.Capability.endpoint("host"));
+        var live = new ArrayList<TrainInputEvents.Signal>();
+        var replay = new ArrayList<TrainInputEvents.Signal>();
+        host.subscribe(TrainInputEvents.SIGNAL_TEST, e -> live.add(e.payload()));
+        system.selectProvider(at, a.deviceId());
+        a.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(3), 1);
+        b.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(3), 1);
+        system.sample(1);
+        var signal = new TrainInputEvents.Signal(UUID.randomUUID(), true, true);
+        a.emit(TrainInputEvents.SIGNAL_TEST, signal, 2);
+        b.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(4), 2);
+        system.sample(2);
+        assertTrue(a.active());
+        assertEquals(List.of(signal), live);
+        host.subscribe(TrainInputEvents.SIGNAL_TEST, e -> replay.add(e.payload()));
+        b.emit(TrainInputEvents.SPEED, new TrainInputEvents.Speed(4), 3);
+        system.sample(3);
+        assertEquals(List.of(signal), replay);
+        assertEquals(List.of(signal), live);
+    }
 }

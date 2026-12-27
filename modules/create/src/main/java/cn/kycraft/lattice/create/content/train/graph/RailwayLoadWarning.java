@@ -45,8 +45,8 @@ public record RailwayLoadWarning(Map<String, Integer> unavailable) {
      * @throws IOException if an existing railway save cannot be read
      */
     public static Optional<RailwayLoadWarning> inspect(Path world) throws IOException {
-        Path file = world.resolve("data").resolve(RailwayManager.DATA_NAME + ".dat");
-        if (Files.notExists(file)) return Optional.empty();
+        Path file = RailwayManager.file(world);
+        if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         CompoundTag root;
         // Match DimensionDataStorage's compressed and raw NBT formats without its file cleanup.
         try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
@@ -56,8 +56,13 @@ public record RailwayLoadWarning(Map<String, Integer> unavailable) {
             root = gzip ? NbtIo.readCompressed(input, NbtAccounter.unlimitedHeap()) : NbtIo.read(input);
         }
         var save = root.getCompound("data");
+        CompoundTag data;
+        try {
+            data = RailwayData.checkedData(save);
+        } catch (IllegalArgumentException failure) {
+            throw new IOException("Invalid railway data in " + file, failure);
+        }
         var palette = ResourcePalette.read(save);
-        var data = save.getCompound("Data");
         var report = new RailwayLoadReport();
         for (var row : data.getList("Segments", Tag.TAG_COMPOUND))
             report.hasSection(ResourceLocation.tryParse(((CompoundTag) row).getString("FeatureName")));

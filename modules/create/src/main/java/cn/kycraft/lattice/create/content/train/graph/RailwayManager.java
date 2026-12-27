@@ -1,13 +1,14 @@
 package cn.kycraft.lattice.create.content.train.graph;
 
 import cn.kycraft.lattice.create.CreateModBeans;
-import cn.kycraft.lattice.inject.auto_configure.Saved;
 import io.micronaut.context.annotation.Context;
 import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -20,6 +21,9 @@ import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.Optional;
 
 /** Owns the railway store and reports unsupported records during NeoForge world loading. */
@@ -33,10 +37,24 @@ public class RailwayManager {
     @Inject @Named("modEventBus") IEventBus modBus;
     private Optional<RailwayLoadWarning> announced = Optional.empty();
     @Inject @Named("forgeEventBus") IEventBus gameBus;
-    private final Saved.Impl<RailwayData> railwayData = new Saved.Impl<>(DATA_NAME, new SavedData.Factory<>(
-            RailwayData::new,
-            RailwayData::load
-    ));
+    private RailwayData railwayData;
+
+    static Path file(Path world) {
+        return world.resolve("data").resolve(DATA_NAME + ".dat");
+    }
+
+    static RailwayData open(DimensionDataStorage storage, Path world) {
+        // Vanilla invokes the same factory for missing files and for I/O failures before
+        // the NBT reader runs. Only a confirmed absence permits a new, writable store.
+        var data = storage.computeIfAbsent(new SavedData.Factory<>(() -> {
+            Path file = file(world);
+            if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS))
+                throw new IllegalStateException("Cannot read existing railway file " + file);
+            return new RailwayData();
+        }, RailwayData::load), DATA_NAME);
+        data.requireReadable();
+        return data;
+    }
 
     @PostConstruct
     void registerWorldCheck() {
@@ -59,7 +77,7 @@ public class RailwayManager {
     }
 
     private void serverStopped(ServerStoppedEvent event) {
-        railwayData.onUnload();
+        railwayData = null;
     }
 
     /**
@@ -77,7 +95,8 @@ public class RailwayManager {
      */
     public RailwayData getData() {
         if (!isServerThread()) throw new IllegalStateException("Railway data is owned by the server thread");
-        return railwayData.get();
+        if (railwayData == null) throw new IllegalStateException("Railway data has not loaded");
+        return railwayData;
     }
 
     /**
@@ -87,9 +106,9 @@ public class RailwayManager {
     public void load(MinecraftServer server) {
         if (server != ServerLifecycleHooks.getCurrentServer() || !isServerThread())
             throw new IllegalStateException("Only the active server thread can load railway data");
-        railwayData.onLoad(server);
-        getData().requireReadable();
-        var actual = getData().loadWarning();
+        railwayData = null;
+        railwayData = open(server.overworld().getDataStorage(), server.getWorldPath(LevelResource.ROOT));
+        var actual = railwayData.loadWarning();
         if (!actual.equals(announced)) {
             actual.ifPresent(warning -> LOGGER.warn(WORLD_PERSISTENCE,
                     "Skipped {} railway records (ID=count) {}. Failed decodes are retained. Missing extensions are discarded on save.",

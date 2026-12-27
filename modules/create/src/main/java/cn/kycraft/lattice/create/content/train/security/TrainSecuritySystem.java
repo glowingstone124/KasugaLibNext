@@ -394,7 +394,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             if (disconnect) {
                 old.port.invalidate();
             } else {
-                // A missing speed vote does not disconnect the provider's unrelated channels.
+                // Missing votes and automatic failover leave independent channels connected.
                 old.port.discardQueued(TrainInputEvents.SPEED);
                 old.port.discardQueued(TrainInputEvents.TRACK_CODES);
                 old.port.discardQueued(TrainInputEvents.JOINT);
@@ -521,7 +521,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             } else {
                 boolean switched = !winner.equals(c.selected);
                 if (switched) {
-                    invalidate(c, "采集来源切换");
+                    publishInvalidity(c, c.selected, "采集来源切换", false);
                     c.selected = winner;
                 }
                 var source = c.devices.get(winner);
