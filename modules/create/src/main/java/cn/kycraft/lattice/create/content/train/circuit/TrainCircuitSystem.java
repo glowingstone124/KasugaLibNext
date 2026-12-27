@@ -60,16 +60,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         MONITOR
     }
 
-    /**
-     * Requested handle positions and emergency level from one cab. The request retains the traction
-     * handle position even in neutral; the resolved execution command removes neutral traction.
-     *
-     * @param reverser requested driving direction
-     * @param traction traction handle position, from zero to one
-     * @param brakeI independent (carriage-local) brake demand, from zero to one
-     * @param brakeD distributed (trainline) brake demand, from zero to one
-     * @param emergency whether the cab is asserting its emergency level
-     */
+    /** Local cab demand before authority arbitration. Emergency remains independent of traction authority. */
     public record CabInput(
             CabCommand.Reverser reverser,
             double traction,
@@ -102,6 +93,8 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     }
 
     /**
+     * One monitor constrains traction, requests a brake floor in [0, 1] and may trip emergency.
+     * A clear request withdraws this contribution without resetting other devices or latched trips.
      * Automatic trips may release at a proved standstill after this source withdraws them. Faults
      * and all ordinary three-argument requests still require explicit reset.
      * <p>A monitor can block traction, set a brake floor or assert an emergency. Only an emergency can
@@ -257,59 +250,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      * @return shared result without changing the supplied candidates
      */
     public static Resolution combineResolutions(List<ArbitratedInput> inputs) {
-        var controlled = inputs.stream().filter(i -> i.resolution().controlled()).toList();
-        if (controlled.isEmpty()) return uncontrolledResolution();
-        if (controlled.size() == 1) return controlled.getFirst().resolution();
-
-        var authorities = controlled.stream().filter(ArbitratedInput::cabAuthority).toList();
-        boolean authorityConflict = authorities.size() > 1;
-        boolean emergency = false;
-        boolean blocked = authorityConflict;
-        double brakeD = 0d;
-        double maxBrakeI = 0d;
-        Set<UUID> activeMonitors = new LinkedHashSet<>();
-        for (ArbitratedInput item : controlled) {
-            Resolution r = item.resolution();
-            emergency |= r.emergency();
-            blocked |= r.tractionBlocked();
-            brakeD = Math.max(brakeD, r.command().brakeD());
-            maxBrakeI = Math.max(maxBrakeI, r.command().brakeI());
-            activeMonitors.addAll(r.activeMonitors());
-        }
-        if (emergency) {
-            brakeD = 1d;
-            blocked = true;
-        }
-
-        TractionMode mode;
-        CabCommand.Reverser reverser;
-        double brakeI;
-        double traction;
-        if (authorities.size() == 1) {
-            Resolution master = authorities.getFirst().resolution();
-            mode = master.mode();
-            reverser = master.command().reverser();
-            brakeI = master.command().brakeI();
-            if (brakeD > 0 || brakeI > 0) blocked = true;
-            traction = blocked ? 0d : master.command().traction();
-        } else {
-            List<ArbitratedInput> modeSources = authorities.isEmpty() ? controlled : authorities;
-            TractionMode firstMode = modeSources.getFirst().resolution().mode();
-            boolean uniformMode =
-                    modeSources.stream().allMatch(i -> i.resolution().mode() == firstMode);
-            mode = uniformMode ? firstMode : TractionMode.NATIVE;
-            reverser = CabCommand.Reverser.NEUTRAL;
-            brakeI = authorities.isEmpty() ? 0d : maxBrakeI;
-            if (brakeD > 0 || brakeI > 0) blocked = true;
-            traction = 0d;
-        }
-        return new Resolution(
-                true,
-                mode,
-                new CabCommand(reverser, traction, brakeI, brakeD),
-                emergency,
-                blocked,
-                List.copyOf(activeMonitors));
+        return TrainControlGroup.combine(inputs);
     }
 
     /**
@@ -321,11 +262,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      * @throws IllegalArgumentException if an attached train no longer owns the specified route
      */
     public Optional<CabPlacement> selectedCab(TrainDeviceLocation location) {
-        Context context = context(location);
-        var device = context.devices.get(context.selected);
-        if (device == null || !device.connected || context.bypassed.contains(device.id))
-            return Optional.empty();
-        return Optional.ofNullable(context.placements.get(device.id));
+        return context(location).selectedPlacement();
     }
 
     /**
@@ -337,19 +274,13 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      * @throws IllegalArgumentException if an attached train no longer owns the specified route
      */
     public List<CabPlacement> cabPlacements(TrainDeviceLocation location) {
-        Context context = context(location);
-        return context.devices.values().stream()
-                .filter(d -> d.connected && d.role == Role.CAB)
-                .map(d -> context.placements.get(d.id))
-                .filter(Objects::nonNull)
-                .filter(p -> p.location().carriageId().equals(location.carriageId()))
-                .toList();
+        return context(location).installedCabs();
     }
 
     private final CarriageDeviceManager cds;
     // A detached test/compatibility circuit can model multiple locations without a Train.
-    private final Map<UUID, Context> simulated;
-    private final Context local = new Context();
+    private final Map<UUID, CarriageCircuit> simulated;
+    private final CarriageCircuit local = new CarriageCircuit();
     private Resolution execution = uncontrolledResolution();
     private boolean conflict;
     private Resolution requested = uncontrolledResolution();
@@ -382,6 +313,14 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      */
     public void refreshActuators() {
         if (!trainView()) return;
+        try {
+            readActuators();
+        } catch (RuntimeException failure) {
+            failControl(failure);
+        }
+    }
+
+    private void readActuators() {
         var cars = manager.carriages();
         if (cars.isEmpty()) {
             execution = requested;
@@ -398,8 +337,8 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                     equip != null && Double.isFinite(equip.massKg()) && equip.massKg() > 0
                             ? equip.massKg()
                             : 1.0;
-            double carBrake = local.resolution().command().brake();
-            if (local.lines.driven(APPLIED_BRAKE)) {
+            double carBrake = local.resolution.command().brake();
+            if (!local.executionFailed && !local.profileFailed && local.lines.driven(APPLIED_BRAKE)) {
                 measured = true;
                 carBrake = Math.clamp(local.lines.read(APPLIED_BRAKE), 0, 1);
             }
@@ -419,7 +358,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         execution = withBrake(requested, force, blockTraction);
     }
 
-    private static Resolution withBrake(Resolution demand, double force, boolean blockTraction) {
+    static Resolution withBrake(Resolution demand, double force, boolean blockTraction) {
         var cmd = demand.command();
         force = Math.clamp(force, 0, 1);
         boolean braking = force > 0;
@@ -480,7 +419,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return manager != null && manager.getTrain() != null;
     }
 
-    private List<Context> contexts() {
+    private List<CarriageCircuit> contexts() {
         if (cds != null) return List.of(local);
         if (trainView()) return manager.carriages().stream().map(c -> c.circuit().local).toList();
         return List.copyOf(simulated.values());
@@ -492,7 +431,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      */
     public void invalidateRoute() {
         local.retireLiveOwnership();
-        local.owner = null;
+        local.carriage = null;
         local.localBrake = 0;
         local.resolution = execution = uncontrolledResolution();
     }
@@ -502,26 +441,26 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      * circuit.
      */
     public void rerouted() {
-        local.owner = this;
+        local.carriage = cds;
         refreshRouting(local, cds.location(BlockPos.ZERO));
     }
 
-    private Context context(TrainDeviceLocation location) {
+    private CarriageCircuit context(TrainDeviceLocation location) {
         if (trainView()) return manager.carriage(location).circuit().context(location);
         if (cds != null) cds.check(location);
-        Context result =
+        CarriageCircuit result =
                 cds != null
                         ? local
-                        : simulated.computeIfAbsent(location.carriageId(), id -> new Context());
+                        : simulated.computeIfAbsent(location.carriageId(), id -> new CarriageCircuit());
         if (cds == null || result.location == null) result.relocate(location);
         return result;
     }
 
-    private void refreshRouting(Context c, TrainDeviceLocation location) {
+    private void refreshRouting(CarriageCircuit c, TrainDeviceLocation location) {
         c.relocate(location);
     }
 
-    private Context single() {
+    private CarriageCircuit single() {
         if (cds != null) return local;
         var contexts = contexts();
         if (contexts.isEmpty() && !trainView()) return local;
@@ -561,15 +500,17 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     public CabConnection registerCab(TrainDeviceLocation location, UUID id, String label) {
         if (trainView())
             return manager.carriage(location).circuit().registerCab(location, id, label);
-        Context c = context(location);
+        CarriageCircuit c = context(location);
 
+        var previous = c.cabOwners.get(id);
+        if (previous != null && previous.location != null
+                && !previous.location.position().equals(location.position())) previous.close();
         return new CabConnection(location, id, c, c.registerCab(id, label));
     }
 
     /**
-     * Connects a protection monitor to the circuit for its carriage.
-     * <p>The train view resolves the address to the currently owned physical carriage before
-     * registering.
+     * Connects a protection monitor to the circuit for its carriage. Device identity is local
+     * to the carriage. Only the current owner can publish constraints or remove this registration.
      *
      * @param location monitor position on its current route
      * @param id monitor identity
@@ -579,7 +520,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     public MonitorConnection registerMonitor(TrainDeviceLocation location, UUID id, String label) {
         if (trainView())
             return manager.carriage(location).circuit().registerMonitor(location, id, label);
-        Context c = context(location);
+        CarriageCircuit c = context(location);
 
         return new MonitorConnection(location, id, c, c.registerMonitor(id, label));
     }
@@ -595,7 +536,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      */
     public CabConnection registerCab(UUID id, String label) {
         if (cds != null || trainView()) return registerCab(single().location, id, label);
-        Context c = single();
+        CarriageCircuit c = single();
         return new CabConnection(null, id, c, c.registerCab(id, label));
     }
 
@@ -610,7 +551,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      */
     public MonitorConnection registerMonitor(UUID id, String label) {
         if (cds != null || trainView()) return registerMonitor(single().location, id, label);
-        Context c = single();
+        CarriageCircuit c = single();
         return new MonitorConnection(null, id, c, c.registerMonitor(id, label));
     }
 
@@ -621,12 +562,12 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     public final class CabConnection implements ITrainDeviceRegistration.Connection {
         private final TrainDeviceLocation location;
         private final UUID id;
-        private final Context context;
+        private final CarriageCircuit context;
         private final long epoch;
-        private final Context.CabConnection delegate;
+        private final CarriageCircuit.CabConnection delegate;
         private boolean closed;
 
-        private CabConnection(TrainDeviceLocation l, UUID id, Context c, Context.CabConnection d) {
+        private CabConnection(TrainDeviceLocation l, UUID id, CarriageCircuit c, CarriageCircuit.CabConnection d) {
             location = l;
             this.id = id;
             context = c;
@@ -721,13 +662,13 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
     public final class MonitorConnection implements ITrainDeviceRegistration.Connection {
         private final TrainDeviceLocation location;
         private final UUID id;
-        private final Context context;
+        private final CarriageCircuit context;
         private final long epoch;
-        private final Context.MonitorConnection delegate;
+        private final CarriageCircuit.MonitorConnection delegate;
         private boolean closed;
 
         private MonitorConnection(
-                TrainDeviceLocation l, UUID id, Context c, Context.MonitorConnection d) {
+                TrainDeviceLocation l, UUID id, CarriageCircuit c, CarriageCircuit.MonitorConnection d) {
             location = l;
             this.id = id;
             context = c;
@@ -948,7 +889,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
             var car = manager.findCarriage(id);
             return car == null ? uncontrolledResolution() : car.circuit().resolution();
         }
-        Context c = cds == null ? simulated.get(id) : cds.id().equals(id) ? local : null;
+        CarriageCircuit c = cds == null ? simulated.get(id) : cds.id().equals(id) ? local : null;
         return c == null ? uncontrolledResolution() : c.resolution();
     }
 
@@ -1106,10 +1047,10 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
      * Reports conflicts recorded by the last resolve pass. On a train these mean multiple eligible
      * cabs in a connected control group, not merely cabs on disconnected groups.
      *
-     * @return whether the most recent pass found a local group conflict
+     * @return the physical carriage's own control group conflict, or any group conflict on a train view
      */
     public boolean sharedExecutionConflict() {
-        return conflict;
+        return cds != null ? local.controlConflict : conflict;
     }
 
     /**
@@ -1134,22 +1075,20 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return cds == null ? execution : local.resolution();
     }
 
-    private Resolution execute(Context master, boolean conflict) {
-        this.conflict = conflict;
-        CabInput remote = null;
-        if (master != null && master != local) {
-            var input = master.devices.get(master.selected).input;
-            // A through cable does not add a motor to a trailer.
-            boolean powered = local.acceptsControl(cds);
-            // A pneumatic application travels over the pipes, never over a jumper.
-            double brake = master.lines.driven(DISTRIBUTOR) ? 0 : input.brakeD();
-            if (powered || brake > 0)
-                remote =
-                        new CabInput(
-                                input.reverser(), powered ? input.traction() : 0, 0, brake, false);
-        }
-        var result = local.resolve(master != null && master.masterAtZero(), remote, conflict);
-        return result;
+    /** True when the connected control group has more than one active local cab. */
+    public boolean controlConflict(TrainDeviceLocation address) {
+        return context(address).controlConflict;
+    }
+
+    /** True when this car is receiving the handles of a different powered car. */
+    public boolean following(TrainDeviceLocation address) {
+        return context(address).following;
+    }
+
+    /** True while this car's additional protection computation is unavailable. */
+    public boolean protectionFault(TrainDeviceLocation address) {
+        var car = context(address);
+        return car.profileFailed || car.executionFailed;
     }
 
     /**
@@ -1166,6 +1105,27 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
             cds.trainManager().circuit().resolve();
             return local.resolution();
         }
+        try {
+            return resolveAll();
+        } catch (RuntimeException failure) {
+            return failControl(failure);
+        }
+    }
+
+    private Resolution failControl(RuntimeException failure) {
+        var cars = contexts();
+        if (cars.isEmpty() && simulated != null) cars = List.of(local);
+        if (cars.stream().noneMatch(car -> car.executionFailed))
+            LOGGER.error("Train control failed, traction inhibited", failure);
+        var outputs = new ArrayList<ArbitratedInput>();
+        for (var car : cars) {
+            car.failControl();
+            outputs.add(new ArbitratedInput(car.hasActiveSelectedCab(), car.resolution));
+        }
+        return execution = requested = combineResolutions(outputs);
+    }
+
+    private Resolution resolveAll() {
         var contexts = contexts();
         if (contexts.isEmpty()) {
             conflict = false;
@@ -1189,7 +1149,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
                 start = end;
             }
         } else {
-            var masters = contexts.stream().filter(Context::hasActiveSelectedCab).toList();
+            var masters = contexts.stream().filter(CarriageCircuit::hasActiveSelectedCab).toList();
             conflict = masters.size() > 1;
             for (var c : contexts) {
                 var result = c.resolve(masters.size() == 1 && masters.getFirst().masterAtZero());
@@ -1202,23 +1162,25 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         return execution;
     }
 
-    private void resolveGroup(List<Context> group, List<ArbitratedInput> outputs) {
-        Context master = null;
-        boolean collision = false;
-        for (var car : group) {
-            if (!car.hasActiveSelectedCab()) continue;
-            if (master != null) {
-                collision = true;
-                master = null;
-                break;
-            }
-            master = car;
+    private void resolveGroup(List<CarriageCircuit> group, List<ArbitratedInput> outputs) {
+        var requests = new ArrayList<TrainControlGroup.LocalCab>();
+        for (var c : group) {
+            if (!c.hasActiveSelectedCab()) continue;
+            requests.add(c.handle());
         }
-        conflict |= collision;
+        var command = TrainControlGroup.arbitrate(requests);
+        conflict |= command.conflict();
+        boolean failed = false;
         for (var car : group) {
-            var result = car.owner.execute(master, collision);
-            if (result.controlled())
-                outputs.add(new ArbitratedInput(car.hasActiveSelectedCab(), result));
+            car.apply(command);
+            failed |= car.profileFailed;
+        }
+        // A powered follower must not keep applying the unfiltered handle when its master
+        // could not compute the protection constraints. Independent groups remain independent.
+        for (var car : group) {
+            if (failed) car.inhibitGroupTraction();
+            if (car.resolution.controlled())
+                outputs.add(new ArbitratedInput(car.location.carriageId().equals(command.master()), car.resolution));
         }
     }
 
@@ -1257,7 +1219,7 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
             CompoundTag saved = (CompoundTag) entry;
             var id = saved.getUUID("CarriageId");
             if (simulated != null) {
-                var context = new Context();
+                var context = new CarriageCircuit();
                 context.relocate(new TrainDeviceLocation(new UUID(0, 0), 0, id, BlockPos.ZERO));
                 context.readData(saved, version);
                 simulated.put(id, context);
@@ -1271,499 +1233,6 @@ public final class TrainCircuitSystem extends TrainDeviceSystem
         if (simulated != null) {
             if (simulated.isEmpty()) local.readData(tag, version);
             resolve();
-        }
-    }
-
-    private static final class Context {
-        TrainCircuitSystem owner;
-        long epoch;
-        TrainDeviceLocation location;
-
-        private static final class Device {
-            final UUID id;
-            final String label;
-            final Role role;
-            CabInput input = CabInput.idle();
-            boolean hasCabInput;
-            MonitorOutput output = MonitorOutput.clear();
-            boolean latched;
-            boolean automatic;
-            boolean connected = true;
-
-            void acceptCabInput(CabInput value) {
-                input = Objects.requireNonNull(value);
-                hasCabInput = true;
-            }
-
-            Device(UUID id, String label, Role role) {
-                this.id = id;
-                this.label = label;
-                this.role = role;
-            }
-        }
-
-        private final Map<UUID, Device> devices = new LinkedHashMap<>();
-        private final Map<UUID, TrainCircuitSystem.CabConnection> cabOwners = new HashMap<>();
-        private final Map<UUID, TrainCircuitSystem.MonitorConnection> monitorOwners =
-                new HashMap<>();
-        private final Map<UUID, CabPlacement> placements = new HashMap<>();
-        private final Set<UUID> bypassed = new HashSet<>();
-        private boolean engaged;
-        private ResourceLocation profileId = TrainCircuitProfiles.BASIC;
-        private boolean profileEmergency;
-        private boolean tractionResetRequired;
-        private MonitorOutput profileOutput = MonitorOutput.clear();
-        private UUID selected;
-        private TractionMode mode = TractionMode.LATTICE;
-        private Resolution resolution =
-                new Resolution(
-                        false,
-                        mode,
-                        new CabCommand(CabCommand.Reverser.NEUTRAL, 0d, 0d, 0d),
-                        false,
-                        false,
-                        List.of());
-
-        boolean hasActiveSelectedCab() {
-            Device cab = devices.get(selected);
-            return cab != null
-                    && cab.role == Role.CAB
-                    && cab.connected
-                    && !bypassed.contains(cab.id);
-        }
-
-        boolean masterAtZero() {
-            // An idle default on registration or reload is not a handle observation.
-            // Neither a neutral reverser nor a suppressed output proves zero traction demand.
-            Device cab = devices.get(selected);
-            return hasActiveSelectedCab() && cab.hasCabInput && cab.input.traction() == 0;
-        }
-
-        void relocate(TrainDeviceLocation next) {
-            net.minecraft.core.BlockPos pos =
-                    location != null && net.minecraft.core.BlockPos.ZERO.equals(next.position())
-                            ? location.position()
-                            : next.position();
-            location =
-                    new TrainDeviceLocation(
-                            next.trainId(), next.carriageIndex(), next.carriageId(), pos);
-            if (!placements.isEmpty()) {
-                for (var entry : List.copyOf(placements.entrySet())) {
-                    CabPlacement p = entry.getValue();
-                    TrainDeviceLocation updated =
-                            new TrainDeviceLocation(
-                                    next.trainId(),
-                                    next.carriageIndex(),
-                                    next.carriageId(),
-                                    p.location().position());
-                    if (!p.location().sameRouting(updated)) {
-                        placements.put(
-                                entry.getKey(), new CabPlacement(p.id(), updated, p.facing()));
-                    }
-                }
-            }
-        }
-
-        void retireLiveOwnership() {
-            epoch++;
-            cabOwners.clear();
-            monitorOwners.clear();
-            placements.clear();
-            for (Device d : devices.values()) {
-                if (d.role == Role.CAB) {
-                    d.latched |= d.input.emergency();
-                    d.input = CabInput.idle();
-                    d.hasCabInput = false;
-                    d.connected = false;
-                } else if (d.role == Role.MONITOR) {
-                    d.latched |= d.output.emergency();
-                    d.connected = false;
-                }
-            }
-        }
-
-        private Device register(UUID id, String label, Role role) {
-            Objects.requireNonNull(id);
-            Objects.requireNonNull(label);
-            Device old = devices.get(id);
-            if (old != null && old.role != role)
-                throw new IllegalArgumentException("Device role changed");
-            if (old != null && old.connected) return old;
-            Device d = new Device(id, label, role);
-            d.latched = old != null && old.latched;
-            if (old != null) {
-                d.output = old.output;
-                d.automatic = old.automatic;
-            }
-            devices.put(id, d);
-            return d;
-        }
-
-        public CabConnection registerCab(UUID id, String label) {
-            return new CabConnection(register(id, label, Role.CAB));
-        }
-
-        public MonitorConnection registerMonitor(UUID id, String label) {
-            return new MonitorConnection(register(id, label, Role.MONITOR));
-        }
-
-        public final class CabConnection implements AutoCloseable {
-            private final Device device;
-
-            private CabConnection(Device d) {
-                device = d;
-            }
-
-            public void submit(CabInput input) {
-                if (device.connected && devices.get(device.id) == device)
-                    device.acceptCabInput(input);
-            }
-
-            @Override
-            public void close() {
-                remove(device);
-            }
-        }
-
-        public final class MonitorConnection implements AutoCloseable {
-            private final Device device;
-
-            private MonitorConnection(Device d) {
-                device = d;
-            }
-
-            public void drive(MonitorOutput output) {
-                if (device.connected && devices.get(device.id) == device)
-                    device.output = Objects.requireNonNull(output);
-            }
-
-            @Override
-            public void close() {
-                remove(device);
-            }
-        }
-
-        private void remove(Device d) {
-            if (devices.get(d.id) != d || !d.connected) return;
-            d.connected = false;
-            if (d.role == Role.MONITOR
-                    && (d.latched
-                            || d.output.emergency()
-                            || d.output.minimumBrake() > 0
-                            || d.output.tractionBlocked())) {
-                // Losing an active protection source is a fault, not permission to release the
-                // brakes.
-                d.latched = true;
-                d.automatic = false;
-                d.output = new MonitorOutput(true, d.output.minimumBrake(), true);
-            } else if (d.role == Role.CAB && (d.latched || d.input.emergency())) {
-                d.latched = true;
-                d.input = CabInput.idle();
-            } else devices.remove(d.id, d);
-            if (Objects.equals(selected, d.id)) selected = null;
-        }
-
-        public void selectCab(UUID id) {
-            Device d = devices.get(id);
-            if (d == null || d.role != Role.CAB || !d.connected)
-                throw new IllegalArgumentException("Unknown cab");
-            selected = id;
-            engaged = true;
-        }
-
-        public void releaseCab() {
-            selected = null;
-        }
-
-        public void setBypassed(UUID id, boolean value) {
-            if (!devices.containsKey(id)) throw new IllegalArgumentException("Unknown device");
-            if (value) bypassed.add(id);
-            else bypassed.remove(id);
-        }
-
-        public void setTractionMode(TractionMode value) {
-            mode = Objects.requireNonNull(value);
-            engaged = true;
-        }
-
-        public void selectProfile(ResourceLocation id) {
-            TrainCircuitProfiles.get(id);
-            profileId = id;
-        }
-
-        public ResourceLocation profileId() {
-            return profileId;
-        }
-
-        public TractionMode tractionMode() {
-            return mode;
-        }
-
-        /** A source must withdraw its emergency level before its latch can be reset. */
-        private double speed = Double.NaN;
-
-        /** Existing explicit speed observation, in blocks/tick. No sensor access. */
-        public void observeSpeed(double speed) {
-            this.speed = speed;
-        }
-
-        private double provedSpeed() {
-            double measurement = lines.read(SPEED);
-            return Double.isFinite(measurement) ? measurement : speed;
-        }
-
-        public void resetEmergency() {
-            double speed = provedSpeed();
-            if (!Double.isFinite(speed) || Math.abs(speed) > 1e-6) return;
-            Device cab = devices.get(selected);
-            if (cab != null && cab.input.traction() != 0) return;
-            for (Device d : devices.values()) {
-                if (!d.connected) {
-                    d.latched = false;
-                    d.automatic = false;
-                    d.output = MonitorOutput.clear();
-                    d.input = CabInput.idle();
-                } else if (!(d.role == Role.CAB ? d.input.emergency() : d.output.emergency())) {
-                    d.latched = false;
-                    d.automatic = false;
-                }
-            }
-            if (!profileOutput.emergency()) profileEmergency = false;
-        }
-
-        public List<DeviceStatus> devices() {
-            return devices.values().stream()
-                    .map(
-                            d ->
-                                    new DeviceStatus(
-                                            d.id,
-                                            d.label,
-                                            d.role,
-                                            bypassed.contains(d.id),
-                                            Objects.equals(selected, d.id),
-                                            d.connected))
-                    .toList();
-        }
-
-        private final CircuitLines lines = new CircuitLines();
-        private double localBrake;
-
-        Context() {
-            lines.provide(MASTER, () -> hasActiveSelectedCab() ? 1 : 0);
-            lines.provide(TRACTION, () -> resolution.command().traction());
-            lines.provide(
-                    REVERSER,
-                    () ->
-                            switch (resolution.command().reverser()) {
-                                case FORWARD -> 1;
-                                case REVERSE -> -1;
-                                default -> 0;
-                            });
-            lines.provide(TRAIN_BRAKE, () -> localBrake);
-            lines.provide(INDEPENDENT_BRAKE, () -> resolution.command().brakeI());
-            lines.provide(EMERGENCY, () -> resolution.emergency() ? 1 : 0);
-        }
-
-        public Resolution resolution() {
-            if (!lines.driven(APPLIED_BRAKE)) return resolution;
-            double force = Math.clamp(lines.read(APPLIED_BRAKE), 0, 1);
-            return withBrake(resolution, force, force > 0);
-        }
-
-        /** Called once after all input/monitor phases. No world or vehicle reads occur here. */
-        boolean acceptsControl(CarriageDeviceManager car) {
-            if (devices.values().stream().anyMatch(d -> d.connected && d.role == Role.CAB))
-                return true;
-            var equipment = car.equipment();
-            return equipment != null
-                    && equipment.axles().stream().anyMatch(a -> a.tractionNewtons() > 0);
-        }
-
-        Resolution resolve(boolean masterAtZero) {
-            return resolve(masterAtZero, null, false);
-        }
-
-        Resolution resolve(boolean masterAtZero, CabInput remote, boolean conflict) {
-            double speed = provedSpeed();
-            Device cab = devices.get(selected);
-            boolean selectedCab = cab != null && cab.connected && !bypassed.contains(cab.id);
-            CabInput input = remote != null ? remote : selectedCab ? cab.input : CabInput.idle();
-            double brake = input.brakeD();
-            // A trailing valve may exhaust for its own protection, never for a copied handle.
-            localBrake = selectedCab ? cab.input.brakeD() : 0;
-            boolean emergency = false, blocked = conflict;
-            List<UUID> active = new ArrayList<>();
-            List<MonitorOutput> monitorInputs = new ArrayList<>();
-            for (Device d : devices.values()) {
-                boolean level = d.role == Role.CAB ? d.input.emergency() : d.output.emergency();
-                if (level) {
-                    // An automatic trip must never downgrade an existing manual or fault latch.
-                    d.automatic =
-                            (!d.latched || d.automatic)
-                                    && d.role == Role.MONITOR
-                                    && d.output.releaseAtStop();
-                    d.latched = true;
-                } else if (d.automatic
-                        && d.connected
-                        && Double.isFinite(speed)
-                        && Math.abs(speed) <= 1e-6) {
-                    // The brake releases at standstill even under power. Only an effective
-                    // automatic trip can require the driver to return the handle to zero.
-                    if (!bypassed.contains(d.id)) tractionResetRequired = true;
-                    d.latched = false;
-                    d.automatic = false;
-                }
-                if (bypassed.contains(d.id)) continue;
-                if (d.role == Role.CAB) {
-                    emergency |= d.latched;
-                    continue;
-                }
-                monitorInputs.add(d.output);
-                emergency |= d.latched;
-                blocked |= d.output.tractionBlocked();
-                localBrake = Math.max(localBrake, d.output.minimumBrake());
-                brake = Math.max(brake, d.output.minimumBrake());
-                if (d.latched || d.output.tractionBlocked() || d.output.minimumBrake() > 0)
-                    active.add(d.id);
-            }
-            profileOutput =
-                    Objects.requireNonNull(
-                            TrainCircuitProfiles.get(profileId)
-                                    .additionalConstraints(input, List.copyOf(monitorInputs)));
-            profileEmergency |= profileOutput.emergency();
-            emergency |= profileEmergency;
-            blocked |= profileOutput.tractionBlocked();
-            localBrake = Math.max(localBrake, profileOutput.minimumBrake());
-            brake = Math.max(brake, profileOutput.minimumBrake());
-            if (emergency) {
-                brake = 1;
-                blocked = true;
-            }
-            if (!emergency && masterAtZero) tractionResetRequired = false;
-            blocked |= tractionResetRequired || brake > 0 || input.brakeI() > 0;
-            engaged |= selectedCab || !active.isEmpty() || emergency || blocked || brake > 0;
-            boolean controlled = engaged || remote != null;
-            resolution =
-                    new Resolution(
-                            controlled,
-                            mode,
-                            new CabCommand(
-                                    input.reverser(),
-                                    blocked ? 0 : input.traction(),
-                                    input.brakeI(),
-                                    brake),
-                            emergency,
-                            blocked,
-                            List.copyOf(active));
-            return resolution;
-        }
-
-        void writeData(CompoundTag tag) {
-            tag.putString("TractionMode", mode.name());
-            tag.putBoolean("Engaged", engaged);
-            tag.putString("Profile", profileId.toString());
-            tag.putBoolean("ProfileEmergency", profileEmergency);
-            tag.putBoolean("TractionResetRequired", tractionResetRequired);
-            if (selected != null) tag.putUUID("SelectedCab", selected);
-            ListTag settings = new ListTag();
-            Set<UUID> ids = new HashSet<>(bypassed);
-            devices.values().forEach(d -> ids.add(d.id));
-            for (UUID id : ids) {
-                Device d = devices.get(id);
-                CompoundTag t = new CompoundTag();
-                t.putUUID("Id", id);
-                t.putBoolean("Bypassed", bypassed.contains(id));
-                t.putBoolean("Emergency", d != null && d.latched);
-                if (d != null) {
-                    t.putString("Label", d.label);
-                    t.putString("Role", d.role.name());
-                    t.putBoolean("TractionBlocked", d.output.tractionBlocked());
-                    t.putDouble("MinimumBrake", d.output.minimumBrake());
-                    t.putBoolean("RequestedEmergency", d.output.emergency());
-                    t.putBoolean("AutomaticLatch", d.automatic);
-                    t.putBoolean("ReleaseAtStop", d.output.releaseAtStop());
-                }
-                settings.add(t);
-            }
-            tag.put("Devices", settings);
-        }
-
-        void readData(CompoundTag tag, int version) {
-            cabOwners.clear();
-            monitorOwners.clear();
-            placements.clear();
-            devices.clear();
-            bypassed.clear();
-            mode = parseTractionMode(tag);
-            engaged = tag.getBoolean("Engaged");
-            profileId = parseProfileId(tag);
-            profileEmergency = tag.getBoolean("ProfileEmergency");
-            tractionResetRequired = tag.getBoolean("TractionResetRequired");
-            profileOutput = MonitorOutput.clear();
-            selected = tag.hasUUID("SelectedCab") ? tag.getUUID("SelectedCab") : null;
-            for (Tag entry : tag.getList("Devices", Tag.TAG_COMPOUND)) {
-                CompoundTag t = (CompoundTag) entry;
-                if (!t.hasUUID("Id")) continue;
-                UUID id = t.getUUID("Id");
-                if (t.getBoolean("Bypassed")) bypassed.add(id);
-                if (t.contains("Role", Tag.TAG_STRING)) {
-                    Role role = parseRole(t.getString("Role"), id);
-                    if (role == null) continue;
-                    Device d = new Device(id, t.getString("Label"), role);
-                    d.connected = false;
-                    d.latched = t.getBoolean("Emergency");
-                    d.automatic =
-                            role == Role.MONITOR && d.latched && t.getBoolean("AutomaticLatch");
-                    double minBrake = t.getDouble("MinimumBrake");
-                    if (!Double.isFinite(minBrake)) minBrake = 0d;
-                    minBrake = Math.clamp(minBrake, 0d, 1d);
-                    d.output =
-                            new MonitorOutput(
-                                    t.getBoolean("TractionBlocked"),
-                                    minBrake,
-                                    t.getBoolean("RequestedEmergency"),
-                                    role == Role.MONITOR
-                                            && t.getBoolean("RequestedEmergency")
-                                            && t.getBoolean("ReleaseAtStop"));
-                    devices.put(id, d);
-                }
-            }
-            resolve(false);
-        }
-
-        private static TractionMode parseTractionMode(CompoundTag tag) {
-            if (!tag.contains("TractionMode", Tag.TAG_STRING)) return TractionMode.LATTICE;
-            String raw = tag.getString("TractionMode");
-            if ("KASUGA".equalsIgnoreCase(raw)) return TractionMode.LATTICE;
-            try {
-                return TractionMode.valueOf(raw);
-            } catch (IllegalArgumentException e) {
-                LOGGER.warn("未知牵引模式 '{}'，已降级为 LATTICE", raw);
-                return TractionMode.LATTICE;
-            }
-        }
-
-        private static ResourceLocation parseProfileId(CompoundTag tag) {
-            if (!tag.contains("Profile", Tag.TAG_STRING)) return TrainCircuitProfiles.BASIC;
-            String raw = tag.getString("Profile");
-            ResourceLocation parsed = ResourceLocation.tryParse(raw);
-            if (parsed != null && "kasuga".equals(parsed.getNamespace())) {
-                parsed = ResourceLocation.fromNamespaceAndPath("lattice", parsed.getPath());
-            }
-            if (parsed != null && TrainCircuitProfiles.ids().contains(parsed)) {
-                return parsed;
-            }
-            LOGGER.warn("未知或非法的列车电路配置 '{}'，已降级为 {}", raw, TrainCircuitProfiles.BASIC);
-            return TrainCircuitProfiles.BASIC;
-        }
-
-        private static Role parseRole(String raw, UUID id) {
-            try {
-                return Role.valueOf(raw);
-            } catch (IllegalArgumentException e) {
-                LOGGER.warn("未知列车电路设备角色 '{}'（设备 {}），已跳过该设备状态恢复", raw, id);
-                return null;
-            }
         }
     }
 }

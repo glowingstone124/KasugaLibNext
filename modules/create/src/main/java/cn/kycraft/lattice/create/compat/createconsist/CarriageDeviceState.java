@@ -4,8 +4,8 @@ import cn.kycraft.lattice.create.content.train.device.CarriageDeviceManager;
 
 import net.minecraft.nbt.CompoundTag;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** State is owned by the physical Carriage and travels with it, never by a global train table. */
@@ -99,6 +99,21 @@ public interface CarriageDeviceState {
         }
 
         /**
+         * Imports a missing slot when loading an older save. A local entry, even an empty one,
+         * always wins. If the manager already exists, update its live slot before committing
+         * the copy. A failed callback leaves the saved slot untouched.
+         *
+         * @param key physical store slot
+         * @param value validated state to copy
+         * @param restoreLive loader for a manager initialized before the train was read
+         */
+        public void restoreIfMissing(String key, CompoundTag value, Consumer<CarriageDeviceManager> restoreLive) {
+            if (saved.contains(key)) return;
+            if (manager != null) restoreLive.accept(manager);
+            saved.put(key, value.copy());
+        }
+
+        /**
          * Installs or replaces the supplier used to serialize this key. The supplier is called on write,
          * not at registration.
          *
@@ -118,18 +133,45 @@ public interface CarriageDeviceState {
             runtime.remove(key);
             writers.remove(key);
             saved.remove(key);
+            errors.keySet().removeIf(name -> name.startsWith(key + "/"));
         }
 
-        /**
-         * Copies the loaded NBT, then overwrites entries for registered writers with the compounds they
-         * return. Unknown saved keys are retained.
-         *
-         * @return a new root containing the current save data
-         */
+        private final Map<String,String> errors = new LinkedHashMap<>();
+
+        /** Failures of individual subsystems or devices, cleared by a successful retry or removal. */
+        public Map<String,String> errors() {
+            return Map.copyOf(errors);
+        }
+
+        /** Returns whether this operation is still waiting for a successful retry. */
+        public boolean failed(String key, String action) {
+            return errors.containsKey(key + "/" + action);
+        }
+
+        /** Records a failed callback against its owning key and action, or clears it on success. */
+        public void failure(String key, String action, RuntimeException cause) {
+            String name = key + "/" + action;
+            if (cause == null) {
+                errors.remove(name);
+            } else if (!Objects.equals(errors.put(name, cause.toString()), cause.toString())) {
+                com.mojang.logging.LogUtils.getLogger().error("Carriage {} failed {}",
+                        manager == null ? "?" : manager.id(), name, cause);
+            }
+        }
+
+        /** Writes successful devices independently and retains the last full snapshot on failure. */
         public CompoundTag write() {
-            CompoundTag result = saved.copy();
-            writers.forEach((k, v) -> result.put(k, v.get()));
-            return result;
+            for (var entry : Map.copyOf(writers).entrySet()) {
+                var key = entry.getKey();
+                try {
+                    var value = Objects.requireNonNull(entry.getValue().get()).copy();
+                    if (writers.get(key) == entry.getValue()) saved.put(key, value);
+                    failure(key, "save", null);
+                } catch (RuntimeException failure) {
+                    failure(key, "save", failure);
+                }
+            }
+            return saved.copy();
         }
 
         /**
@@ -142,6 +184,7 @@ public interface CarriageDeviceState {
             manager = null;
             runtime.clear();
             writers.clear();
+            errors.clear();
             saved = tag.copy();
         }
     }

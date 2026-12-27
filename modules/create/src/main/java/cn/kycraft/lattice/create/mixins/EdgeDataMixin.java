@@ -32,7 +32,7 @@ public class EdgeDataMixin {
 
     @Inject(method = "addPoint",at=@At("HEAD"))
     private void onAddPoint(TrackGraph graph, TrackEdgePoint point, CallbackInfo ci){
-        if (!(point instanceof CustomBoundary customBoundary)) {
+        if (!(point instanceof CustomBoundary customBoundary) || !RailwayManager.isServerThread()) {
             return;
         }
         ResourceLocation boundaryFeature = BoundarySegmentRegistry.getFeatureName(customBoundary);
@@ -47,7 +47,7 @@ public class EdgeDataMixin {
     private void onRemovePoint(TrackGraph graph, TrackEdgePoint point, CallbackInfo ci){
         EdgeData self = (EdgeData)(Object) this;
 
-        if (!(point instanceof CustomBoundary customBoundary)) {
+        if (!(point instanceof CustomBoundary customBoundary) || !RailwayManager.isServerThread()) {
             return;
         }
 

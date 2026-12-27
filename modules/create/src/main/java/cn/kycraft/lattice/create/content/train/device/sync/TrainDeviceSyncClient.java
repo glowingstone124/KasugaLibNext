@@ -5,7 +5,6 @@ import com.simibubi.create.content.trains.entity.Train;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceManager;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceRegistry;
 import cn.kycraft.lattice.create.content.train.device.TrainDeviceSystem;
-import cn.kycraft.lattice.create.content.train.device.TrainDeviceSystemType;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -13,10 +12,10 @@ import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -36,12 +35,39 @@ public final class TrainDeviceSyncClient {
     }
 
     private static final class TrainMirror {
-        final Map<ResourceLocation, CompoundTag> systems = new HashMap<>();
+        final Map<ResourceLocation, Replica> systems = new HashMap<>();
         int sequence = Integer.MIN_VALUE;
-        final Map<ResourceLocation, Integer> revisions = new HashMap<>();
-        final Set<ResourceLocation> awaitingFull = new HashSet<>();
     }
 
+    // One authoritative network image. Installing it in a local object is independent of transport.
+    private static final class Replica {
+        CompoundTag image;
+        int revision;
+        WeakReference<TrainDeviceSystem> installed;
+        long retryAt;
+        int delay;
+
+        void defer() {
+            delay = delay == 0 ? 40 : Math.min(640, 2 * delay);
+            retryAt = ticks + delay;
+        }
+
+        void install(@Nullable TrainDeviceSystem system, ResourceLocation id) {
+            if (system == null || installed != null && installed.get() == system) return;
+            try {
+                system.readSyncTag(image.copy(), image.getInt("SchemaVersion"));
+                installed = new WeakReference<>(system);
+                delay = 0;
+            } catch (RuntimeException failure) {
+                if (delay == 0) LOGGER.warn("设备 {} 无法应用同步状态，将从本地完整镜像重试", id, failure);
+                defer();
+            }
+        }
+    }
+
+    private static long ticks;
+
+    /** Accept a decoded message on the client thread, retaining the image until the device exists. */
     public static void apply(TrainDeviceSyncPayload payload) {
         apply(payload, id -> null);
     }
@@ -52,6 +78,7 @@ public final class TrainDeviceSyncClient {
 
     static void apply(TrainDeviceSyncPayload payload, Function<UUID, Train> trainResolver,
                       Consumer<TrainDeviceResyncRequest> requestFull) {
+        if (payload.op() == TrainDeviceSyncPayload.Op.UNKNOWN) return;
         UUID trainId = payload.trainId();
         TrainMirror mirror = MIRROR.get(trainId);
         if (mirror != null && payload.sequence() <= mirror.sequence) return;
@@ -66,22 +93,22 @@ public final class TrainDeviceSyncClient {
             MIRROR.put(trainId, mirror);
         }
         mirror.sequence = payload.sequence();
-        CompoundTag tag;
+        Replica device = mirror.systems.computeIfAbsent(systemId, ignored -> new Replica());
         if (payload.op() == TrainDeviceSyncPayload.Op.FULL) {
-            tag = payload.changed().copy();
-            mirror.awaitingFull.remove(systemId);
+            if (device.image == null) device.delay = 0;
+            device.image = payload.changed().copy();
         } else {
-            Integer revision = mirror.revisions.get(systemId);
-            if (revision == null || revision != payload.baseSequence()) {
+            if (device.image == null || device.revision != payload.baseSequence()) {
                 invalidate(trainId, systemId, requestFull);
                 return;
             }
-            tag = TrainDeviceSyncDiff.apply(mirror.systems.get(systemId),
+            device.image = TrainDeviceSyncDiff.apply(device.image,
                     new TrainDeviceSyncDiff(payload.changed(), payload.removedKeys()));
         }
-        mirror.systems.put(systemId, tag);
-        mirror.revisions.put(systemId, payload.sequence());
-        pushToLocalDevice(trainResolver.apply(trainId), systemId, tag.copy());
+        device.revision = payload.sequence();
+        device.installed = null;
+        if (device.delay == 0 || device.retryAt <= ticks)
+            device.install(resolve(trainResolver.apply(trainId), systemId), systemId);
     }
 
     /** Discard an invalid baseline and immediately request a replacement, even on an idle train. */
@@ -91,16 +118,21 @@ public final class TrainDeviceSyncClient {
 
     static void invalidate(UUID trainId, ResourceLocation systemId, Consumer<TrainDeviceResyncRequest> requestFull) {
         TrainMirror mirror = MIRROR.get(trainId);
-        if (mirror == null || !mirror.awaitingFull.add(systemId)) return;
-        mirror.systems.remove(systemId);
-        mirror.revisions.remove(systemId);
+        if (mirror == null) return;
+        Replica device = mirror.systems.computeIfAbsent(systemId, ignored -> new Replica());
+        if (device.image == null && device.delay != 0) return;
+        device.image = null;
+        device.installed = null;
+        device.delay = 0;
+        device.defer();
         requestFull.accept(new TrainDeviceResyncRequest(trainId, systemId));
     }
 
     @Nullable
     public static CompoundTag getOrNull(UUID trainId, ResourceLocation systemId) {
         TrainMirror mirror = MIRROR.get(trainId);
-        CompoundTag tag = mirror == null ? null : mirror.systems.get(systemId);
+        Replica device = mirror == null ? null : mirror.systems.get(systemId);
+        CompoundTag tag = device == null ? null : device.image;
         return tag == null ? null : tag.copy();
     }
 
@@ -119,29 +151,31 @@ public final class TrainDeviceSyncClient {
     /** The connection has closed, so its subscriptions and pending requests no longer exist. */
     public static void clearAll() {
         MIRROR.clear();
+        ticks = 0;
     }
 
-    private static void pushToLocalDevice(@Nullable Train train, ResourceLocation systemId, CompoundTag tag) {
-        if (train == null) {
-            return;
-        }
+    private static TrainDeviceSystem resolve(@Nullable Train train, ResourceLocation id) {
+        if (train == null) return null;
         TrainDeviceManager manager = TrainDeviceManager.getManager(train);
-        if (manager == null) {
-            return;
-        }
-        TrainDeviceSystemType<?> type = TrainDeviceRegistry.get(systemId);
-        if (type == null) {
-            return;
-        }
-        TrainDeviceSystem system = manager.getSystem(type);
-        if (system == null) {
-            return;
-        }
-        try {
-            int version = tag.getInt("SchemaVersion");
-            system.readSyncTag(tag, version);
-        } catch (Exception e) {
-            LOGGER.debug("设备 {} 在客户端解析同步状态失败", systemId, e);
-        }
+        return manager == null ? null : manager.getSystem(TrainDeviceRegistry.get(id));
+    }
+
+    /** Call once per connected client tick. Only subscribed devices are visited. */
+    public static void tick(Function<UUID, Train> trains) {
+        tick((id, key) -> resolve(trains.apply(id), key), request -> PacketDistributor.sendToServer(request));
+    }
+
+    static void tick(BiFunction<UUID, ResourceLocation, TrainDeviceSystem> resolve,
+                     Consumer<TrainDeviceResyncRequest> requestFull) {
+        if (++ticks % 5 != 0) return;
+        MIRROR.forEach((train, mirror) -> mirror.systems.forEach((id, device) -> {
+            if (device.delay != 0 && device.retryAt > ticks) return;
+            if (device.image == null) {
+                device.defer();
+                requestFull.accept(new TrainDeviceResyncRequest(train, id));
+            } else {
+                device.install(resolve.apply(train, id), id);
+            }
+        }));
     }
 }

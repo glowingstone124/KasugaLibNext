@@ -10,6 +10,7 @@ public final class LdLibUiProvider {
 
     public LdLibUiProvider(IEventBus bus) {
         LdScriptMenuProvider.register(bus);
+        SharedMenu.register(bus);
         ScriptMenus.installProvider(new LdScriptMenuProvider());
     }
 }

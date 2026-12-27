@@ -233,8 +233,8 @@ public class TrainDeviceManager {
     }
 
     /**
-     * Returns the train view that routes addressed requests to local physical circuits; unreadable
-     * saved state instead selects an isolated fallback.
+     * Accesses the train's carriage-local circuit system, creating it on first use. For standalone simulations only, if stored
+     * circuit data could not be read, the manager preserves it and returns a detached circuit.
      *
      * @return the train circuit facade, or the detached fallback
      */
@@ -255,8 +255,8 @@ public class TrainDeviceManager {
     }
 
     /**
-     * Returns the train view of per-car acquisition; unreadable saved state instead selects an
-     * isolated fallback.
+     * Accesses the train's acquisition and device bus system, creating it on first use. For standalone simulations only, if stored
+     * acquisition data could not be read, the manager preserves it and returns an isolated system.
      *
      * @return the acquisition facade, or its isolated fallback
      */
@@ -303,6 +303,7 @@ public class TrainDeviceManager {
             for (var entry : List.copyOf(systems.entrySet()))
                 safeInvoke(
                         entry.getKey(), "updateInputs", () -> entry.getValue().updateInputs(level));
+            for (var cds : ordered) cds.beginCycle(tick);
             for (var cds : ordered) cds.inputs(level, tick);
             if (security != null && !this.unreadableTypes.contains(securityType))
                 safeInvoke(securityType, "sample", () -> security.sample(tick));
@@ -394,6 +395,22 @@ public class TrainDeviceManager {
 
     /** 认不出类型、类型当前未注册、或读档失败的存档条目：<b>原样保留</b>，下次写档原字节回写。 这类条目不会用默认实例、也不会用新数据覆盖。 */
     private final List<CompoundTag> preservedSystems = new ArrayList<>();
+    private CompoundTag opaqueTable;
+
+    // Only simulated trains own those records. An attached train derives both views from CDS.
+    private boolean carriageView(TrainDeviceSystemType<?> type) {
+        return train != null && (type == cn.kycraft.lattice.create.content.train.circuit.TrainCircuitSystem.TYPE
+                || type == cn.kycraft.lattice.create.content.train.security.TrainSecuritySystem.TYPE);
+    }
+
+    private static boolean readableTable(CompoundTag tag) {
+        if (tag.contains(TAG_FORMAT)
+                && (!tag.contains(TAG_FORMAT, Tag.TAG_INT) || tag.getInt(TAG_FORMAT) != CURRENT_FORMAT))
+            return false;
+        if (!tag.contains(TAG_SYSTEMS)) return !tag.contains(TAG_FORMAT);
+        return tag.get(TAG_SYSTEMS) instanceof ListTag list
+                && (list.isEmpty() || list.getElementType() == Tag.TAG_COMPOUND);
+    }
 
     /** 读档失败（已原样保留）的类型：既不会补建默认实例，也不允许被新实例顶掉。 */
     private final Set<TrainDeviceSystemType<?>> unreadableTypes = new HashSet<>();
@@ -421,6 +438,8 @@ public class TrainDeviceManager {
      * and filling missing context devices. Unknown entries and entries whose reader throws an
      * exception are kept as copies of their original NBT compounds for the next save. When
      * the system-list key is absent, only the configured context-device set is installed.
+     * Older train-level circuit and acquisition rows fill missing physical slots by carriage
+     * UUID. Unmatched, ambiguous and unreadable rows remain in the train save for recovery.
      * This also resets control adapters and refreshes the consist baseline and slowdown cache.
      *
      * @param tag train tag containing the saved device list
@@ -439,18 +458,35 @@ public class TrainDeviceManager {
         this.lastSerialized.clear();
         this.failureLog.clear();
 
-        if (!tag.contains(TAG_SYSTEMS)) {
+        opaqueTable = null;
+        if (!readableTable(tag)) {
+            opaqueTable = new CompoundTag();
+            for (var key : List.of(TAG_FORMAT, TAG_SYSTEMS))
+                if (tag.contains(key)) opaqueTable.put(key, tag.get(key).copy());
+            LOGGER.error("列车 {} 的设备表格式或容器无效，原表已保留", describeTrain());
+        }
+        if (opaqueTable != null || !tag.contains(TAG_SYSTEMS)) {
             // 升级前的存档，或列车 NBT 被其它模组重建过：没有设备数据，全部按上下文设备重建。
             for (TrainDeviceSystemType<?> type : TrainDeviceRegistry.CONTEXT) {
                 this.systems.put(type, existing.computeIfAbsent(type, key -> key.create(this)));
             }
-            LOGGER.info("列车 {} 的存档中没有设备数据，已重建 {} 个上下文设备", describeTrain(), this.systems.size());
+
             resetConsistBaseline();
             updateCache();
             return;
         }
 
         ListTag systemList = tag.getList(TAG_SYSTEMS, Tag.TAG_COMPOUND);
+        var seen = new HashSet<TrainDeviceSystemType<?>>();
+        var duplicateViews = new HashSet<TrainDeviceSystemType<?>>();
+        for (Tag item : systemList) {
+            var id = ResourceLocation.tryParse(((CompoundTag) item).getString(TAG_SYSTEM_TYPE));
+            var type = id == null ? null : TrainDeviceRegistry.get(id);
+            if (type == null || seen.add(type)) continue;
+            if (carriageView(type)) duplicateViews.add(type);
+            else if (unreadableTypes.add(type))
+                LOGGER.error("列车 {} 的设备表重复声明 {}，保留全部原始条目", describeTrain(), id);
+        }
         for (int i = 0; i < systemList.size(); i++) {
             CompoundTag systemTag = systemList.getCompound(i);
             // 先留一份原始字节：迁移/读取可能就地改 tag，回写兜底用的必须是磁盘上的原样。
@@ -468,12 +504,19 @@ public class TrainDeviceManager {
                 preserved.add(raw);
                 continue;
             }
-            TrainDeviceSystem system = existing.get(type);
-            if (system == null) {
-                system = type.create(this);
+            if (carriageView(type)) {
+                if (duplicateViews.contains(type) || LegacyCarriageSystems.retainAfterRestore(train, type, raw))
+                    preserved.add(raw);
+                continue;
             }
+            if (unreadableTypes.contains(type)) {
+                preserved.add(raw);
+                continue;
+            }
+            TrainDeviceSystem system = existing.get(type);
             try {
-                system.read(systemTag);
+                if (system == null) system = type.create(this);
+                system.read(systemTag.copy());
             } catch (Exception e) {
                 // 不重置为默认实例（那等于把这条原始数据删掉），原样保留并跳过补建。
                 LOGGER.error("设备 {} 在列车 {} 上读档失败，该条目已原样保留（不补默认值、不覆盖）", typeId, describeTrain(), e);
@@ -517,18 +560,18 @@ public class TrainDeviceManager {
      * @param tag destination train NBT
      */
     public void write(CompoundTag tag) {
+        if (opaqueTable != null) {
+            for (var key : List.of(TAG_FORMAT, TAG_SYSTEMS)) {
+                if (opaqueTable.contains(key)) tag.put(key, opaqueTable.get(key).copy());
+                else tag.remove(key);
+            }
+            return;
+        }
         ListTag systemList = new ListTag();
         for (Map.Entry<TrainDeviceSystemType<?>, TrainDeviceSystem> entry :
                 this.systems.entrySet()) {
             TrainDeviceSystemType<?> type = entry.getKey();
-            // The live train views are derived. The physical carriage already writes each CDS.
-            if (train != null
-                    && (type
-                                    == cn.kycraft.lattice.create.content.train.circuit
-                                            .TrainCircuitSystem.TYPE
-                            || type
-                                    == cn.kycraft.lattice.create.content.train.security
-                                            .TrainSecuritySystem.TYPE)) continue;
+            if (carriageView(type)) continue;
             ResourceLocation id = TrainDeviceRegistry.getKey(type);
             if (id == null || TrainDeviceRegistry.get(id) != type) {
                 LOGGER.error("列车 {} 的设备 {} 已失去注册绑定，跳过本次序列化", describeTrain(), type);

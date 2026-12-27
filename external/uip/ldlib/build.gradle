@@ -26,13 +26,6 @@ test {
 
 sourceSets {
     contentTesting {
-        java {
-            srcDir 'src/contentTesting/java'
-        }
-        resources {
-            srcDir 'src/contentTesting/resources'
-        }
-
         compileClasspath += sourceSets.main.output
         runtimeClasspath += sourceSets.main.output
 
@@ -95,6 +88,7 @@ neoForge {
 
     unitTest {
         enable()
+        testedMod = mods.named(mod_id)
     }
 }
 

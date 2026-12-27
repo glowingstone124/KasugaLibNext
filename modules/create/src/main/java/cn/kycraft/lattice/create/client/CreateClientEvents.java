@@ -37,5 +37,6 @@ public final class CreateClientEvents {
         gameBus.addListener(ContraptionBogeyTickers::onClientTick);
         gameBus.addListener(ContraptionLodClient::levelUnloaded);
         gameBus.addListener(TrainDeviceClientEvents::onLogout);
+        gameBus.addListener(TrainDeviceClientEvents::tick);
     }
 }

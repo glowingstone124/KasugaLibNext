@@ -6,20 +6,18 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 
 /**
- * Explicit acquisition contract. No implicit world, mode, signal or gravity lookup. New real-time
- * inputs into LKJ require prior discussion of source, purpose and update cadence.
+ * Explicit acquisition contract. Implementations supply only measured channels.
+ * A missing optional conveys unavailability, including a missing speed at a possible standstill.
  */
 @FunctionalInterface
 public interface TrainSignalProvider {
-    /**
-     * Reads this provider's acquisition snapshot. A caller that polls the provider can
-     * distinguish missing readings from measured zero using the optional fields. The server's
-     * {@link TrainSecuritySystem#sample(long)} dispatch barrier consumes published bus events
-     * rather than invoking this method.
-     *
-     * @return the provider's current inputs
-     */
+    /** Sample the current source without borrowing measurements from other providers. */
     Input sample();
+
+    /** Equivalent sensors may vote together on one carriage. Empty means manual selection only. */
+    default String redundancyGroup() {
+        return "";
+    }
 
     /**
      * Clear queued transient events when acquisition ownership changes; retain current levels as
@@ -28,18 +26,9 @@ public interface TrainSignalProvider {
     default void resetTransientInput() {}
 
     /**
-     * A snapshot of the provider's optional readings and ordered extension messages.
-     * This speed field is in kilometres per hour; {@link TrainInputEvents.Speed} on the carriage
-     * bus uses metres per second.
-     *
-     * @param speedKph measured speed in kilometres per hour, when available
-     * @param distanceMeters measured distance in metres, when available
-     * @param runningMode running mode reported by the provider, when available
-     * @param locomotiveSignal provider's locomotive-signal indication, when available
-     * @param insulatedJoint current insulated-joint level, when available
-     * @param gameTick tick associated with this snapshot; the short constructor uses
-     *        {@link Long#MIN_VALUE} for an unspecified tick
-     * @param messages ordered acquisition messages, stored in an unmodifiable list
+     * One provider observation. Speed is in kilometres per hour and distance in metres.
+     * Game tick is the simulation sample time, or Long.MIN_VALUE for an unstamped input.
+     * Preserve the source's direction convention when converting from event-bus speed.
      */
     record Input(
             OptionalDouble speedKph,
@@ -83,12 +72,7 @@ public interface TrainSignalProvider {
                     List.of());
         }
 
-        /**
-         * Copies the readings and ordered messages into a snapshot labelled with a different tick.
-         *
-         * @param tick game tick to associate with the snapshot
-         * @return a new snapshot with the supplied tick
-         */
+        /** Stamp the observation without changing its measurements or event list. */
         public Input atTick(long tick) {
             return new Input(
                     speedKph,
@@ -100,11 +84,7 @@ public interface TrainSignalProvider {
                     messages);
         }
 
-        /**
-         * Creates an untimestamped snapshot with all readings absent and no messages.
-         *
-         * @return an empty acquisition snapshot
-         */
+        /** An unstamped observation with no measured channels or messages. */
         public static Input unavailable() {
             return new Input(
                     OptionalDouble.empty(),

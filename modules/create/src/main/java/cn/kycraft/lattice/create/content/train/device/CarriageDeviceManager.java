@@ -30,6 +30,8 @@ public final class CarriageDeviceManager {
     private final CarriageDeviceState.Store store;
     private final Map<CarriageSystemReg<?>, CarriageDeviceSystem> systems = new LinkedHashMap<>();
     private List<CarriageDeviceSystem> activeSystems = List.of();
+    private List<CarriageDeviceSystem> cycle = List.of();
+    private long cycleTick = Long.MIN_VALUE;
     private final TrainSecuritySystem security;
     private final TrainCircuitSystem circuit;
     private final CarriageEventBus information;
@@ -56,10 +58,7 @@ public final class CarriageDeviceManager {
         information = new CarriageEventBus(id);
         security = TrainSecuritySystem.local(this);
         circuit = TrainCircuitSystem.local(this);
-        circuit.lines()
-                .provide(
-                        cn.kycraft.lattice.create.content.train.circuit.CircuitLines.SPEED,
-                        security::sampledSpeed);
+        circuit.lines().provideSpeed(security::sampledSpeed, security::requiresSample);
     }
 
     void bind(TrainDeviceManager next, Carriage physical, int newIndex) {
@@ -127,6 +126,12 @@ public final class CarriageDeviceManager {
     public CarriageDeviceState.Store store() {
         return store;
     }
+
+    /** Checks an address without dereferencing a train after detach or a stale routing change. */
+    public boolean ownsRoute(TrainDeviceLocation address) {
+        return train != null && location(address.position()).sameRouting(address);
+    }
+
 
     /**
      * Obtains the manager for the currently attached train.
@@ -232,7 +237,13 @@ public final class CarriageDeviceManager {
     }
 
     void initialize() {
-        for (var type : CarriageSystemReg.initial()) getOrCreateSystem(type);
+        for (var type : CarriageSystemReg.initial()) {
+            try {
+                getOrCreateSystem(type);
+            } catch (RuntimeException failure) {
+                // The individual failure has been recorded. Keep loading the remaining systems.
+            }
+        }
     }
 
     /**
@@ -259,9 +270,16 @@ public final class CarriageDeviceManager {
     public <T extends CarriageDeviceSystem> T getOrCreateSystem(CarriageSystemReg<T> type) {
         T current = getSystem(type);
         if (current != null) return current;
-        T created = type.instantiate(this);
+        T created;
         String key = type.id().toString();
-        created.loadCarriage(store.saved(key));
+        try {
+            created = type.instantiate(this);
+            created.loadCarriage(store.saved(key));
+            store.failure(key, "load", null);
+        } catch (RuntimeException failure) {
+            store.failure(key, "load", failure);
+            throw failure;
+        }
         systems.put(type, created);
         activeSystems = List.copyOf(systems.values());
         store.persist(
@@ -275,7 +293,11 @@ public final class CarriageDeviceManager {
     }
 
     private void each(Consumer<CarriageDeviceSystem> operation) {
-        for (var system : activeSystems) {
+        each(activeSystems, operation);
+    }
+
+    private void each(List<CarriageDeviceSystem> roster, Consumer<CarriageDeviceSystem> operation) {
+        for (var system : roster) {
             try {
                 operation.accept(system);
             } catch (RuntimeException e) {
@@ -284,17 +306,24 @@ public final class CarriageDeviceManager {
         }
     }
 
+    void beginCycle(long tick) {
+        if (cycleTick == tick) return;
+        cycle = activeSystems;
+        cycleTick = tick;
+    }
+
     void inputs(Level level, long tick) {
         if (lastInputs == tick) return;
+        beginCycle(tick);
         lastInputs = tick;
-        each(s -> s.scan(level));
-        each(s -> s.updateInputs(level));
+        each(cycle, s -> s.scan(level));
+        each(cycle, s -> s.updateInputs(level));
     }
 
     void monitors(Level level, long tick) {
         if (lastMonitors == tick) return;
         lastMonitors = tick;
-        each(s -> s.updateMonitors(level));
+        each(cycle, s -> s.updateMonitors(level));
     }
 
     private long lastActuation = Long.MIN_VALUE;
@@ -314,24 +343,25 @@ public final class CarriageDeviceManager {
     }
 
     void prepareActuation(long tick) {
-        if (lastActuation != tick) each(s -> s.prepareActuation(tick));
+        if (lastActuation != tick) each(cycle, s -> s.prepareActuation(tick));
     }
 
     void exchange(long tick) {
-        if (lastActuation != tick) each(s -> s.exchange(tick));
+        if (lastActuation != tick) each(cycle, s -> s.exchange(tick));
     }
 
     void actuate(long tick) {
         if (lastActuation == tick) return;
         lastActuation = tick;
-        each(s -> s.actuate(tick));
+        each(cycle, s -> s.actuate(tick));
         information.dispatch(tick);
     }
 
     void tick(Level level) {
         if (lastTick == level.getGameTime()) return;
+        beginCycle(level.getGameTime());
         lastTick = level.getGameTime();
-        each(s -> s.tick(level));
+        each(cycle, s -> s.tick(level));
     }
 
     void disassemble(Direction direction, BlockPos pos) {

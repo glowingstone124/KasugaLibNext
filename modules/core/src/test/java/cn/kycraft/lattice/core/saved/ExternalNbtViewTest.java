@@ -245,7 +245,7 @@ class ExternalNbtViewTest {
     }
 
     @Test
-    void boundsConcurrentDecodesAndEvictsBoundedCaches() throws Exception {
+    void limitsParallelDecodersIndependentlyOfCompletionOrder() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(6);
         try {
             var clock = new AtomicLong(0L);
@@ -313,7 +313,6 @@ class ExternalNbtViewTest {
             }
 
             assertTrue(enteredTwo.await(5, TimeUnit.SECONDS));
-            Thread.sleep(50);
             assertEquals(2, maxObservedConcurrency.get(), "Must never exceed maxConcurrentDecodes");
             releaseGate.countDown();
             assertTrue(allDone.await(5, TimeUnit.SECONDS));
@@ -326,14 +325,38 @@ class ExternalNbtViewTest {
             tasks.forEach(Runnable::run);
             assertEquals(0L, budget.bufferedBytes());
 
-            // maxCachedValues = 3 -> earliest 2 of 5 values were evicted by LRU.
-            assertNull(view.get(ids.get(0)));
-            assertNull(view.get(ids.get(1)));
-            assertEquals("doc-2", view.get(ids.get(2)));
-            assertEquals("doc-3", view.get(ids.get(3)));
-            assertEquals("doc-4", view.get(ids.get(4)));
+            assertEquals(3, ids.stream().filter(id -> view.get(id) != null).count());
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void evictsByPublicationOrderWhenTheFirstWorkerFinishesLast() {
+        var jobs = new java.util.ArrayDeque<Runnable>();
+        var limits = new ExternalNbtView.Limits(64*1024, 1L<<20, 16, 3, 3, TimeUnit.SECONDS.toNanos(30));
+        var budget = new ExternalNbtView.SharedBudget(1<<20, 2, 16);
+        var view = new ExternalNbtView<String>(ResourceLocation.parse("lattice_test:completion"),
+                (tag, lookup) -> tag.getString("V"), limits, budget, () -> 0L, jobs::add,
+                net.minecraft.nbt.NbtIo::writeCompressed, false);
+        var session = new Object();
+        var ids = new ArrayList<UUID>();
+        for (int i = 0; i < 5; i++) {
+            UUID id = UUID.randomUUID();
+            ids.add(id);
+            var tag = new CompoundTag();
+            tag.putString("V", "doc-" + i);
+            view.encodeAndSend(9, id, tag, "tester",
+                    packet -> view.acceptPacket(packet, 9, session, null, Runnable::run));
+        }
+        assertEquals(2, jobs.size());
+        // Leave worker zero waiting while the second worker drains 1,2,3,4.
+        while (!jobs.isEmpty()) jobs.removeLast().run();
+        assertEquals("doc-0", view.get(ids.get(0)));
+        assertNull(view.get(ids.get(1)));
+        assertNull(view.get(ids.get(2)));
+        assertEquals("doc-3", view.get(ids.get(3)));
+        assertEquals("doc-4", view.get(ids.get(4)));
+        assertEquals(0, budget.bufferedBytes());
     }
 }

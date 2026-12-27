@@ -349,7 +349,7 @@ public final class CarriageEventBus {
         public void invalidate() {
             generation++;
             queue.removeIf(p -> p.source == this);
-            latest.entrySet().removeIf(e -> e.getKey().source.equals(id));
+            latest.values().removeIf(state -> state.source == this);
             replays.removeIf(r -> r.state.source == this);
         }
 
@@ -364,7 +364,7 @@ public final class CarriageEventBus {
         public void discardQueued(Type<?> type) {
             Objects.requireNonNull(type);
             queue.removeIf(p -> p.source == this && p.type.equals(type));
-            latest.remove(new Key(type, id));
+            latest.computeIfPresent(new Key(type, id), (key, state) -> state.source == this ? null : state);
             replays.removeIf(r -> r.state.source == this && r.state.type.equals(type));
         }
 

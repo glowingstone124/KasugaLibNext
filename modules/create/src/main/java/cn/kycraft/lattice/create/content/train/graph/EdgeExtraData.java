@@ -1,12 +1,10 @@
 package cn.kycraft.lattice.create.content.train.graph;
 
-import com.simibubi.create.content.trains.graph.TrackGraph;
 import cn.kycraft.lattice.create.content.train.signal.ResourcePalette;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Graph;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +24,9 @@ public class EdgeExtraData {
     public static final UUID passiveBoundaryGroup = UUID.fromString("00000000-0000-0000-0000-000000000000");
     HashMap<ResourceLocation, UUID> customBoundaryGroups = new HashMap<>();
     HashMap<ResourceLocation, EdgeExtraPayload> payload = new HashMap<>();
+    // Allocate recovery storage only on edges with an unreadable registered extension.
+    private Map<ResourceLocation, CompoundTag> unreadable = Map.of();
+
     /**
      * Encodes per-feature group IDs and payloads into distinct lists, preserving explicit null boundaries.
      *
@@ -53,38 +54,50 @@ public class EdgeExtraData {
             entryTag.put("Data", entry.getValue().write());
             payloadTag.add(entryTag);
         }
+        unreadable.forEach((id, saved) -> {
+            var row = saved.copy();
+            row.putInt("Id", resourcePalette.encode(id));
+            payloadTag.add(row);
+        });
         tag.put("Payload", payloadTag);
         return tag;
     }
 
-    /**
-     * Merges stored group entries and recognized payloads into the current maps. Entries absent from the input retain their existing values.
-     *
-     * @param data stored edge state
-     * @param resourcePalette palette resolving encoded feature identifiers
-     */
+    /** Decodes a directed edge, retaining only records handled by installed extensions. */
     public void read(CompoundTag data, ResourcePalette resourcePalette) {
+        read(data, resourcePalette, new RailwayLoadReport());
+    }
+
+    void read(CompoundTag data, ResourcePalette resourcePalette, RailwayLoadReport report) {
+        customBoundaryGroups.clear();
+        payload.clear();
+        unreadable = Map.of();
         ListTag tag = data.getList("BoundaryGroups", Tag.TAG_COMPOUND);
         for(int i=0;i<tag.size();i++){
             CompoundTag entryTag = tag.getCompound(i);
+            var feature = resourcePalette.decode(entryTag.getInt("Id"));
+            if (!report.hasSection(feature)) continue;
             UUID value;
             if(!entryTag.getBoolean("NullValue")){
                 value = entryTag.getUUID("Value");
             } else value = null;
-            customBoundaryGroups.put(
-                    resourcePalette.decode(entryTag.getInt("Id")),
-                    value
-            );
+            customBoundaryGroups.put(feature, value);
         }
 
         ListTag payloadTag = data.getList("Payload", Tag.TAG_COMPOUND);
         for(int i=0;i<payloadTag.size();i++){
             CompoundTag entryTag = payloadTag.getCompound(i);
-            EdgeExtraPayloadType<?> type = EdgeExtraPayloadRegistry.get(resourcePalette.decode(entryTag.getInt("Id")));
-            if(type == null)
-                continue;
-            EdgeExtraPayload payload = (EdgeExtraPayload) type.read(entryTag.getCompound("Data"));
-            this.payload.put(resourcePalette.decode(entryTag.getInt("Id")), payload);
+            var id = resourcePalette.decode(entryTag.getInt("Id"));
+            EdgeExtraPayloadType<?> type = report.payloadType(id);
+            if (type == null) continue;
+            try {
+                var value = type.read(entryTag.getCompound("Data").copy());
+                payload.put(id, Objects.requireNonNull(value, "Null railway payload"));
+            } catch (RuntimeException failure) {
+                report.failed(id, failure);
+                if (unreadable.isEmpty()) unreadable = new HashMap<>();
+                unreadable.put(id, entryTag.copy());
+            }
         }
     }
 
@@ -132,21 +145,6 @@ public class EdgeExtraData {
         return customBoundaryGroups.getOrDefault(featureName, passiveBoundaryGroup);
     }
 
-    /**
-     * Resolves the feature's group against the owning graph.
-     *
-     * @param graph graph providing the default segment ID
-     * @param featureName boundary feature identifier
-     * @return the explicit non-passive group, or the graph ID for a missing, null or passive value
-     */
-    public UUID getEffectiveBoundaryFeature(TrackGraph graph, ResourceLocation featureName) {
-        UUID id = customBoundaryGroups.get(featureName);
-        if(id == null || passiveBoundaryGroup.equals(id)){
-            return graph.id;
-        }
-        return id;
-    }
-
     void collectReferencedSegments(Map<ResourceLocation, Set<UUID>> referenced) {
         for (Map.Entry<ResourceLocation, UUID> entry : customBoundaryGroups.entrySet()) {
             UUID id = entry.getValue();
@@ -171,16 +169,19 @@ public class EdgeExtraData {
      * @param payload payload instance to retain for this edge
      */
     public void setPayload(EdgeExtraPayload payload) {
-        this.payload.put(EdgeExtraPayloadRegistry.getId(payload.getType()), payload);
+        var id = EdgeExtraPayloadRegistry.getId(payload.getType());
+        if (unreadable.containsKey(id)) unreadable.remove(id);
+        this.payload.put(id, payload);
     }
 
     /**
      * Returns a cached payload or creates one with the registered type's factory on first access.
      *
      * @param featureName payload type identifier
-     * @return the cached or newly created payload, or null when no type or value is available
+     * @return the cached or newly created payload, or null when the type is absent or its saved data failed to decode
      */
     public EdgeExtraPayload getPayload(ResourceLocation featureName) {
+        if (unreadable.containsKey(featureName)) return null;
         return payload.computeIfAbsent(featureName, (x)->{
             EdgeExtraPayloadType<?> type = EdgeExtraPayloadRegistry.get(featureName);
             if(type == null)

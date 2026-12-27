@@ -6,9 +6,8 @@ import com.simibubi.create.content.trains.graph.*;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import cn.kycraft.lattice.create.CreateModBeans;
-import cn.kycraft.lattice.create.content.train.device.TrainDeviceProvider;
+import cn.kycraft.lattice.create.content.train.device.TrainDeviceManager;
 import cn.kycraft.lattice.create.content.train.graph.*;
-import cn.kycraft.lattice.create.mixins.TrainMixin;
 import cn.kycraft.lattice.structure.Pair;
 import net.createmod.catnip.data.Couple;
 import net.createmod.catnip.data.Iterate;
@@ -23,64 +22,77 @@ import java.util.function.Predicate;
 public class CustomTrackSegmentPropagator{
     @Inject()
     RailwayManager railwayManager;
-    public void propagate(TrackGraph graph, CustomBoundary boundary, boolean direction){
-        UUID segmentId = UUID.randomUUID();
 
-        CustomTrackSegment segment = BoundarySegmentRegistry.createSegment(boundary, segmentId);
+    record End(CustomBoundary boundary, boolean side) {}
 
-        ResourceLocation featureName = BoundarySegmentRegistry.getFeatureName(boundary);
-
-
+    /**
+     * Resolves a connected circuit before publishing any of its sides. An incomplete graph
+     * withdraws every visited side and edge together and schedules the affected sides for retry.
+     */
+    public void propagate(TrackGraph graph, CustomBoundary boundary, boolean direction) {
+        ResourceLocation feature = BoundarySegmentRegistry.getFeatureName(boundary);
         RailwayData data = railwayManager.getData();
-
-        GraphExtraData extraData = data.withGraph(graph);
-
-        TrackGraphSync sync = Create.RAILWAYS.sync;
-
-        data.removeSegment(featureName, boundary.getGroupId(direction));
-        boundary.setSegment(direction, segmentId);
-
-        walk(
-                graph,
-                featureName,
-                boundary,
-                (EdgePointType<? super CustomBoundary>) boundary.getType(),
-                direction,
-                (val)->{
-                    TrackNode node = val.getFirst();
-                    CustomBoundary newBoundary = (CustomBoundary) val.getSecond();
-                    UUID currentGroup = newBoundary.getGroupId(newBoundary.isPrimary(node));
-                    data.removeSegment(featureName, currentGroup);
-                    newBoundary.setSegmentAndUpdate(newBoundary.isPrimary(node), segmentId);
-                    sync.pointAdded(graph, newBoundary);
+        var updates = new SegmentUpdates();
+        var ends = new LinkedHashSet<End>();
+        ends.add(new End(boundary, direction));
+        var edges = new ArrayList<EdgeExtraData>();
+        boolean complete = walk(graph, feature, boundary,
+                (EdgePointType<? super CustomBoundary>) boundary.getType(), direction,
+                pair -> {
+                    CustomBoundary next = (CustomBoundary) pair.getSecond();
+                    ends.add(new End(next, next.isPrimary(pair.getFirst())));
                     return true;
-                },
-                (val)->{
-                    if(val.hasBoundaryFeature(featureName) && !EdgeExtraData.passiveBoundaryGroup.equals(val.getBoundaryFeature(featureName))){
-                        data.removeSegment(featureName, val.getBoundaryFeature(featureName));
-                    }
-                    // TrackEdgeLocation location = extraData.findLocationOf(val);
-                    val.setBoundaryFeature(featureName, segmentId);
-                    return true;
-                },
-                (immediateBoundary)->{
-                    data.removeSegment(featureName, immediateBoundary.getGroupId(!direction));
-                    immediateBoundary.setSegmentAndUpdate(!direction, segmentId);
-                },
-                false
-        );
-        data.addSegment(featureName, segmentId, segment);
+                }, edges::add, null, false, updates);
+        if (!complete) {
+            if (withdrawIncomplete(data, feature, ends, edges)) {
+                for (End end : ends) Create.RAILWAYS.sync.pointAdded(graph, end.boundary);
+                graph.markDirty();
+                updates.send(graph);
+            }
+            return;
+        }
+        UUID id = UUID.randomUUID();
+        CustomTrackSegment segment = BoundarySegmentRegistry.createSegment(boundary, id);
+        var retired = new LinkedHashSet<UUID>();
+        for (End end : ends) retired.add(end.boundary.getGroupId(end.side));
+        for (EdgeExtraData edge : edges) retired.add(edge.getBoundaryFeature(feature));
+        retired.remove(EdgeExtraData.passiveBoundaryGroup);
+        for (UUID old : retired) data.removeSegment(feature, old);
+        for (End end : ends) end.boundary.setSegmentAndUpdate(end.side, id);
+        for (EdgeExtraData edge : edges) edge.setBoundaryFeature(feature, id);
+        data.addSegment(feature, id, segment);
+        for (End end : ends) Create.RAILWAYS.sync.pointAdded(graph, end.boundary);
+        graph.markDirty();
+        updates.send(graph);
     }
 
+    static boolean withdrawIncomplete(RailwayData data, ResourceLocation feature,
+                                      Collection<End> ends, Collection<EdgeExtraData> edges) {
+        var retired = new LinkedHashSet<UUID>();
+        for (End end : ends) {
+            retired.add(end.boundary.getGroupId(end.side));
+            end.boundary.setSegment(end.side, null);
+            end.boundary.markDirty(end.side);
+        }
+        for (var edge : edges) {
+            if (edge.hasCustomBoundaryInThisEdge(feature)) continue;
+            retired.add(edge.getBoundaryFeature(feature));
+            edge.setBoundaryFeaturePassive(feature);
+        }
+        retired.remove(null);
+        retired.remove(EdgeExtraData.passiveBoundaryGroup);
+        for (var id : retired) data.removeSegment(feature, id);
+        return !retired.isEmpty();
+    }
+
+    /** Rechecks all registered boundary types at a node in a single train notification batch. */
     public void notifyNewNode(TrackGraph graph, TrackNode node){
+        var updates = new SegmentUpdates();
         for (EdgePointType<? extends CustomBoundary> boundary : BoundarySegmentRegistry.getBoundaries()) {
-            List<Couple<TrackNode>> frontier = new ArrayList<>();
+            Deque<Couple<TrackNode>> frontier = new ArrayDeque<>();
             frontier.add(Couple.create(node, (TrackNode) null));
             ResourceLocation featureName = BoundarySegmentRegistry.getFeatureName(boundary);
 
-            RailwayData data = railwayManager.getData();
-
-            GraphExtraData extraData = data.withGraph(graph);
 
             walk(graph, featureName, frontier, (EdgePointType<? super CustomBoundary>) boundary, (pair)->{
                 TrackNode node1 = pair.getFirst();
@@ -93,10 +105,12 @@ public class CustomTrackSegmentPropagator{
                     return true;
                 }
                 return false;
-            },false);
+            }, false, updates);
         }
+        updates.send(graph);
     }
 
+    /** Invalidates both sides before notifying trains that touched either side. */
     public void onRemoved(TrackGraph graph, CustomBoundary customBoundary) {
         ResourceLocation featureName = BoundarySegmentRegistry.getFeatureName(customBoundary);
         if (featureName == null) return;
@@ -104,7 +118,7 @@ public class CustomTrackSegmentPropagator{
         RailwayData data = railwayManager.getData();
         if (data == null) return;
 
-        GraphExtraData extraData = data.withGraph(graph);
+        var updates = new SegmentUpdates();
 
         for(boolean front : Iterate.trueAndFalse){
             // A section bounded on the same edge has no intervening edge data to retire it.
@@ -130,10 +144,7 @@ public class CustomTrackSegmentPropagator{
                         }
                         return false;
                     },
-                    (immediateBoundary)->{
-                        immediateBoundary.markDirty(!front);
-                    },
-                    false
+                    null, false, updates
             );
         }
         // If Create migrates this boundary onto a rebuilt edge after node removal/merge,
@@ -142,8 +153,13 @@ public class CustomTrackSegmentPropagator{
             customBoundary.setSegment(front, null);
             customBoundary.markDirty(front);
         }
+        updates.send(graph);
     }
 
+    /**
+     * Walks from one side of a boundary. Returning true from either predicate includes the
+     * corresponding edge in the train update sent after traversal.
+     */
     public void walk(
             TrackGraph graph,
             ResourceLocation featureName,
@@ -154,6 +170,24 @@ public class CustomTrackSegmentPropagator{
             Predicate<EdgeExtraData> nonBoundaryCallback,
             Consumer<CustomBoundary> immedateBoundaryConsumer,
             boolean forCollection
+    ) {
+
+        var updates = new SegmentUpdates();
+        walk(graph, featureName, boundary, boundaryEdgePointType, front, boundaryCallback,
+                nonBoundaryCallback, immedateBoundaryConsumer, forCollection, updates);
+        updates.send(graph);
+    }
+
+    private boolean walk(
+            TrackGraph graph,
+            ResourceLocation featureName,
+            CustomBoundary boundary,
+            EdgePointType<? super CustomBoundary> boundaryEdgePointType,
+            boolean front,
+            Predicate<Pair<TrackNode, ? super CustomBoundary>> boundaryCallback,
+            Predicate<EdgeExtraData> nonBoundaryCallback,
+            Consumer<CustomBoundary> immedateBoundaryConsumer,
+            boolean forCollection, SegmentUpdates updates
     ) {
 
         Couple<TrackNodeLocation> edgeLocation = boundary.edgeLocation;
@@ -167,12 +201,11 @@ public class CustomTrackSegmentPropagator{
         TrackEdge startEdge = startEdges.get(front);
         TrackEdge oppositeEdge = startEdges.get(!front);
 
-        if (startEdge == null)
-            return;
+        if (startEdge == null || oppositeEdge == null) return false;
 
         if (!forCollection) {
-            // Lattice.STACKS.RAILWAY.sync.edgeExtraDataChanged(graph, node1, node2, startEdge, oppositeEdge);
-            notifyTrains(featureName, graph, startEdge, oppositeEdge);
+            updates.add(featureName, startEdge);
+            updates.add(featureName, oppositeEdge);
         }
 
         // Check for signal on the same edge
@@ -180,32 +213,35 @@ public class CustomTrackSegmentPropagator{
         CustomBoundary immediateBoundary = (CustomBoundary) startEdge.getEdgeData()
                 .next(boundaryEdgePointType, boundary.getLocationOn(startEdge));
         if (immediateBoundary != null) {
-            immedateBoundaryConsumer.accept(immediateBoundary);
-            return;
+            // On a shared edge each point has its own endpoint order. Approach the
+            // target from the source node, just as for a boundary across a switch.
+            if (immedateBoundaryConsumer != null) immedateBoundaryConsumer.accept(immediateBoundary);
+            else boundaryCallback.test(Pair.of(startEdge.node1, immediateBoundary));
+            return true;
         }
 
         // Search for any connected signals
-        List<Couple<TrackNode>> frontier = new ArrayList<>();
+        Deque<Couple<TrackNode>> frontier = new ArrayDeque<>();
         frontier.add(Couple.create(node2, node1));
-        walk(
+        return walk(
                 graph,
                 featureName,
                 frontier,
                 boundaryEdgePointType,
                 boundaryCallback,
                 nonBoundaryCallback,
-                forCollection
+                forCollection, updates
         );
     }
 
-    private void walk(
+    private boolean walk(
             TrackGraph graph,
             ResourceLocation featureName,
-            List<Couple<TrackNode>> frontier,
+            Deque<Couple<TrackNode>> frontier,
             EdgePointType<? super CustomBoundary> boundaryEdgePointType,
             Predicate<Pair<TrackNode, ? super CustomBoundary>> circuitCallback,
             Predicate<EdgeExtraData> nonBoundaryCallback,
-            boolean forCollection
+            boolean forCollection, SegmentUpdates updates
     ) {
         // Adapted from Create (Copyright (c) 2019 simibubi, MIT). See META-INF/licenses/lattice/rail-compat/Create-1.18.txt.
         // https://github.com/Creators-of-Create/Create/blob/mc1.18/dev/src/main/java/com/simibubi/create/content/trains/signal/SignalPropagator.java#L91
@@ -214,7 +250,7 @@ public class CustomTrackSegmentPropagator{
         GraphExtraData graphExtraData = railwayManager.getData().withGraph(graph);
 
         while (!frontier.isEmpty()) {
-            Couple<TrackNode> couple = frontier.remove(0);
+            Couple<TrackNode> couple = frontier.removeFirst();
             TrackNode currentNode = couple.getFirst();
             TrackNode prevNode = couple.getSecond();
 
@@ -238,6 +274,7 @@ public class CustomTrackSegmentPropagator{
 
                 TrackEdge oppositeEdge = graph.getConnectionsFrom(nextNode)
                         .get(currentNode);
+                if (oppositeEdge == null) return false;
                 visited.add(oppositeEdge);
 
                 for (boolean flip : Iterate.falseAndTrue) {
@@ -248,23 +285,17 @@ public class CustomTrackSegmentPropagator{
                     // no boundary- update group of edge
                     if (!extraData.hasCustomBoundaryInThisEdge(featureName)) {
                         if (nonBoundaryCallback.test(extraData)) {
-                            notifyTrains(featureName, graph, currentEdge);
-                            // Lattice.STACKS.RAILWAY.sync.edgeExtraDataChanged(graph, currentNode, nextNode, edge, oppositeEdge);
+                            updates.add(featureName, currentEdge);
                         }
                         continue;
                     }
 
                     // other/own boundary found
                     CustomBoundary nextBoundary = (CustomBoundary) signalData.next(boundaryEdgePointType, 0);
-                    if (nextBoundary == null)
-                        continue;
+                    if (nextBoundary == null) return false;
                     if (circuitCallback.test(Pair.of(currentNode, nextBoundary))) {
-                        notifyTrains(featureName, graph, edge, oppositeEdge);
-                        // currentEdge.getEdgeData()
-                        //        .refreshIntersectingSignalGroups(graph);
-                        // @TODO: Notify ourselves sync module to notify edge data changed
-                        // Lattice.STACKS.RAILWAY.sync.edgeExtraDataChanged(graph, currentNode, nextNode, edge, oppositeEdge);
-
+                        updates.add(featureName, edge);
+                        updates.add(featureName, oppositeEdge);
                     }
                     continue EdgeWalk;
                 }
@@ -272,18 +303,42 @@ public class CustomTrackSegmentPropagator{
                 frontier.add(Couple.create(nextNode, currentNode));
             }
         }
+        return true;
     }
 
+    /** Sends one update per train with at least one wheel on a supplied directed edge. */
     public static void notifyTrains(ResourceLocation segmentType, TrackGraph graph, TrackEdge... edges) {
-        for (TrackEdge trackEdge : edges) {
+        var updates = new SegmentUpdates();
+        for (TrackEdge edge : edges) updates.add(segmentType, edge);
+        updates.send(graph);
+    }
+
+    // Local to a topology operation so nested updates and subsequent edits remain independent.
+    private static final class SegmentUpdates {
+        private final Map<ResourceLocation, Set<TrackEdge>> changes = new LinkedHashMap<>();
+
+        void add(ResourceLocation feature, TrackEdge edge) {
+            if (edge != null) {
+                changes.computeIfAbsent(feature, key -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                        .add(edge);
+            }
+        }
+
+        void send(TrackGraph graph) {
+            if (changes.isEmpty()) return;
+            Set<ResourceLocation> hits = new LinkedHashSet<>();
             for (Train train : Create.RAILWAYS.trains.values()) {
-                if (train.graph != graph)
-                    continue;
-                train.forEachTravellingPoint(tp -> {
-                    if (tp.edge == trackEdge){
-                        ((TrainDeviceProvider) train).lattice$getDeviceManager().onSegmentUpdated(segmentType);
+                if (train.graph != graph) continue;
+                hits.clear();
+                train.forEachTravellingPoint(point -> {
+                    if (hits.size() == changes.size()) return;
+                    for (var change : changes.entrySet()) {
+                        if (change.getValue().contains(point.edge)) hits.add(change.getKey());
                     }
                 });
+                for (ResourceLocation type : hits) {
+                    TrainDeviceManager.getManager(train).onSegmentUpdated(type);
+                }
             }
         }
     }

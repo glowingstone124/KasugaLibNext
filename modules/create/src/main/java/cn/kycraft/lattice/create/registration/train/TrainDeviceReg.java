@@ -65,6 +65,7 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
     public final class Instance {
         private final D runtime;
         private Connection current;
+        private Mount mountedAt;
 
         private Instance(D runtime) {
             this.runtime = Objects.requireNonNull(runtime);
@@ -80,16 +81,46 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
         }
 
         /**
-         * Closes this instance's previous connection, then acquires the configured bindings at the new
-         * mount using the same runtime.
+         * Closes ordinary bindings before connecting the same runtime again. Explicitly shared
+         * bindings can transfer ownership on the same route. A route change closes every handle first.
          *
          * @param location route at which to mount the device
          * @return the new aggregate connection
+         * @throws IllegalStateException if an old handle fails to close. If the replacement was
+         *         already acquired, all its handles are released before the failure is reported.
          */
         public Connection mount(Mount location) {
-            if (current != null) current.close();
-            current = attach(location, runtime);
-            return current;
+            var old = current;
+            if (old != null && (mountedAt == null || location == null || mountedAt.location() == null
+                    || mountedAt.manager() != location.manager()
+                    || !mountedAt.id().equals(location.id())
+                    || !mountedAt.location().sameRouting(location.location()))) {
+                current = null;
+                mountedAt = null;
+                old.close();
+                old = null;
+            }
+            if (old != null) old.closeExclusive();
+            var next = attach(location, runtime, old);
+            if (old != null) {
+                old.relinquishShared(next);
+                current = null;
+                mountedAt = null;
+                try {
+                    old.close();
+                } catch (RuntimeException failure) {
+                    // No caller owns next yet, including any handles just transferred to it.
+                    try {
+                        next.close();
+                    } catch (RuntimeException cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
+                    throw failure;
+                }
+            }
+            mountedAt = location;
+            current = next;
+            return next;
         }
 
         /**
@@ -170,7 +201,8 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
         return this;
     }
 
-    private final List<BiFunction<Mount, D, AutoCloseable>> bindings = new ArrayList<>();
+    private record Binding<D>(BiFunction<Mount, D, AutoCloseable> acquire, boolean shared) {}
+    private final List<Binding<D>> bindings = new ArrayList<>();
     private final DeviceReg<D> device;
 
     private TrainDeviceReg(DeviceReg<D> device) {
@@ -206,7 +238,21 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
      * @return this binding for further configuration
      */
     public TrainDeviceReg<D> connect(BiFunction<Mount, D, AutoCloseable> binding) {
-        bindings.add(Objects.requireNonNull(binding));
+        bindings.add(new Binding<>(Objects.requireNonNull(binding), false));
+        return this;
+    }
+
+    /**
+     * Registers an idempotent acquisition that can overlap its previous handle on the same route.
+     * Returning that identical handle transfers ownership to the new connection. A failed acquisition
+     * leaves the previous shared handle live. Use {@link #connect(BiFunction)} for runtime-wide detach
+     * callbacks or any binding that must close before it can reconnect.
+     *
+     * @param binding acquisition returning a shared handle or an independently releasable new handle
+     * @return this binding
+     */
+    public TrainDeviceReg<D> connectShared(BiFunction<Mount, D, AutoCloseable> binding) {
+        bindings.add(new Binding<>(Objects.requireNonNull(binding), true));
         return this;
     }
 
@@ -258,12 +304,18 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
      * @return one connection owning all successfully acquired handles
      */
     public Connection attach(Mount mount, D instance) {
+        return attach(mount, instance, null);
+    }
+
+    private Connection attach(Mount mount, D instance, Connection previous) {
         var active = new Connection();
         try {
             for (var binding : bindings)
-                active.parts.add(Objects.requireNonNull(binding.apply(mount, instance)));
+                active.parts.add(new Connection.Part(
+                        Objects.requireNonNull(binding.acquire().apply(mount, instance)), binding.shared()));
             return active;
         } catch (RuntimeException e) {
+            if (previous != null) active.relinquishShared(previous);
             try {
                 active.close();
             } catch (RuntimeException failure) {
@@ -278,7 +330,18 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
      * device runtime.
      */
     public static final class Connection implements AutoCloseable {
-        private final List<AutoCloseable> parts = new ArrayList<>();
+        private record Part(AutoCloseable handle, boolean shared) {}
+        private final List<Part> parts = new ArrayList<>();
+
+        // Idempotent registrars can return a handle that is still owned by the surviving binding.
+        private void relinquishShared(Connection owner) {
+            parts.removeIf(part -> part.shared && owner.parts.stream()
+                    .anyMatch(p -> p.shared && p.handle == part.handle));
+        }
+
+        private void closeExclusive() {
+            closeParts(false);
+        }
 
         /**
          * Releases the acquired handles in reverse order. Exceptions from close operations are collected
@@ -288,10 +351,15 @@ public final class TrainDeviceReg<D extends InstalledDevice> {
          * are suppressed
          */
         public void close() {
+            closeParts(true);
+        }
+
+        private void closeParts(boolean includeShared) {
             IllegalStateException failure = null;
-            while (!parts.isEmpty()) {
+            for (int i = parts.size() - 1; i >= 0; i--) {
+                if (!includeShared && parts.get(i).shared) continue;
                 try {
-                    parts.removeLast().close();
+                    parts.remove(i).handle.close();
                 } catch (Exception e) {
                     if (failure == null)
                         failure = new IllegalStateException("Device disconnect failed");

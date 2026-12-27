@@ -301,4 +301,142 @@ class CarriageDeviceManagerTest {
         assertNull(car.neighbour(true));
         assertNull(car.neighbour(false));
     }
+
+    @Test
+    void connectedMastersSuppressHandlesUntilTheDriverReleasesOneEnd() {
+        var independent = TrainDeviceManager.getManager(train(1));
+        var control = independent.carriages().getFirst();
+        master(control, CabCommand.Reverser.FORWARD);
+        var manager = TrainDeviceManager.getManager(train(2));
+        var front = manager.carriages().getFirst();
+        var rear = manager.carriages().getLast();
+        master(front, CabCommand.Reverser.FORWARD);
+        var other = master(rear, CabCommand.Reverser.REVERSE);
+        other.submit(new CabInput(CabCommand.Reverser.REVERSE, .6, .2, .7, false));
+        manager.prepareControl(null, 1);
+        independent.prepareControl(null, 1);
+        assertFalse(independent.circuit().sharedExecutionConflict());
+        assertFalse(control.circuit().resolution().emergency());
+        assertEquals(1, control.circuit().resolution().command().traction());
+        assertFalse(manager.circuit().sharedExecutionConflict());
+        TestControlLine.install(manager);
+        manager.prepareControl(null, 2);
+        independent.prepareControl(null, 2);
+        assertFalse(independent.circuit().sharedExecutionConflict());
+        assertFalse(control.circuit().resolution().emergency());
+        assertEquals(1, control.circuit().resolution().command().traction());
+        assertTrue(manager.circuit().sharedExecutionConflict());
+        assertEquals(0, rear.circuit().resolution().command().brake());
+        assertEquals(0, front.circuit().resolution().command().traction());
+        rear.circuit().releaseCab();
+        manager.prepareControl(null, 3);
+        independent.prepareControl(null, 3);
+        assertFalse(independent.circuit().sharedExecutionConflict());
+        assertFalse(control.circuit().resolution().emergency());
+        assertEquals(1, control.circuit().resolution().command().traction());
+        assertTrue(manager.circuit().following(rear.location(BlockPos.ZERO)));
+        assertEquals(1, rear.circuit().resolution().command().traction());
+        assertEquals(0, rear.circuit().resolution().command().brake());
+        other.submit(new CabInput(CabCommand.Reverser.REVERSE, 0, 0, 0, true));
+        manager.prepareControl(null, 4);
+        independent.prepareControl(null, 4);
+        assertFalse(independent.circuit().sharedExecutionConflict());
+        assertFalse(control.circuit().resolution().emergency());
+        assertEquals(1, control.circuit().resolution().command().traction());
+        assertTrue(rear.circuit().resolution().emergency());
+    }
+
+    @Test
+    void exceptionCutsTractionRequiresAZeroAndNeverSuppressesEmergency() {
+        var manager = TrainDeviceManager.getManager(train(2));
+        var car = manager.carriages().getFirst();
+        var follower = manager.carriages().getLast();
+        master(follower, CabCommand.Reverser.FORWARD);
+        follower.circuit().releaseCab();
+        TestControlLine.install(manager);
+        var cab = master(car, CabCommand.Reverser.FORWARD);
+        var circuit = car.circuit();
+        assertTrue(CreateDriveAdapter.step(manager, 1, .1).orElseThrow() > .1);
+        var faulty = ResourceLocation.parse("lattice_test:failed_constraints");
+        cn.kycraft.lattice.create.content.train.circuit.TrainCircuitProfiles.register(faulty,
+                (input, monitors) -> { throw new IllegalStateException("test"); });
+        circuit.selectProfile(faulty);
+        manager.prepareControl(null, 2);
+        assertTrue(circuit.protectionFault(car.location(BlockPos.ZERO)));
+        assertEquals(0, follower.circuit().resolution().command().traction());
+        assertEquals(0, circuit.resolution().command().traction());
+        assertEquals(0, circuit.resolution().command().brake());
+        circuit.selectProfile(cn.kycraft.lattice.create.content.train.circuit.TrainCircuitProfiles.BASIC);
+        manager.prepareControl(null, 3);
+        assertEquals(0, circuit.resolution().command().traction());
+        cab.submit(CabInput.idle());
+        manager.prepareControl(null, 4);
+        cab.submit(new CabInput(CabCommand.Reverser.FORWARD, 1, 0, 0, false));
+        manager.prepareControl(null, 5);
+        assertEquals(1, circuit.resolution().command().traction());
+        assertEquals(1, follower.circuit().resolution().command().traction());
+        var guard = circuit.registerMonitor(UUID.randomUUID(), "monitor");
+        guard.drive(new MonitorOutput(true, 1, true));
+        circuit.selectProfile(faulty);
+        assertTrue(CreateDriveAdapter.step(manager, 6, .1).orElseThrow() < .1);
+        assertTrue(manager.circuit().resolution().emergency());
+        assertEquals(0, circuit.resolution().command().traction());
+    }
+
+    @Test
+    void reverseAndZeroCannotReleaseAnEmergencyEvenWithZeroFallback() {
+        var manager = TrainDeviceManager.getManager(train(1));
+        var car = manager.carriages().getFirst();
+        var circuit = car.circuit();
+        var guard = circuit.registerMonitor(UUID.randomUUID(), "monitor");
+        guard.drive(new MonitorOutput(true, 1, true));
+        manager.prepareControl(null, 1);
+        guard.drive(MonitorOutput.clear());
+        var speed = cn.kycraft.lattice.create.content.train.circuit.CircuitLines.SPEED;
+        var moving = circuit.lines().provide(speed, () -> -.3);
+        circuit.lines().provide(speed, () -> 0);
+        circuit.resetEmergency();
+        manager.prepareControl(null, 2);
+        assertTrue(circuit.resolution().emergency());
+        moving.close();
+        circuit.resetEmergency();
+        manager.prepareControl(null, 3);
+        assertFalse(circuit.resolution().emergency());
+    }
+
+    @Test
+    void writerFailurePreservesOnlyTheLastCompleteSnapshotAndClearsOnRetry() {
+        var store = new CarriageDeviceState.Store();
+        var state = new CompoundTag();
+        state.putInt("n", 1);
+        store.persist("A", () -> state);
+        store.write();
+        state.putInt("n", 2);
+        store.persist("A", () -> { throw new IllegalStateException("test"); });
+        store.persist("B", () -> state);
+        var snapshot = store.write();
+        assertEquals(1, snapshot.getCompound("A").getInt("n"));
+        assertEquals(2, snapshot.getCompound("B").getInt("n"));
+        assertTrue(store.errors().containsKey("A/save"));
+        store.persist("A", () -> state);
+        assertEquals(2, store.write().getCompound("A").getInt("n"));
+        assertTrue(store.errors().isEmpty());
+    }
+
+    @Test
+    void localConflictTracksThePhysicalControlGroupWhenTheJumperChanges() {
+        var manager = TrainDeviceManager.getManager(train(2));
+        var line = TestControlLine.install(manager);
+        for (var car : manager.carriages()) master(car, CabCommand.Reverser.FORWARD);
+        long tick = 0;
+        for (boolean connected : new boolean[]{false, true, false}) {
+            line.connected = connected;
+            manager.prepareControl(null, ++tick);
+            assertEquals(connected, manager.circuit().sharedExecutionConflict());
+            for (var car : manager.carriages()) {
+                assertEquals(connected, manager.circuit().controlConflict(car.location(BlockPos.ZERO)));
+                assertEquals(connected, car.circuit().sharedExecutionConflict());
+            }
+        }
+    }
 }

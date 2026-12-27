@@ -49,6 +49,7 @@ public abstract class TrackGraphMixin {
 
     @Inject(method = "transferAll", at = @At("TAIL"))
     public void onTransferAll(TrackGraph toOther, CallbackInfo ci){
+        if (!RailwayManager.isServerThread()) return;
         GraphExtraData toOtherExtra = railwayManager.get().getData().withGraph(toOther);
         railwayManager.get().getData().withGraph(((TrackGraph) (Object)this)).transferAll(toOtherExtra);
     }
@@ -60,7 +61,7 @@ public abstract class TrackGraphMixin {
             TrackGraph target,
             CallbackInfo ci
     ){
-        if(level == null || level.isClientSide())
+        if (level == null || level.isClientSide() || !RailwayManager.isServerThread())
             return;
         Map<TrackNode, TrackEdge> connections = this.getConnectionsFrom(node);
         GraphExtraData targetExtraData = railwayManager.get().getData().withGraph(target);
@@ -75,7 +76,7 @@ public abstract class TrackGraphMixin {
             @Nullable BezierConnection turn,
             CallbackInfo ci
     ){
-        if(reader != null && reader.isClientSide()){
+        if (!RailwayManager.isServerThread() || (reader != null && reader.isClientSide())) {
             return;
         }
         final TrackGraph $this = ((TrackGraph) (Object)this);
@@ -93,7 +94,7 @@ public abstract class TrackGraphMixin {
             TrackNodeLocation location,
             CallbackInfoReturnable<Boolean> ci
     ){
-        if(reader == null || reader.isClientSide())
+        if (reader == null || reader.isClientSide() || !RailwayManager.isServerThread())
             return;
         RailwayData data = railwayManager.get().getData();
         if(data == null)
@@ -138,7 +139,7 @@ public abstract class TrackGraphMixin {
             TrackNodeLocation location,
             CallbackInfoReturnable<Boolean> cir
     ){
-        if (reader == null || reader.isClientSide() || !cir.getReturnValue())
+        if (reader == null || reader.isClientSide() || !cir.getReturnValue() || !RailwayManager.isServerThread())
             return;
         RailwayData data = railwayManager.get().getData();
         if (data == null)
@@ -198,7 +199,7 @@ public abstract class TrackGraphMixin {
 
     @Unique
     private static boolean lattice$isServerGraph(TrackGraph graph) {
-        return Create.RAILWAYS != null
+        return RailwayManager.isServerThread() && Create.RAILWAYS != null
                 && Create.RAILWAYS.trackNetworks != null
                 && Create.RAILWAYS.trackNetworks.get(graph.id) == graph;
     }

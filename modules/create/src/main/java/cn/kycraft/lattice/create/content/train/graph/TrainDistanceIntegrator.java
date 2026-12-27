@@ -22,8 +22,13 @@ public class TrainDistanceIntegrator {
                 : 0.0F;
     }
 
+    /**
+     * Return the signed distance accumulated since this observer's last read and
+     * advance only its baseline. The first read after creation or reset returns zero.
+     */
     public double getAndResetDistance(Object object) {
-        return objectDistances.computeIfAbsent(object, (i)->distance) - distance;
+        Double previous = objectDistances.put(object, distance);
+        return previous == null ? 0.0 : distance - previous;
     }
 
     public void resetDistance(Object object){

@@ -139,9 +139,9 @@ public abstract class RpcApi<T extends CustomPacketPayload, S extends RpcApi<T, 
     }
 
     /**
-     * Routes incoming request processing through the payload context's main-thread
-     * work queue. The context may execute the work immediately if already on that
-     * thread. This setting controls the request hook rather than the caller's future callbacks.
+     * Dispatches this endpoint through the payload context's main-thread executor.
+     * A handler already on that thread may run immediately. Without this call the
+     * handler inherits the thread chosen by the payload registrar.
      *
      * @return this endpoint for further configuration
      */

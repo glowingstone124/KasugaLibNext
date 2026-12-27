@@ -22,13 +22,29 @@ public class RailwayData extends SavedData {
 
     public RailwayData() {}
 
+    private record SegmentKey(ResourceLocation type, UUID id) {}
+    private final Map<SegmentKey, CompoundTag> unreadable = new LinkedHashMap<>();
+    private CompoundTag original;
+    private RuntimeException loadFailure;
+
+    void requireReadable() {
+        if (loadFailure != null)
+            throw new IllegalStateException("Cannot safely load railway data. Original NBT retained", loadFailure);
+    }
+
+    private Optional<RailwayLoadWarning> loadWarning = Optional.empty();
+
+    Optional<RailwayLoadWarning> loadWarning() {
+        return loadWarning;
+    }
 
     HashMap<ResourceLocation, HashMap<UUID, CustomTrackSegment>> segmentInstances = new HashMap<>();
 
     public HashMap<UUID, GraphExtraData> extraData = new HashMap<>();
 
-    public void createExtraData(UUID graphId){
-        this.extraData.computeIfAbsent(graphId, (id)->new GraphExtraData());
+    /** Connects the graph's edge changes to this world's save cycle. */
+    public void createExtraData(UUID graphId) {
+        extraData.computeIfAbsent(graphId, id -> new GraphExtraData(this::setDirty));
     }
 
     public void removeExtraData(UUID graphId){
@@ -84,42 +100,58 @@ public class RailwayData extends SavedData {
                 segmentListTag.add(segmentTag);
             }
         }
+        unreadable.values().forEach(row -> segmentListTag.add(row.copy()));
         tag.put("Segments", segmentListTag);
 
         return tag;
     }
 
+    /** Loads registered sections and extensions independently and reports unavailable type IDs. */
     public void read(CompoundTag compoundTag, DimensionPalette dimensions, ResourcePalette resourcePalette) {
+        var loadReport = new RailwayLoadReport();
         setDirty();
         extraData.clear();
         segmentInstances.clear();
+        unreadable.clear();
         ListTag extraDataTags = compoundTag.getList("ExtraData", Tag.TAG_COMPOUND);
         for(int i=0;i<extraDataTags.size();i++){
             CompoundTag tag = extraDataTags.getCompound(i);
             UUID id = tag.getUUID("Id");
-            GraphExtraData extraData = this.extraData.computeIfAbsent(id, (x)->new GraphExtraData());
-            extraData.read(tag.getCompound("Data"), dimensions, resourcePalette);
+            createExtraData(id);
+            extraData.get(id).read(tag.getCompound("Data"), dimensions, resourcePalette, loadReport);
         }
 
         ListTag segmentListTag = compoundTag.getList("Segments", ListTag.TAG_COMPOUND);
         for(int i=0;i<segmentListTag.size();i++){
             CompoundTag segmentTag = segmentListTag.getCompound(i);
             ResourceLocation featureName = ResourceLocation.tryParse(segmentTag.getString("FeatureName"));
-            //@TODO:Validate featureName
+            if (!loadReport.hasSection(featureName)) continue;
             UUID featureId = segmentTag.getUUID("FeatureId");
-            CustomTrackSegment segment = BoundarySegmentRegistry.createSegmentByFeatureName(featureName, featureId);
-            segment.read(segmentTag.getCompound("Data"));
+            CustomTrackSegment segment;
+            try {
+                segment = BoundarySegmentRegistry.createSegmentByFeatureName(featureName, featureId);
+                segment.read(segmentTag.getCompound("Data").copy());
+            } catch (RuntimeException failure) {
+                loadReport.failed(featureName, failure);
+                unreadable.put(new SegmentKey(featureName, featureId), segmentTag.copy());
+                continue;
+            }
             addSegment(featureName, featureId, segment);
         }
+        loadWarning = loadReport.warning();
     }
 
+    /** Retires an older instance if a graph rebuild reuses its section ID. */
     public void addSegment(ResourceLocation featureName, UUID featureId, CustomTrackSegment segment){
-        segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
+        unreadable.remove(new SegmentKey(featureName, featureId));
+        var old = segmentInstances.computeIfAbsent(featureName, (i)->new HashMap<>()).put(featureId, segment);
+        if (old != null && old != segment) old.onRemoved();
         setDirty();
     }
 
     public void removeSegment(ResourceLocation featureName, UUID featureId) {
         if (featureName == null || featureId == null) return;
+        if (unreadable.remove(new SegmentKey(featureName, featureId)) != null) setDirty();
         var segments = segmentInstances.get(featureName);
         if (segments == null) return;
         var removed = segments.remove(featureId);
@@ -204,6 +236,7 @@ public class RailwayData extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag compoundTag, HolderLookup.Provider provider) {
+        if (original != null) return original.copy();
         ResourcePalette palette = new ResourcePalette();
         DimensionPalette dimensions = new DimensionPalette();
         compoundTag.put("Data", this.write(dimensions, palette));
@@ -216,12 +249,75 @@ public class RailwayData extends SavedData {
         return new RailwayData();
     }
 
+    /**
+     * Keeps undecodable registered extensions for a later load. If the container itself is
+     * unreadable, retains the original NBT until the railway manager can fail outside
+     * DimensionDataStorage's missing-file fallback.
+     */
     public static RailwayData load(CompoundTag tag, HolderLookup.Provider provider) {
         RailwayData railwayData = new RailwayData();
-        ResourcePalette palette = ResourcePalette.read(tag);
-        DimensionPalette dimensions = DimensionPalette.read(tag);
-        railwayData.read(tag.getCompound("Data"), dimensions, palette);
+        // DimensionDataStorage treats an escaping decode exception as a missing file.
+        // Defer structural errors until the owner can stop startup outside that fallback.
+        try {
+            CompoundTag data = checkedData(tag);
+            ResourcePalette palette = ResourcePalette.read(tag);
+            DimensionPalette dimensions = DimensionPalette.read(tag);
+            railwayData.read(data, dimensions, palette);
+        } catch (RuntimeException failure) {
+            railwayData = new RailwayData();
+            railwayData.original = tag.copy();
+            railwayData.loadFailure = failure;
+        }
         return railwayData;
+    }
+
+    // getList/getCompound silently return empty containers on type mismatches.
+    // Check only the railway envelope. Extension-specific payloads belong to their own readers.
+    static CompoundTag checkedData(CompoundTag save) {
+        list(save, "DimensionPalette", Tag.TAG_COMPOUND);
+        list(save, "ResourcePalette", Tag.TAG_STRING);
+        var data = compound(save, "Data");
+        for (var row : list(data, "Segments", Tag.TAG_COMPOUND)) {
+            var segment = (CompoundTag) row;
+            if (!segment.hasUUID("FeatureId") || !segment.contains("FeatureName", Tag.TAG_STRING))
+                throw new IllegalArgumentException("Invalid railway segment identity");
+            compound(segment, "Data");
+        }
+        for (var row : list(data, "ExtraData", Tag.TAG_COMPOUND)) {
+            var graph = (CompoundTag) row;
+            if (!graph.hasUUID("Id")) throw new IllegalArgumentException("Invalid railway graph ID");
+            for (var item : list(compound(graph, "Data"), "EdgeExtraData", Tag.TAG_COMPOUND)) {
+                var edge = (CompoundTag) item;
+                var location = compound(edge, "Location");
+                compound(location, "First");
+                compound(location, "Second");
+                var fields = compound(edge, "Data");
+                for (var group : list(fields, "BoundaryGroups", Tag.TAG_COMPOUND)) {
+                    var entry = (CompoundTag) group;
+                    if (!entry.contains("Id", Tag.TAG_INT)
+                            || !entry.getBoolean("NullValue") && !entry.hasUUID("Value"))
+                        throw new IllegalArgumentException("Invalid railway group");
+                }
+                for (var payload : list(fields, "Payload", Tag.TAG_COMPOUND)) {
+                    var entry = (CompoundTag) payload;
+                    if (!entry.contains("Id", Tag.TAG_INT)) throw new IllegalArgumentException("Invalid payload ID");
+                    compound(entry, "Data");
+                }
+            }
+        }
+        return data;
+    }
+
+    private static CompoundTag compound(CompoundTag parent, String key) {
+        if (parent.get(key) instanceof CompoundTag value) return value;
+        throw new IllegalArgumentException("Expected railway compound " + key);
+    }
+
+    private static ListTag list(CompoundTag parent, String key, int type) {
+        if (!parent.contains(key)) return new ListTag();
+        if (parent.get(key) instanceof ListTag rows && (rows.isEmpty() || rows.getElementType() == type))
+            return rows;
+        throw new IllegalArgumentException("Invalid railway list " + key);
     }
 
     public void onEarlyGlobalTick(Level level) {

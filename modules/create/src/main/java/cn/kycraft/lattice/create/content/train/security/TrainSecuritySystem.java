@@ -2,9 +2,13 @@ package cn.kycraft.lattice.create.content.train.security;
 
 import cn.kycraft.lattice.create.content.train.device.*;
 
+import com.mojang.logging.LogUtils;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.*;
 import net.minecraft.resources.ResourceLocation;
+
+import org.slf4j.Logger;
 
 import java.util.*;
 
@@ -16,6 +20,9 @@ import java.util.*;
  */
 public final class TrainSecuritySystem extends TrainDeviceSystem
         implements ITrainDeviceRegistration<TrainSecuritySystem.Capability> {
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+
     /** Factory and registered type for the per-train carriage acquisition system. */
     public static final TrainDeviceSystemType<TrainSecuritySystem> TYPE =
             TrainDeviceSystemType.of(
@@ -58,9 +65,12 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         final Map<UUID, DeviceConnection> devices = new LinkedHashMap<>();
         final Set<UUID> bypassed = new HashSet<>();
         UUID selected;
+        String group = "";
+        int minimum = 1;
         TrainSecuritySystem owner;
         CarriageEventBus.Port control;
         long lastSample = Long.MIN_VALUE;
+        long lastDecision = Long.MIN_VALUE;
         double sampledSpeed;
         long tick = Long.MIN_VALUE;
 
@@ -118,12 +128,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         return List.copyOf(simulated.values());
     }
 
-    /**
-     * Reads the selected provider's accepted speed only for the local context's current sample tick.
-     * Speed events use metres per second; the returned value uses blocks per tick.
-     *
-     * @return signed current local speed in blocks per tick, or NaN when unavailable
-     */
+    /** Signed metres per simulation tick for the local decision, or NaN without a current sample. */
     public double sampledSpeed() {
         return local != null && local.lastSample != Long.MIN_VALUE && local.lastSample == local.tick
                 ? local.sampledSpeed
@@ -141,13 +146,9 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         return Objects.requireNonNull(local, "A physical carriage is required").bus;
     }
 
-    /**
-     * Retires the carriage's live acquisition ports and pending events and invalidates the sample tick
-     * without discarding saved selection policy.
-     */
+    /** Retires the local carriage route, including live device ports and retained input validity. */
     public void invalidateRoute() {
         retire(local);
-        local.lastSample = Long.MIN_VALUE;
     }
 
     /**
@@ -211,9 +212,12 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             old.port.relocate(location);
             return old;
         }
+        // Query the extension before retiring a valid port or attaching a replacement.
+        String group = capability.provider() == null ? ""
+                : Objects.requireNonNull(capability.provider().redundancyGroup());
         if (old != null) old.close();
-        var result =
-                new DeviceConnection(c, capability, c.bus.attach(location, id, capability.label()));
+        var result = new DeviceConnection(c, capability, group,
+                c.bus.attach(location, id, capability.label()));
         c.devices.put(id, result);
         return result;
     }
@@ -223,11 +227,16 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         private final Context context;
         private final Capability capability;
         private final CarriageEventBus.Port port;
+        private final AcquisitionFrame frame = new AcquisitionFrame();
+        private final String group;
+        private boolean resetFailed;
 
-        private DeviceConnection(Context c, Capability capability, CarriageEventBus.Port port) {
+        private DeviceConnection(Context c, Capability capability, String group, CarriageEventBus.Port port) {
             this.context = c;
             this.capability = capability;
             this.port = port;
+            this.group = group;
+            if (deviceId().equals(c.selected)) c.group = group;
         }
 
         /**
@@ -248,23 +257,12 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             return port.deviceId();
         }
 
-        /**
-         * Checks both the underlying port and ownership of its carriage context.
-         *
-         * @return whether the port is attached and the context belongs to this security system
-         */
+        /** False after detachment, replacement or transfer of this carriage context. */
         public boolean active() {
             return port.active() && context.owner == TrainSecuritySystem.this;
         }
 
-        /**
-         * Updates routing metadata while keeping the same carriage context and subscriptions.
-         *
-         * @param next new position and route within this carriage context
-         * @throws IllegalStateException if this connection is no longer active
-         * @throws IllegalArgumentException if the location is stale on the attached train or
-         *         selects a different carriage
-         */
+        /** Update the route on the same carriage. A stale connection or carriage change is rejected. */
         public void relocate(TrainDeviceLocation next) {
             if (!active()) throw new IllegalStateException("Stale device connection");
             if (TrainSecuritySystem.this.context(next) != context)
@@ -327,32 +325,51 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
                             || type.equals(TrainInputEvents.MODEL)
                             || type.equals(TrainInputEvents.JOINT)
                             || type.equals(TrainInputEvents.JOINT_LEVEL);
-            if (acquisition
-                    && (capability.provider() == null
-                            || !deviceId().equals(context.selected)
-                            || context.bypassed.contains(deviceId()))) return;
-            if (type.equals(TrainInputEvents.SPEED)) {
-                context.lastSample = tick;
-                context.sampledSpeed = ((TrainInputEvents.Speed) value).metersPerSecond() / 20;
-                context.control.emit(
-                        TrainInputEvents.VALIDITY,
-                        new TrainInputEvents.SourceValidity(context.selected, true, ""),
-                        tick);
+            if (acquisition) {
+                // Providers may publish a model just once, even before group selection.
+                // Cache it on its own frame without admitting any ineligible speed or pulses.
+                if (type.equals(TrainInputEvents.MODEL) && !group.isEmpty()) {
+                    frame.accept(value, tick);
+                    return;
+                }
+                if (!eligible()) return;
+                // A manually selected, non-redundant model is retained even without a speed pulse.
+                if (group.isEmpty() && type.equals(TrainInputEvents.MODEL)) port.emit(type, value, tick);
+                else frame.accept(value, tick);
+                return;
             }
             port.emit(type, value, tick);
         }
 
-        private void detach() {
-            port.close();
-            context.devices.remove(deviceId(), this);
-            if (capability.provider() != null) capability.provider().resetTransientInput();
+        private boolean eligible() {
+            return capability.provider() != null && active() && context.selected != null
+                    && !context.bypassed.contains(deviceId())
+                    && (deviceId().equals(context.selected)
+                            || !group.isEmpty() && group.equals(context.group));
         }
 
-        /**
-         * Detaches this device and its subscriptions. Closing the selected source reports loss
-         * of acquisition while preserving its selected ID for reconnection. Closing an inactive
-         * connection has no effect.
-         */
+        private void resetInput() {
+            frame.resetSamples();
+            if (capability.provider() == null) return;
+            try {
+                capability.provider().resetTransientInput();
+                resetFailed = false;
+            } catch (RuntimeException failure) {
+                // A faulty extension must not suppress invalidity or block other devices.
+                if (!resetFailed)
+                    LOGGER.warn("Failed to reset input {} on carriage {}", deviceId(), context.id, failure);
+                resetFailed = true;
+            }
+        }
+
+        private void detach() {
+            if (deviceId().equals(context.selected)) context.lastSample = Long.MIN_VALUE;
+            port.close();
+            context.devices.remove(deviceId(), this);
+            resetInput();
+        }
+
+        /** Detaches this port and revokes a selected source even if its reset callback fails. */
         public void close() {
             if (!active()) return;
             boolean selected = deviceId().equals(context.selected);
@@ -366,12 +383,26 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     }
 
     private void invalidate(Context c, UUID reportedSelection, String reason) {
+        publishInvalidity(c, reportedSelection, reason, true);
+    }
+
+    private void publishInvalidity(Context c, UUID reportedSelection, String reason, boolean disconnect) {
+        c.lastSample = Long.MIN_VALUE;
+        c.control.invalidate();
         var old = c.devices.get(c.selected);
         if (old != null) {
-            old.port.invalidate();
-            if (old.capability.provider() != null) old.capability.provider().resetTransientInput();
+            if (disconnect) {
+                old.port.invalidate();
+            } else {
+                // Missing votes and automatic failover leave independent channels connected.
+                old.port.discardQueued(TrainInputEvents.SPEED);
+                old.port.discardQueued(TrainInputEvents.TRACK_CODES);
+                old.port.discardQueued(TrainInputEvents.JOINT);
+                old.port.discardQueued(TrainInputEvents.JOINT_LEVEL);
+                if (!old.group.isEmpty()) old.port.discardQueued(TrainInputEvents.MODEL);
+            }
+            old.resetInput();
         }
-        c.lastSample = Long.MIN_VALUE;
         c.control.emit(
                 TrainInputEvents.VALIDITY,
                 new TrainInputEvents.SourceValidity(reportedSelection, false, reason),
@@ -400,13 +431,11 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     }
 
     /**
-     * Selects a registered acquisition provider on this carriage. Pending and retained input
-     * from the outgoing provider is invalidated; the incoming source starts by awaiting a
-     * fresh speed sample. Selecting an ID does not clear its bypass flag.
+     * Selects a registered provider and waits for a fresh speed sample on this carriage.
      *
-     * @param l current route for the carriage
-     * @param id registered acquisition device to select
-     * @throws IllegalArgumentException if the ID does not identify a registered provider
+     * @param l current carriage location
+     * @param id provider registered at this carriage
+     * @throws IllegalArgumentException if the device is absent or is not an input provider
      */
     public void selectProvider(TrainDeviceLocation l, UUID id) {
         Context c = context(l);
@@ -415,7 +444,8 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             throw new IllegalArgumentException("Unknown provider");
         invalidate(c, "采集来源切换");
         c.selected = id;
-        d.capability.provider().resetTransientInput();
+        c.group = d.group;
+        for (var source : c.devices.values()) source.frame.finish();
         invalidate(c, "等待新采样");
     }
 
@@ -429,6 +459,7 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         Context c = context(l);
         invalidate(c, null, "未选择采集来源");
         c.selected = null;
+        c.group = "";
     }
 
     /**
@@ -444,17 +475,33 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     public void setBypassed(TrainDeviceLocation l, UUID id, boolean value) {
         Context c = context(l);
         if (!c.devices.containsKey(id)) throw new IllegalArgumentException("Unknown provider");
+        c.devices.get(id).frame.finish();
         if (value) c.bypassed.add(id);
         else c.bypassed.remove(id);
         if (id.equals(c.selected)) invalidate(c, "采集来源旁路变更");
     }
 
+    /** Minimum agreeing sensors for all monitors on the same carriage. */
+    public int minimumSources(TrainDeviceLocation location) {
+        return context(location).minimum;
+    }
+
+    /** Applies to the next sampling cycle. A missing vote never counts as a zero speed. */
+    public void minimumSources(TrainDeviceLocation location, int minimum) {
+        if (minimum < 1 || minimum > 999999) throw new IllegalArgumentException("最少相同路数应为正整数");
+        context(location).minimum = minimum;
+    }
+
+    /** A selected sensor must prove speed itself, even when the consist reports zero. */
+    public boolean requiresSample() {
+        return local != null && local.selected != null;
+    }
+
     /**
-     * Dispatches already published local inputs and invalidates the selected source if no valid speed
-     * sample exists for this tick; an attached train delegates to its current physical cars. This does
-     * not poll providers.
-     *
-     * @param tick current acquisition tick
+     * Decide once per simulation tick after acquisition. Only current-tick speeds with
+     * the same frame and signed value agree. The current source breaks a tie only among
+     * largest groups meeting the minimum. Failure invalidates speed for this tick.
+     * All other channels come from the elected source on this carriage.
      */
     public void sample(long tick) {
         if (trainView()) {
@@ -462,34 +509,49 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
             return;
         }
         for (Context c : contexts()) {
-            if (c.control == null) continue;
+            if (c.control == null || c.lastDecision == tick) continue;
+            c.lastDecision = tick;
             c.tick = tick;
-            c.bus.dispatch(tick);
-            if (c.lastSample != tick) {
-                invalidate(c, "本tick无有效速度采样");
-                c.bus.dispatch(tick);
+            var candidates = new LinkedHashMap<UUID, AcquisitionFrame>();
+            for (var d : c.devices.values())
+                if (d.eligible()) candidates.put(d.deviceId(), d.frame);
+            UUID winner = AcquisitionFrame.elect(candidates, c.selected, c.minimum, tick);
+            if (winner == null) {
+                publishInvalidity(c, c.selected, c.selected == null ? "未选择采集来源" : "速度信号故障", false);
+            } else {
+                boolean switched = !winner.equals(c.selected);
+                if (switched) {
+                    publishInvalidity(c, c.selected, "采集来源切换", false);
+                    c.selected = winner;
+                }
+                var source = c.devices.get(winner);
+                c.sampledSpeed = source.frame.publish(source.port, tick, switched);
+                c.lastSample = tick;
+                c.control.emit(TrainInputEvents.VALIDITY,
+                        new TrainInputEvents.SourceValidity(winner, true, ""), tick);
             }
+            for (var d : c.devices.values()) d.frame.finish();
+            c.bus.dispatch(tick);
         }
     }
 
     /**
-     * Retires live devices on the matching physical route without deleting its saved source selection;
-     * an old train view does not disconnect a moved car.
+     * Detaches all ports and discards retained validity on native body unload. Source selection
+     * remains available when the carriage reconnects.
      *
-     * @param location carriage route to disconnect
+     * @param location current native body route
      */
     public void disconnect(TrainDeviceLocation location) {
         if (trainView()) {
             var car = manager.findCarriage(location.carriageId());
-            if (car != null && car.location(location.position()).sameRouting(location))
+            if (car != null && car.ownsRoute(location))
                 car.security().disconnect(location);
             return;
         }
+        if (cds != null && !cds.ownsRoute(location)) return;
         Context c = cds == null ? simulated.get(location.carriageId()) : local;
         if (c == null || c.owner != this || !c.id.equals(location.carriageId())) return;
-        for (var connection : List.copyOf(c.devices.values())) connection.detach();
-        c.bus.discardPending();
-        c.lastSample = Long.MIN_VALUE;
+        detachAll(c);
     }
 
     /**
@@ -583,10 +645,18 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         return providers(singleLocation());
     }
 
+    private void detachAll(Context c) {
+        c.lastDecision = Long.MIN_VALUE;
+        c.lastSample = Long.MIN_VALUE;
+        for (var device : List.copyOf(c.devices.values())) device.detach();
+        // The control port retains VALIDITY independently of the provider port.
+        if (c.control != null) c.control.invalidate();
+        c.bus.discardPending();
+    }
+
     private void retire(Context c) {
         if (c.owner != null && c.owner != this) return;
-        for (var device : List.copyOf(c.devices.values())) device.detach();
-        c.bus.discardPending();
+        detachAll(c);
         if (c.control != null) c.control.close();
         c.control = null;
         c.owner = null;
@@ -596,6 +666,8 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
         CompoundTag t = new CompoundTag();
         t.putUUID("CarriageId", c.id);
         if (c.selected != null) t.putUUID("Selected", c.selected);
+        t.putString("SourceGroup", c.group);
+        t.putInt("MinimumSources", c.minimum);
         ListTag bypass = new ListTag();
         for (UUID id : c.bypassed) bypass.add(StringTag.valueOf(id.toString()));
         t.put("Bypassed", bypass);
@@ -605,6 +677,8 @@ public final class TrainSecuritySystem extends TrainDeviceSystem
     private static Context readContext(UUID id, CompoundTag t) {
         Context c = new Context(id);
         c.selected = t.hasUUID("Selected") ? t.getUUID("Selected") : null;
+        c.group = t.getString("SourceGroup");
+        c.minimum = Math.clamp(t.getInt("MinimumSources"), 1, 999999);
         for (Tag v : t.getList("Bypassed", Tag.TAG_STRING))
             c.bypassed.add(UUID.fromString(v.getAsString()));
         return c;

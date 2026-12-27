@@ -1,6 +1,7 @@
 package cn.kycraft.lattice.create.mixins;
 
 import com.simibubi.create.content.trains.graph.TrackGraph;
+import cn.kycraft.lattice.create.content.train.graph.RailwayManager;
 import com.simibubi.create.content.trains.graph.TrackNode;
 import com.simibubi.create.content.trains.signal.SignalPropagator;
 import cn.kycraft.lattice.Lattice;
@@ -14,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class SignalPropagatorMixin {
     @Inject(method = "notifySignalsOfNewNode", at = @At("TAIL"))
     private static void onNotifySignalsOfNewNode(TrackGraph graph, TrackNode node, CallbackInfo callbackInfo){
+        if (!RailwayManager.isServerThread()) return;
         Lattice.getBean(CustomTrackSegmentPropagator.class).notifyNewNode(graph, node);
     }
 }

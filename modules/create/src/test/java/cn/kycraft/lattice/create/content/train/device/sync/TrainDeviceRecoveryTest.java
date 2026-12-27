@@ -121,4 +121,68 @@ class TrainDeviceRecoveryTest {
         assertEquals(TrainDeviceSyncPayload.Op.FULL, sent.getFirst().op());
         assertEquals(8, sent.getFirst().changed().getInt("value"));
     }
+
+    private void advance(int ticks, TrainDeviceSystem instance) {
+        for (int i = 0; i < ticks; i++)
+            TrainDeviceSyncClient.tick((id, key) -> instance, requests::add);
+    }
+
+    @Test
+    void lateReplacementAndLocalFailureReplayOnlyTheLatestImage() {
+        var reads = new ArrayList<Integer>();
+        class Target extends TrainDeviceSystem {
+            boolean ready;
+            Target(boolean ready) { super(null); this.ready = ready; }
+            @Override public void readSyncTag(CompoundTag data, int version) {
+                if (!ready) throw new IllegalStateException("pending");
+                reads.add(data.getInt("value"));
+                data.remove("value");
+            }
+        }
+        receive(TrainDeviceSyncPayload.full(train, 1, device, value(5)));
+        receive(TrainDeviceSyncPayload.delta(train, 2, 1, device, value(6), List.of()));
+        advance(50, null);
+        advance(50, new Target(true));
+        var replacement = new Target(false);
+        advance(5, replacement);
+        replacement.ready = true;
+        advance(60, replacement);
+        assertEquals(List.of(6,6), reads);
+        assertTrue(requests.isEmpty());
+        assertEquals(6, TrainDeviceSyncClient.getOrNull(train, device).getInt("value"));
+    }
+
+    @Test
+    void waitingForBaselineBacksOffAndStopsOnRecoveryOrClear() {
+        receive(TrainDeviceSyncPayload.delta(train, 1, device, value(1), List.of()));
+        advance(39, null);
+        assertEquals(1, requests.size());
+        advance(80, null);
+        assertEquals(2, requests.size());
+        advance(1, null);
+        assertEquals(3, requests.size());
+        receive(TrainDeviceSyncPayload.full(train, 2, device, value(2)));
+        advance(900, null);
+        assertEquals(3, requests.size());
+        TrainDeviceSyncClient.invalidate(train,device,requests::add);
+        receive(TrainDeviceSyncPayload.clear(train,3));
+        advance(900, null);
+        assertEquals(4, requests.size());
+        assertFalse(TrainDeviceSyncClient.isTracking(train));
+    }
+
+    @Test
+    void futureOperationHasNoEffectOnImageOrSequence() {
+        receive(TrainDeviceSyncPayload.full(train, 1, device, value(7)));
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            buffer.writeUUID(train).writeVarInt(42).writeVarInt(90).writeUtf("future");
+            receive(TrainDeviceSyncPayload.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+            assertEquals(7, TrainDeviceSyncClient.getOrNull(train,device).getInt("value"));
+            receive(TrainDeviceSyncPayload.delta(train, 2, device, value(8), List.of()));
+            assertEquals(8, TrainDeviceSyncClient.getOrNull(train,device).getInt("value"));
+            assertTrue(requests.isEmpty());
+        } finally { buffer.release(); }
+    }
 }

@@ -2,6 +2,7 @@ package cn.kycraft.lattice.create.content.train.signal;
 
 import com.simibubi.create.content.trains.graph.DimensionPalette;
 import com.simibubi.create.content.trains.graph.TrackGraph;
+import cn.kycraft.lattice.create.content.train.graph.RailwayManager;
 import com.simibubi.create.content.trains.signal.SingleBlockEntityEdgePoint;
 import jakarta.inject.Inject;
 import cn.kycraft.lattice.Lattice;
@@ -19,7 +20,11 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
     Map<Boolean, Boolean> dirty = new HashMap<>();
 
     protected CustomBoundary(){
-        this.propagator = Lattice.getBean(CustomTrackSegmentPropagator.class);
+        this(Lattice.getBean(CustomTrackSegmentPropagator.class));
+    }
+
+    CustomBoundary(CustomTrackSegmentPropagator propagator) {
+        this.propagator = propagator;
         dirty.put(false,true);
         dirty.put(true,true);
     }
@@ -27,7 +32,7 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
     @Override
     public void onRemoved(TrackGraph graph) {
         super.onRemoved(graph);
-        propagator.onRemoved(graph, this);
+        if (RailwayManager.isServerThread()) propagator.onRemoved(graph, this);
     }
 
     public void setSegment(boolean direction, UUID segmentId) {
@@ -49,15 +54,21 @@ public abstract class CustomBoundary extends SingleBlockEntityEdgePoint {
 
     @Override
     public void tick(TrackGraph graph, boolean preTrains) {
+        if (!RailwayManager.isServerThread()) return;
         for (boolean i : Iterate.trueAndFalse){
             if(shouldUpdate(i)){
-                dirty.put(i, false);
-                propagator.propagate(graph,this,i);
-                onPropagateFinished(i);
+                propagator.propagate(graph, this, i);
+                if (!shouldUpdate(i)) onPropagateFinished(i);
             }
         }
     }
 
+    /**
+     * Runs after this boundary's own propagation attempt publishes a complete side.
+     * Incomplete walks keep the side dirty and retry on later graph ticks without calling this hook.
+     *
+     * @param direction side whose group has just been assigned
+     */
     protected void onPropagateFinished(boolean direction) {}
 
     public boolean shouldUpdate(boolean direction) {

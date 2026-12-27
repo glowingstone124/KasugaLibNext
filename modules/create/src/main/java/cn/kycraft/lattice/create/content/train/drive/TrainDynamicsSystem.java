@@ -171,6 +171,8 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
 
     private final Map<UUID, CarEquipment> cars = new HashMap<>();
     private long lastStep = Long.MIN_VALUE;
+    private List<UUID> lastConsist = List.of();
+    private double stepStart;
     private OptionalDouble result = OptionalDouble.empty();
 
     /**
@@ -312,7 +314,14 @@ public final class TrainDynamicsSystem extends TrainDeviceSystem {
             ToDoubleFunction<UUID> carriageBrake,
             double speed,
             boolean allowBasic) {
-        if (lastStep == tick) return result;
+        if (lastStep == tick) {
+            if (lastConsist.equals(consist)) return result;
+            // Re-evaluate changed equipment and commands against the same initial motion.
+            // A second caller may already have applied our preceding tentative result.
+            if (result.isPresent() && speed == result.getAsDouble()) speed = stepStart;
+        }
+        stepStart = speed;
+        lastConsist = new java.util.ArrayList<>(consist);
         lastStep = tick;
         result = OptionalDouble.empty();
         equipmentSource = EquipmentSource.UNAVAILABLE;

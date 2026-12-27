@@ -243,4 +243,19 @@ class CarriageCircuitTest {
         assertFalse(singleMgr.circuit().resolution().tractionBlocked());
         assertEquals(0.7, singleMgr.circuit().resolution().command().traction(), 1e-12);
     }
+
+    @Test
+    void persistenceKeepsMonitorRegistrationOrder() {
+        var circuit = new CarriageCircuit();
+        var ids = List.of(new UUID(0, 12), new UUID(0, 2), new UUID(0, 8));
+        for (var id : ids) circuit.registerMonitor(id, "input");
+        var tag = new CompoundTag();
+        circuit.writeData(tag);
+        var restored = new CarriageCircuit();
+        restored.readData(tag, 1);
+        var again = new CompoundTag();
+        restored.writeData(again);
+        assertEquals(ids, again.getList("Devices", 10).stream()
+                .map(row -> ((CompoundTag) row).getUUID("Id")).toList());
+    }
 }
