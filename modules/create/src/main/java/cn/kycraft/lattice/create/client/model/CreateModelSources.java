@@ -11,6 +11,7 @@ import com.simibubi.create.content.contraptions.behaviour.MovementContext;
 import com.simibubi.create.content.contraptions.render.ContraptionMatrices;
 import com.simibubi.create.content.schematics.SchematicItem;
 import com.simibubi.create.foundation.virtualWorld.VirtualRenderWorld;
+import cn.kycraft.lattice.rendering.models.mc.proxies.ProxyModelPreview;
 import cn.kycraft.lattice.rendering.models.mc.scene.*;
 import net.createmod.catnip.levelWrappers.SchematicLevel;
 import net.createmod.catnip.render.SuperByteBuffer;
@@ -86,6 +87,7 @@ public final class CreateModelSources {
     private static final class ContraptionSource extends LayeredModelSource {
         private AbstractContraptionEntity entity;
         private final boolean includeHostTransform;
+        private final ProxyModelPreview sharedProxyModels = new ProxyModelPreview();
         private Contraption contraption;
         private BlockModelSource blocks;
         private long sampledTick = Long.MIN_VALUE;
@@ -111,6 +113,8 @@ public final class CreateModelSources {
                         : live.saveWithFullMetadata(entity.level().registryAccess())));
             }
             BlockModelSource next = new BlockModelSource(entity.level(), infos) {
+                @Override protected ProxyModelPreview proxyModels() { return sharedProxyModels; }
+
                 @Override protected boolean shouldRenderBlockEntity(BlockEntity entity) {
                     var movement = MovementBehaviour.REGISTRY.get(entity.getBlockState());
                     return movement == null || !movement.disableBlockEntityRendering();
@@ -183,6 +187,7 @@ public final class CreateModelSources {
             }
         }
         private void release() {
+            sharedProxyModels.close();
             if (blocks != null) blocks.close();
             if (actorWorld != null) actorWorld.clear();
             actorWorld = null;

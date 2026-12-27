@@ -109,7 +109,10 @@ public final class ProxyModelProxy {
             T element,
             float groupYOffset
     ) {
-        BlockPos pos = element.getBlockPos();
+        return placementRoot(element.getBlockPos(), groupYOffset, placementYaw(element), element.visualHostTransform());
+    }
+
+    static float placementYaw(ProxyModelBlockEntity element) {
         float yaw = ProxyModelBlock.facingYaw(element.getBlockState());
         if (element.getBlockState().hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
             String facing = element.getBlockState().getValue(
@@ -119,7 +122,7 @@ public final class ProxyModelProxy {
         } else {
             yaw += element.yawOffset();
         }
-        return placementRoot(pos, groupYOffset, yaw, element.visualHostTransform());
+        return yaw;
     }
 
     static Transform placementRoot(
@@ -311,6 +314,7 @@ public final class ProxyModelProxy {
                     group,
                     () -> null,
                     rootTransform(element, group.yOffset()),
+                    element.lightProbeOffset(),
                     (part, instanceLoc) -> {
                         McModelHandle handle = McModelHandle.of(
                                 part.model(), part.modelName(), instanceLoc, null);
