@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -236,6 +237,12 @@ public class ProxyModelBlockEntity extends BlockEntity implements ProxySessionHo
      */
     public @Nullable Transform visualHostTransform() {
         return visualHostTransform == null ? null : visualHostTransform.copy();
+    }
+
+    Vector3f lightProbeOffset() {
+        // Moving hosts may nudge the anchor just below a block boundary to avoid z-fighting.
+        // Sample inside the block without moving the model or changing ordinary world probes.
+        return visualHostTransform == null ? new Vector3f() : new Vector3f(0f, 0.5f, 0f);
     }
 
     /**

@@ -1,5 +1,7 @@
 package cn.kycraft.lattice.rendering.models.mc.scene;
 
+import cn.kycraft.lattice.rendering.models.mc.proxies.ProxyModelBlockEntity;
+import cn.kycraft.lattice.rendering.models.mc.proxies.ProxyModelPreview;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -35,6 +37,7 @@ public class BlockModelSource extends LayeredModelSource {
     private final Optional<BlockDimensions> dimensions;
     private final Map<SliceKey,CachedBlockGeometry> geometry = new java.util.HashMap<>();
     private final Map<SliceKey,List<Element>> entitySlices = new java.util.HashMap<>();
+    private final ProxyModelPreview proxyModels = new ProxyModelPreview();
     private long bakedGeneration = -1;
     private LayerLayout.Axis cachedAxis;
     private record SliceKey(LayerLayout.Axis axis,int layer,boolean isolated) {
@@ -345,14 +348,28 @@ public class BlockModelSource extends LayeredModelSource {
             var entity = blockEntities.get(pos);
             if (entity == null || !shouldRenderBlockEntity(entity)) continue;
             var renderer = Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(entity);
-            if (renderer == null) continue;
+            if (renderer == null && !(entity instanceof ProxyModelBlockEntity)) continue;
             context.pose().pushPose();
             try {
                 context.pose().translate(element.x(), element.y(), element.z());
-                renderer.render(entity, context.partialTick(), context.pose(), context.buffers(),
-                        context.packedLight(), OverlayTexture.NO_OVERLAY);
+                if (renderer != null) {
+                    renderer.render(entity, context.partialTick(), context.pose(), context.buffers(),
+                            context.packedLight(), OverlayTexture.NO_OVERLAY);
+                } else {
+                    proxyModels().render((ProxyModelBlockEntity) entity, context);
+                }
             } finally { context.pose().popPose(); }
         }
+    }
+
+    /**
+     * Supplies proxy geometry for blocks without a native block entity renderer.
+     * A parent rebuilding this source every tick may lend its own cache and close it itself.
+     *
+     * @return render-thread model cache owned by this source unless overridden
+     */
+    protected ProxyModelPreview proxyModels() {
+        return proxyModels;
     }
 
     /**
@@ -404,6 +421,7 @@ public class BlockModelSource extends LayeredModelSource {
         if (closed) return;
         super.close();
         clearGeometry();entitySlices.clear();
+        proxyModels.close();
         if (level != null) level.close();
         blockEntities.clear();
     }

@@ -97,15 +97,18 @@ public final class RigidPartVisualStage implements AutoCloseable {
             Transform initialRoot,
             PartHandleFactory handleFactory
     ) {
-        this(
-                instanceBase,
-                group.modelParts(),
-                group.partIds(),
-                machine,
-                initialRoot,
-                new Vector3f(),
-                handleFactory
-        );
+        this(instanceBase, group, machine, initialRoot, new Vector3f(), handleFactory);
+    }
+
+    RigidPartVisualStage(
+            ResourceLocation instanceBase,
+            CompiledModelGroup group,
+            Supplier<@Nullable StateMachine<?>> machine,
+            Transform initialRoot,
+            Vector3f worldLightOffset,
+            PartHandleFactory handleFactory
+    ) {
+        this(instanceBase, group.modelParts(), group.partIds(), machine, initialRoot, worldLightOffset, handleFactory);
     }
 
     /** Stable-ID group with a custom handle factory, primarily for resource-switch tests and adapters. */

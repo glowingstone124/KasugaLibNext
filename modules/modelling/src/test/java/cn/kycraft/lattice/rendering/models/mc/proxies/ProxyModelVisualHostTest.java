@@ -1,5 +1,7 @@
 package cn.kycraft.lattice.rendering.models.mc.proxies;
 
+import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstance;
+import cn.kycraft.lattice.rendering.models.uml.dynamic.ModelInstanceFixture;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.animation.scope.LogicalStepPolicy;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.proxy.ProxyAttachToken;
 import cn.kycraft.lattice.rendering.models.uml.dynamic.proxy.ProxyCommandPort;
@@ -44,6 +46,29 @@ class ProxyModelVisualHostTest {
         Transform root = ProxyModelProxy.placementRoot(new BlockPos(2, 3, 4), 0.25f, 90f, null);
         assertVector(new Vector3f(2.5f, 3.25f, 4.5f), root.getPosition());
         assertVector(new Vector3f(1f, 0f, 0f), root.applyDirection(new Vector3f(0f, 0f, -1f)));
+    }
+
+    @Test
+    void movingDoorSamplesInsideItsBlockEvenWhenTheVisualAnchorIsBelowTheFloorBoundary() {
+        ProxyModelBlockEntity door = new CapturedModel();
+        assertVector(new Vector3f(), door.lightProbeOffset());
+        door.bindVisualHost(HOST, new Transform().translate(0f, 63.99875f, 0f));
+        Transform root = ProxyModelProxy.placementRoot(door.getBlockPos(), 0f, 90f, door.visualHostTransform());
+        ModelGroupFrameState state = new ModelGroupFrameState();
+        RigidPartBinding target = new RigidPartBinding(0, new PartMotionSampler(null), () -> null,
+                state, new Transform().translate(0f, 1f, 0f), door.lightProbeOffset());
+        ModelInstance instance = ModelInstanceFixture.minimal();
+        target.attachTo(instance);
+        try (ModelGroupScope scope = new ModelGroupScope(state, root, List.of(target))) {
+            scope.tick(0.05f, root);
+            instance.sample(1f);
+            assertEquals(64, Math.floor(target.worldLightPosition().y()));
+            assertEquals(64.99875f, instance.getSkeletonInstance().getWorldRootPosition().y, 1e-4f);
+        } finally {
+            instance.close();
+            door.releaseVisualHost();
+        }
+        assertVector(new Vector3f(), door.lightProbeOffset());
     }
 
     @Test

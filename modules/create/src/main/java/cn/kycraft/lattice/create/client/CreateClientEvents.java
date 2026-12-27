@@ -8,6 +8,7 @@ import cn.kycraft.lattice.create.CreateModBeans;
 import cn.kycraft.lattice.create.client.rendering.BogeyModelRenderer;
 import cn.kycraft.lattice.create.client.rendering.ContraptionBogeyTickers;
 import cn.kycraft.lattice.create.client.rendering.ContraptionLodClient;
+import cn.kycraft.lattice.create.client.rendering.SchematicProxyRenderer;
 import cn.kycraft.lattice.create.client.sync.TrainDeviceClientEvents;
 import cn.kycraft.lattice.create.client.weather.ContraptionSurfaceMistRenderer;
 import cn.kycraft.lattice.create.client.weather.ContraptionWeatherEffects;
@@ -32,6 +33,7 @@ public final class CreateClientEvents {
         gameBus.addListener(CreateWeatherOccluders::onLoggingOut);
         gameBus.addListener(ContraptionWeatherEffects::onClientTick);
         gameBus.addListener(BogeyModelRenderer::levelUnloaded);
+        gameBus.addListener(SchematicProxyRenderer.INSTANCE::levelUnloaded);
         gameBus.addListener(ContraptionBogeyTickers::onClientTick);
         gameBus.addListener(ContraptionLodClient::levelUnloaded);
         gameBus.addListener(TrainDeviceClientEvents::onLogout);
