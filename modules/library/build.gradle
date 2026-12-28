@@ -337,6 +337,7 @@ shadowJar {
     relocate 'jakarta.inject', 'cn.kycraft.lattice.vendors.jakarta.inject'
     relocate 'jakarta.annotation', 'cn.kycraft.lattice.vendors.jakarta.annotation'
     relocate 'cn.kycraft.lattice.inject', 'cn.kycraft.lattice.vendors.inject'
+    relocate 'com.fasterxml.jackson', 'cn.kycraft.lattice.vendors.com.fasterxml.jackson'
 
     exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
 }
