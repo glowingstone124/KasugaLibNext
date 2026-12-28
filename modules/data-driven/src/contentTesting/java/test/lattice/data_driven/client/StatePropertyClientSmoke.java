@@ -4,18 +4,24 @@ import com.mojang.logging.LogUtils;
 import cn.kycraft.lattice.Lattice;
 import cn.kycraft.lattice.registration.data_driven.state.StateProperty;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.BlockModelShaper;
+import net.minecraft.client.resources.model.ModelManager;
+import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import org.slf4j.Logger;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -51,6 +57,7 @@ public final class StatePropertyClientSmoke {
             if (stage == 0) {
                 Block block = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("lattice:stateful_fixture"));
                 if (block == Blocks.AIR) throw new IllegalStateException("stateful JSON fixture was not registered");
+                verifyModelIds(block, minecraft.getModelManager());
                 active = StateProperty.of(block, "active", Boolean.class);
                 target = minecraft.player.blockPosition().offset(2, 1, 0).immutable();
                 clientListener = active.onChange(StateProperty.Side.CLIENT, change -> {
@@ -96,6 +103,19 @@ public final class StatePropertyClientSmoke {
             LOGGER.error("STATE_PROPERTY_CLIENT_SMOKE_FAIL", failure);
             finish(minecraft);
         }
+    }
+
+    // The fixture's multipart model only tests "open". Resource consumers still index every state.
+    private static void verifyModelIds(Block block, ModelManager models) {
+        Set<ModelResourceLocation> ids = new HashSet<>();
+        for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+            ModelResourceLocation id = BlockModelShaper.stateToModelLocation(state);
+            if (!ids.add(id)) throw new IllegalStateException("Duplicate model id " + id + " for " + state);
+            if (models.getModel(id) == models.getMissingModel()) {
+                throw new IllegalStateException("Missing model for " + state);
+            }
+        }
+        LOGGER.info("Verified {} distinct block state model IDs", ids.size());
     }
 
     private static void finish(Minecraft minecraft) {

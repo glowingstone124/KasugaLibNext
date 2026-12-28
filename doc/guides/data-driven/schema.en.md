@@ -313,6 +313,8 @@ Legacy partial-dispatch behavior is pinned by `JsonTreeBuilderEmbeddedTypeDispat
   - **Rejects block-level `params`**: `ProxyModelBlockFactories.validateBlockParams` (`:77-84`) throws `IllegalArgumentException` if `blocks[].params` is non-empty (implement custom block interactions in a dedicated block subclass and factory).
 - **Embedded block entity `block_entity.type: "proxy_model_be"`** (`ProxyModelBlockFactories.BLOCK_ENTITY_TYPE`): creates `ProxyModelBlockEntity`.
 
+Proxy block entities can register a block entity renderer for overlays such as lettering. Block previews and Create schematics draw the proxy geometry before invoking that renderer. Live worlds and moving contraptions keep their existing proxy sessions, so the renderer only needs to draw the overlay.
+
 Supported fields of `proxy_model_be`'s `block_entity.params` (`ProxyModelBlockFactories.java:155-401`):
 
 | Field | Type | Required | Default | Meaning and validation rules |

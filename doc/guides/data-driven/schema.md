@@ -315,6 +315,8 @@ data/<namespace>/lattice/data_driven/
   - **禁止块级 `params`**：`ProxyModelBlockFactories.validateBlockParams`（`:77-84`）拒绝非空 `blocks[].params`（业务交互应通过专用子类和自定义工厂实现）。
 - **内嵌方块实体 `block_entity.type: "proxy_model_be"`**（`ProxyModelBlockFactories.BLOCK_ENTITY_TYPE`）：生成 `ProxyModelBlockEntity`。
 
+代理方块实体可以另行注册方块实体渲染器来绘制文字等附加内容。方块预览和 Create 蓝图会先绘制代理模型，再调用该渲染器。世界和移动结构中的模型仍由现有代理会话负责，渲染器只需绘制附加内容。
+
 `proxy_model_be` 支持的 `block_entity.params` 字段（源码：`ProxyModelBlockFactories.java:155-401`）：
 
 | 字段 | 类型 | 必填 | 默认 | 含义与校验规则 |

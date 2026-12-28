@@ -352,18 +352,19 @@ public class BlockModelSource extends LayeredModelSource {
             context.pose().pushPose();
             try {
                 context.pose().translate(element.x(), element.y(), element.z());
+                if (entity instanceof ProxyModelBlockEntity proxy) {
+                    proxyModels().render(proxy, context);
+                }
                 if (renderer != null) {
                     renderer.render(entity, context.partialTick(), context.pose(), context.buffers(),
                             context.packedLight(), OverlayTexture.NO_OVERLAY);
-                } else {
-                    proxyModels().render((ProxyModelBlockEntity) entity, context);
                 }
             } finally { context.pose().popPose(); }
         }
     }
 
     /**
-     * Supplies proxy geometry for blocks without a native block entity renderer.
+     * Supplies proxy geometry before optional block entity overlays, as in the live world.
      * A parent rebuilding this source every tick may lend its own cache and close it itself.
      *
      * @return render-thread model cache owned by this source unless overridden
