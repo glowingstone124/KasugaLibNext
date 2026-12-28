@@ -38,6 +38,12 @@ JSON 格式无效时会进入注册期诊断并跳过该条方块（v2 `STRICT` 
 
 这些属性在启动注册时建立，`/reload` 不能改变它们。客户端和服务端必须使用相同的方块及属性定义。属性名、取值和方块 ID 都会进入存档：已发布后变更它们可能使旧状态回退或丢失，框架不提供自动迁移，升级或降级前应备份世界。
 
+## 多个状态共用模型
+
+Minecraft 为每个完整的方块状态生成独立的模型 ID。要让多个状态共用模型，在 `variants` 或 `multipart` 中只写影响外观的条件。例如只按 `open` 区分开关时，使用 `open=true` 和 `open=false` 两条规则即可覆盖所有 `level` 和 `mode` 取值。每个状态的属性都会正常写入和读回 NBT。
+
+从 `UnModeledBlockProperty` 迁移时，需要参与方块状态的值直接使用原版 `Property`。把可编辑文字、标牌类型等单个方块的数据保存在方块实体中，避免为每个取值生成额外状态。
+
 ## 让自定义方块工厂支持状态属性
 
 Minecraft 会在 `Block` 的父构造函数中调用 `createBlockStateDefinition`，因此不能在构造完成后补属性。让工厂实现 `StatefulBlockFactory`，并将实际构造包在 `StatePropertyContext.construct` 内：

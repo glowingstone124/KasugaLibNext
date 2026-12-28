@@ -35,6 +35,12 @@ Invalid JSON declarations are reported in registration diagnostics and that bloc
 
 Definitions are fixed during registration and cannot be changed by `/reload`. Client and server need identical definitions. Block IDs, property names and values are part of world saves; changing them can discard or reset existing values. No automatic migration is provided, so back up worlds before upgrades or downgrades.
 
+## Share a model across states
+
+Minecraft gives each complete block state its own model ID. Include only the properties that affect the model in your `variants` or `multipart` conditions. For example, if only `open` changes the model, two rules for `open=true` and `open=false` cover every value of `level` and `mode`. All state properties survive an NBT round trip.
+
+When migrating from `UnModeledBlockProperty`, use a native `Property` for values that belong in the block state. Store per-block data such as editable text and sign types in the block entity to avoid generating extra states for every value.
+
 ## Opt a custom factory in
 
 Minecraft builds the state definition inside the `Block` superclass constructor. Implement `StatefulBlockFactory` and scope construction with `StatePropertyContext.construct`:

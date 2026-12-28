@@ -52,6 +52,15 @@ class BlockStateRegistrationTest {
     }
 
     @Test
+    void propertiesOmittedFromModelSelectorsSurviveNbt() {
+        Block block = block("stateful_fixture");
+        for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+            CompoundTag tag = NbtUtils.writeBlockState(state);
+            assertSame(state, NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), tag), tag::toString);
+        }
+    }
+
+    @Test
     void customFactoryKeepsNativePropertyAndAddsJsonProperty() {
         Block block = block("stateful_custom_fixture");
         BooleanProperty active = (BooleanProperty) block.getStateDefinition().getProperty("active");

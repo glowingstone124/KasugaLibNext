@@ -13,18 +13,22 @@ import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** Supply missing renderers only for deployed schematics. Moving contraptions own live proxies. */
+/** Draw schematic proxy geometry before block entity overlays. Moving contraptions own live proxies. */
 @Mixin(value = BlockEntityRenderHelper.class, remap = false)
 abstract class BlockEntityRenderHelperMixin {
     @WrapOperation(method = "renderBlockEntities", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;getRenderer(Lnet/minecraft/world/level/block/entity/BlockEntity;)Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderer;"))
     private static @Nullable BlockEntityRenderer<?> lattice$schematicRenderer(
-            BlockEntityRenderDispatcher dispatcher, BlockEntity entity, Operation<BlockEntityRenderer<?>> original
+            BlockEntityRenderDispatcher dispatcher, BlockEntity entity, Operation<BlockEntityRenderer<BlockEntity>> original
     ) {
-        BlockEntityRenderer<?> renderer = original.call(dispatcher, entity);
-        if (renderer == null && entity instanceof ProxyModelBlockEntity && entity.getLevel() instanceof SchematicLevel) {
-            return SchematicProxyRenderer.INSTANCE;
+        BlockEntityRenderer<BlockEntity> renderer = original.call(dispatcher, entity);
+        if (!(entity instanceof ProxyModelBlockEntity) || !(entity.getLevel() instanceof SchematicLevel)) {
+            return renderer;
         }
-        return renderer;
+        if (renderer == null) return SchematicProxyRenderer.INSTANCE;
+        return (BlockEntityRenderer<ProxyModelBlockEntity>) (proxy, tick, pose, buffers, light, overlay) -> {
+            SchematicProxyRenderer.INSTANCE.render(proxy, tick, pose, buffers, light, overlay);
+            renderer.render(proxy, tick, pose, buffers, light, overlay);
+        };
     }
 }
