@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import cn.kycraft.lattice.core.rendering.IBlurControl;
+import cn.kycraft.lattice.rendering.canvas.Canvas2D;
 import cn.kycraft.lattice.rendering.effect.WorldRenderPipelineContext;
 import cn.kycraft.lattice.rendering.models.mc.Constants;
 import cn.kycraft.lattice.rendering.output.mc.MinecraftFrameOutputs;
@@ -20,6 +21,7 @@ import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.layouts.LayoutElement;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -39,6 +41,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 @EventBusSubscriber(value = Dist.CLIENT)
 public class UIBackend implements AutoCloseable {
@@ -49,16 +52,19 @@ public class UIBackend implements AutoCloseable {
     private final Map<Renderable, ScenePose> transforms = new LinkedHashMap<>();
     private final Map<Renderable, ScenePlacement> hosts = new LinkedHashMap<>();
     private final Map<Renderable, WorldUiCanvas> canvases = new HashMap<>();
+    private final Map<CanvasPanel, CanvasPanel> transfers = new HashMap<>();
+    // Input teardown can synchronously cancel a staged destination via removeRenderable.
+    private final Map<Renderable, WorldUiCanvas> carried = new HashMap<>();
     private final Matrix4f canvasClip = new Matrix4f();
     protected UIInstanceData currentCallbackData;
-    private Object lastLevel;
+    private @Nullable ClientLevel lastLevel;
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         UIBackend backend = Constants.UI_BACKEND;
         if (backend == null) return;
-        if (backend.lastLevel != mc.level) backend.worldChanged();
+        backend.changeLevel(mc.level);
         for (var entry : Map.copyOf(backend.hosts).entrySet()) {
             if (!entry.getValue().isAlive()) backend.removeRenderable(entry.getKey());
         }
@@ -66,7 +72,6 @@ public class UIBackend implements AutoCloseable {
                 || mc.screen != null && !(mc.screen instanceof WorldUiInputScreen screen && screen.backend() == backend)) {
             backend.resetInput();
         }
-        backend.lastLevel = mc.level;
         backend.refreshKeyboardCapture();
     }
 
@@ -168,7 +173,31 @@ public class UIBackend implements AutoCloseable {
         addRenderable(renderable);
     }
 
+    /**
+     * Stage a display-only snapshot of a registered world panel for the next world
+     * switch. Call on the render thread before the switch and register the result
+     * with its new placement afterwards. Matching pixels move to the snapshot once.
+     * The original panel keeps its placement and all interaction belongs to it.
+     * Use {@link #removeRenderable(Renderable)} on the result when it expires,
+     * including when cancelling a pending transfer.
+     *
+     * @param source panel supplying logical bounds and the last drawn image
+     * @param fallback painter for the same image if the cache is cold or invalidated
+     * @return an independent panel with the same logical dimensions and pixel ratio
+     */
+    public CanvasPanel stageSnapshot(CanvasPanel source, Consumer<Canvas2D> fallback) {
+        CanvasPanel copy = source.displayCopy(fallback);
+        if (canvases.containsKey(source)) transfers.put(source, copy);
+        return copy;
+    }
+
     public void removeRenderable(Renderable renderable) {
+        if (!transfers.isEmpty()) {
+            transfers.remove(renderable);
+            transfers.values().remove(renderable);
+        }
+        WorldUiCanvas pending = carried.remove(renderable);
+        if (pending != null) pending.close();
         renderables.remove(renderable);
         transforms.remove(renderable);
         hosts.remove(renderable);
@@ -322,8 +351,35 @@ public class UIBackend implements AutoCloseable {
         currentCallbackData = null;
     }
 
+    /**
+     * Bind the client world on the render thread. The engine and the tick fallback may
+     * report the same transition. Only a change of world instance releases input,
+     * moving hosts and canvas textures. Static panel registrations survive.
+     *
+     * @param level next world, or {@code null} on disconnect
+     */
+    public void changeLevel(@Nullable ClientLevel level) {
+        if (lastLevel == level) return;
+        if (level != null && lastLevel != null) {
+            for (Map.Entry<CanvasPanel, CanvasPanel> entry : transfers.entrySet()) {
+                if (canvases.containsKey(entry.getValue())) continue;
+                WorldUiCanvas image = canvases.remove(entry.getKey());
+                if (image != null) carried.put(entry.getValue(), image);
+            }
+        }
+        try {
+            worldChanged();
+            lastLevel = level;
+        } finally {
+            if (lastLevel == level) canvases.putAll(carried);
+            else for (WorldUiCanvas canvas : carried.values()) canvas.close();
+            carried.clear();
+        }
+    }
+
     /** Drop canvases and moving-host registrations; callers retain static panel registrations. */
     public void worldChanged() {
+        transfers.clear();
         resetInput();
         for (var panel : List.copyOf(hosts.keySet())) removeRenderable(panel);
         for (WorldUiCanvas canvas : List.copyOf(canvases.values())) canvas.close();
@@ -332,6 +388,7 @@ public class UIBackend implements AutoCloseable {
 
     @Override public void close() {
         worldChanged();
+        lastLevel = null;
         renderables.clear();
         interactData.clear();
         transforms.clear();

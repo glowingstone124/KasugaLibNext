@@ -46,7 +46,7 @@ abstract class MinecraftFrameOutputMixin {
     @Inject(method = "updateLevelInEngines", at = @At("HEAD"))
     private void lattice$releaseCameraWorld(ClientLevel level, CallbackInfo ci) {
         if (cn.kycraft.lattice.rendering.models.mc.Constants.UI_BACKEND != null)
-            cn.kycraft.lattice.rendering.models.mc.Constants.UI_BACKEND.worldChanged();
+            cn.kycraft.lattice.rendering.models.mc.Constants.UI_BACKEND.changeLevel(level);
         MinecraftWorldViews.worldChanged();
     }
 }
