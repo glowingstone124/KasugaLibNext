@@ -3,6 +3,7 @@ package cn.kycraft.lattice.mixins.modelling;
 import cn.kycraft.lattice.rendering.buffer.TerrainSectionUse;
 import cn.kycraft.lattice.rendering.output.mc.CameraTerrainSections;
 import cn.kycraft.lattice.rendering.output.mc.MinecraftWorldViews;
+import cn.kycraft.lattice.rendering.output.mc.SodiumTerrainMesh;
 import cn.kycraft.lattice.rendering.output.mc.TerrainMeshSnapshot;
 import cn.kycraft.lattice.rendering.output.mc.ViewFrustumCache;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -12,6 +13,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.Set;
 import java.util.function.LongPredicate;
 import net.minecraft.client.Camera;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.CompiledSection;
@@ -36,12 +38,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class WorldViewLevelRendererMixin implements CameraTerrainSections, TerrainSectionUse.Renderer {
     @Shadow @Final private Set<BlockEntity> globalBlockEntities;
     @Shadow private Frustum cullingFrustum;
+    @Shadow private ClientLevel level;
     @Shadow private ViewArea viewArea;
     @Shadow private SectionRenderDispatcher sectionRenderDispatcher;
     @Shadow @Final private ObjectArrayList<SectionRenderDispatcher.RenderSection> visibleSections;
     @Shadow protected abstract void applyFrustum(Frustum frustum);
     @Shadow public abstract void setSectionDirty(int x, int y, int z);
-    @Shadow public abstract boolean isSectionCompiled(BlockPos block);
     @Unique private int lattice$originX = Integer.MIN_VALUE;
     @Unique private int lattice$originZ = Integer.MIN_VALUE;
     @Unique private ViewArea lattice$lastViewArea;
@@ -72,7 +74,9 @@ abstract class WorldViewLevelRendererMixin implements CameraTerrainSections, Ter
 
     @Override
     public boolean lattice$hasTerrainMesh(BlockPos block) {
-        if (lattice$hasSodium()) return isSectionCompiled(block);
+        if (level == null || block == null) return false;
+        // Sodium owns its section map and also reports completed empty builds as ready.
+        if (lattice$hasSodium()) return SodiumTerrainMesh.hasMesh(this, level, block);
         if (!(viewArea instanceof WorldViewAreaAccessor area)) return false;
         SectionRenderDispatcher.RenderSection section = area.lattice$getRenderSectionAt(block);
         if (section == null) return false;
@@ -80,7 +84,7 @@ abstract class WorldViewLevelRendererMixin implements CameraTerrainSections, Ter
         if (origin.getX() != (block.getX() & ~15) || origin.getY() != (block.getY() & ~15)
                 || origin.getZ() != (block.getZ() & ~15)) return false;
         CompiledSection compiled = section.getCompiled();
-        return compiled != CompiledSection.UNCOMPILED && compiled != CompiledSection.EMPTY;
+        return compiled != null && !compiled.hasNoRenderableLayers();
     }
 
     @Override
