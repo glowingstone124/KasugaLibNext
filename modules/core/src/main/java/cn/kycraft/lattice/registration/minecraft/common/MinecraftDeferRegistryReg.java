@@ -122,10 +122,6 @@ public abstract class MinecraftDeferRegistryReg<S extends Reg<S, T>, R, T extend
 
     /** Resolves this entry's id through inherited namespace modifiers and id transforms. */
     public ResourceLocation resolveId() {
-        ResourceLocation id = transform(
-                ResourceLocationModifiers.ID,
-                ResourceLocation.fromNamespaceAndPath("minecraft", name)
-        );
-        return applyProperties(ResourceLocation.class, id);
+        return ResourceLocationModifiers.resolve(this, name);
     }
 }
