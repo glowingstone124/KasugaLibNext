@@ -2,7 +2,9 @@ package cn.kycraft.lattice.compat.iris;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.spongepowered.asm.mixin.MixinEnvironment;
@@ -52,8 +54,44 @@ public final class IrisCameraMixinPlugin implements IMixinConfigPlugin {
         mixins.addAll(List.of("WorldViewIrisMixin", "WorldViewIrisStateAccessor",
                 "WorldViewIrisTimeAccessor", "WorldViewIrisCounterAccessor", "WorldViewIrisMaterialsMixin",
                 "WorldViewIrisChunkJobMixin"));
+        if (hasStageAbi()) {
+            mixins.addAll(List.of("IrisStageWindowMixin", "IrisProgramStageMixin", "IrisStagePipelineMixin"));
+        }
         if (hasCloudCameraAbi()) mixins.add("WorldViewIrisCloudMixin");
         return mixins;
+    }
+
+    /** Only install all three lifecycle hooks if the pack still builds its map here. */
+    private static boolean hasStageAbi() {
+        if (Boolean.getBoolean("lattice.iris.disableStagePreparation")) return false;
+        String pipeline = IRIS + "pipeline/";
+        String programs = pipeline + "programs/";
+        String shaderMap = programs + "ShaderMap";
+        ClassNode owner = readOptionalClass(pipeline + "IrisRenderingPipeline.class", 0);
+        if (!hasInstanceMethod(owner, "getShaderMap", "()L" + shaderMap + ";", Opcodes.ACC_PUBLIC)
+                || !hasInstanceMethod(owner, "destroy", "()V", Opcodes.ACC_PUBLIC)) return false;
+        ClassNode iris = readOptionalClass(IRIS + "Iris.class");
+        ClassNode manager = readOptionalClass(pipeline + "PipelineManager.class");
+        ClassNode stages = readOptionalClass(shaderMap + ".class");
+        ClassNode keys = readOptionalClass(programs + "ShaderKey.class");
+        int publicStatic = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+        if (!hasMethod(iris, "getPipelineManager", "()L" + pipeline + "PipelineManager;", publicStatic)
+                || !hasInstanceMethod(manager, "getPipelineNullable", "()L" + pipeline + "WorldRenderingPipeline;", Opcodes.ACC_PUBLIC)
+                || !hasMethod(keys, "values", "()[L" + programs + "ShaderKey;", publicStatic)
+                || !hasInstanceMethod(keys, "getName", "()Ljava/lang/String;", Opcodes.ACC_PUBLIC)
+                || !hasInstanceMethod(stages, "getShader", "(L" + programs + "ShaderKey;)Lnet/minecraft/client/renderer/ShaderInstance;",
+                    Opcodes.ACC_PUBLIC)) return false;
+        int calls = 0;
+        for (MethodNode method : owner.methods) {
+            if (!method.name.equals("<init>")) continue;
+            for (AbstractInsnNode insn : method.instructions) {
+                if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(shaderMap)
+                        || !call.name.equals("<init>")) continue;
+                if (!call.desc.equals("(Ljava/util/function/Function;)V")) return false;
+                calls++;
+            }
+        }
+        return calls == 1;
     }
 
     private static boolean hasModelShadowAbi() {
@@ -172,11 +210,19 @@ public final class IrisCameraMixinPlugin implements IMixinConfigPlugin {
                 + "Lorg/joml/Matrix4f;Lcom/mojang/blaze3d/vertex/PoseStack;FF)V", 0);
     }
 
+    private static boolean hasInstanceMethod(ClassNode node, String name, String descriptor, int requiredAccess) {
+        return hasMethod(node, name, descriptor, requiredAccess, Opcodes.ACC_STATIC);
+    }
+
     private static boolean hasMethod(ClassNode node, String name, String descriptor, int requiredAccess) {
+        return hasMethod(node, name, descriptor, requiredAccess, 0);
+    }
+
+    private static boolean hasMethod(ClassNode node, String name, String descriptor, int requiredAccess, int forbidden) {
         if (node == null) return false;
         for (MethodNode method : node.methods) {
             if (method.name.equals(name) && method.desc.equals(descriptor)
-                    && (method.access & requiredAccess) == requiredAccess) return true;
+                    && (method.access & requiredAccess) == requiredAccess && (method.access & forbidden) == 0) return true;
         }
         return false;
     }
@@ -191,10 +237,14 @@ public final class IrisCameraMixinPlugin implements IMixinConfigPlugin {
     }
 
     private static ClassNode readOptionalClass(String resourceName) {
+        return readOptionalClass(resourceName, ClassReader.SKIP_CODE);
+    }
+
+    private static ClassNode readOptionalClass(String resourceName, int flags) {
         try (InputStream resource = MixinService.getService().getResourceAsStream(resourceName)) {
             if (resource == null) return null;
             ClassNode node = new ClassNode();
-            new ClassReader(resource).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            new ClassReader(resource).accept(node, flags | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             return node;
         } catch (IOException | IllegalArgumentException unreadable) {
             return null;

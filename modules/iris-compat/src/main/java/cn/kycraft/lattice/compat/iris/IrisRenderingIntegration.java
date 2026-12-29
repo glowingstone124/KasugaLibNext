@@ -3,6 +3,7 @@ package cn.kycraft.lattice.compat.iris;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
+import cn.kycraft.lattice.compat.iris.stages.IrisStagePreparation;
 import cn.kycraft.lattice.compat.iris.vertex.IrisVertexBuffer;
 import cn.kycraft.lattice.core.compat.CompatCapability;
 import cn.kycraft.lattice.rendering.models.mc.backend.FlatModelData;
@@ -55,6 +56,16 @@ public final class IrisRenderingIntegration implements IrisIntegration {
             LOGGER.warn("Lattice could not query the active Iris shader pack. Using native model rendering.", failure);
             return false;
         }
+    }
+
+    @Override
+    public void prepareLevelChange() {
+        IrisStagePreparation.prepare();
+    }
+
+    @Override
+    public void cancelLevelChange() {
+        IrisStagePreparation.cancel();
     }
 
     @Override
