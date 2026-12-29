@@ -1,21 +1,27 @@
 package cn.kycraft.lattice.mixins.modelling;
 
+import cn.kycraft.lattice.rendering.buffer.TerrainSectionUse;
 import cn.kycraft.lattice.rendering.output.mc.CameraTerrainSections;
 import cn.kycraft.lattice.rendering.output.mc.MinecraftWorldViews;
+import cn.kycraft.lattice.rendering.output.mc.TerrainMeshSnapshot;
 import cn.kycraft.lattice.rendering.output.mc.ViewFrustumCache;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import java.util.Set;
+import java.util.function.LongPredicate;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.CompiledSection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.neoforged.fml.ModList;
 import org.spongepowered.asm.mixin.Final;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -27,13 +33,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LevelRenderer.class)
-abstract class WorldViewLevelRendererMixin implements CameraTerrainSections {
+abstract class WorldViewLevelRendererMixin implements CameraTerrainSections, TerrainSectionUse.Renderer {
+    @Shadow @Final private Set<BlockEntity> globalBlockEntities;
     @Shadow private Frustum cullingFrustum;
     @Shadow private ViewArea viewArea;
     @Shadow private SectionRenderDispatcher sectionRenderDispatcher;
     @Shadow @Final private ObjectArrayList<SectionRenderDispatcher.RenderSection> visibleSections;
     @Shadow protected abstract void applyFrustum(Frustum frustum);
     @Shadow public abstract void setSectionDirty(int x, int y, int z);
+    @Shadow public abstract boolean isSectionCompiled(BlockPos block);
     @Unique private int lattice$originX = Integer.MIN_VALUE;
     @Unique private int lattice$originZ = Integer.MIN_VALUE;
     @Unique private ViewArea lattice$lastViewArea;
@@ -44,6 +52,35 @@ abstract class WorldViewLevelRendererMixin implements CameraTerrainSections {
     @Unique private static boolean lattice$hasSodium() {
         if (lattice$sodium == null) lattice$sodium = ModList.get().isLoaded("sodium");
         return lattice$sodium;
+    }
+
+    @Override
+    public Object lattice$entityMonitor() {
+        return globalBlockEntities;
+    }
+
+    @Override
+    public boolean lattice$canRetainTerrain() {
+        return viewArea != null && !lattice$hasSodium();
+    }
+
+    @Override
+    public TerrainMeshSnapshot lattice$retainTerrain(LongPredicate include, int limit) {
+        if (!lattice$canRetainTerrain()) return new TerrainMeshSnapshot();
+        return TerrainMeshSnapshot.retain(visibleSections, include, limit);
+    }
+
+    @Override
+    public boolean lattice$hasTerrainMesh(BlockPos block) {
+        if (lattice$hasSodium()) return isSectionCompiled(block);
+        if (!(viewArea instanceof WorldViewAreaAccessor area)) return false;
+        SectionRenderDispatcher.RenderSection section = area.lattice$getRenderSectionAt(block);
+        if (section == null) return false;
+        BlockPos origin = section.getOrigin();
+        if (origin.getX() != (block.getX() & ~15) || origin.getY() != (block.getY() & ~15)
+                || origin.getZ() != (block.getZ() & ~15)) return false;
+        CompiledSection compiled = section.getCompiled();
+        return compiled != CompiledSection.UNCOMPILED && compiled != CompiledSection.EMPTY;
     }
 
     @Override

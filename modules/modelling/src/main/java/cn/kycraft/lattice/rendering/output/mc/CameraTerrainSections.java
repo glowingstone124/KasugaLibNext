@@ -1,6 +1,9 @@
 package cn.kycraft.lattice.rendering.output.mc;
 
-/** Invalidates a camera terrain mesh by its packed world section coordinate. */
+import java.util.function.LongPredicate;
+import net.minecraft.core.BlockPos;
+
+/** Render-thread access to the terrain cache for a camera. */
 public interface CameraTerrainSections {
     /**
      * Invalidates a camera terrain section.
@@ -8,4 +11,32 @@ public interface CameraTerrainSections {
      * @param section packed world section coordinate
      */
     void lattice$invalidateTerrainSection(long section);
+
+    /**
+     * Returns true once the section containing a known nonempty block has a compiled mesh.
+     * This does not synchronously load chunks, rebuild meshes or assert frustum visibility.
+     * Renderers with their own section storage use their native compilation status.
+     *
+     * @param block position inside the expected nonempty section
+     * @return whether a replacement mesh is available at this world coordinate
+     */
+    boolean lattice$hasTerrainMesh(BlockPos block);
+
+    /** Whether this renderer provides native section buffers for a transition. */
+    default boolean lattice$canRetainTerrain() {
+        return false;
+    }
+
+    /**
+     * Holds the visible sections selected by packed section position across a grid replacement.
+     * Call on the render thread just before the switch and close on completion or cancellation.
+     * Contents belong to the source renderer until the switch. No chunks are loaded or copied.
+     *
+     * @param include predicate on packed SectionPos coordinates
+     * @param limit maximum number of sections to retain
+     * @return a closeable view, empty for unsupported renderers
+     */
+    default TerrainMeshSnapshot lattice$retainTerrain(LongPredicate include, int limit) {
+        return new TerrainMeshSnapshot();
+    }
 }
