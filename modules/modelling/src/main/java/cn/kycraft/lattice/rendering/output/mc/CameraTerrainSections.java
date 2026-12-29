@@ -4,6 +4,7 @@ import java.util.function.LongPredicate;
 import net.minecraft.core.BlockPos;
 
 /** Render-thread access to the terrain cache for a camera. */
+@FunctionalInterface
 public interface CameraTerrainSections {
     /**
      * Invalidates a camera terrain section.
@@ -15,12 +16,14 @@ public interface CameraTerrainSections {
     /**
      * Returns true once the section containing a known nonempty block has a compiled mesh.
      * This does not synchronously load chunks, rebuild meshes or assert frustum visibility.
-     * Renderers with their own section storage use their native compilation status.
+     * A renderer that only supports invalidation cannot confirm readiness and returns false.
      *
      * @param block position inside the expected nonempty section
      * @return whether a replacement mesh is available at this world coordinate
      */
-    boolean lattice$hasTerrainMesh(BlockPos block);
+    default boolean lattice$hasTerrainMesh(BlockPos block) {
+        return false;
+    }
 
     /** Whether this renderer provides native section buffers for a transition. */
     default boolean lattice$canRetainTerrain() {
