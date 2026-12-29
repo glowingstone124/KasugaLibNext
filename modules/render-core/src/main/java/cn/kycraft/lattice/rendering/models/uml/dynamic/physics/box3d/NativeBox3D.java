@@ -170,6 +170,12 @@ public final class NativeBox3D {
      * call {@link #finalizeBodyMass(long, float)} before stepping or using the body.
      * Destroy the body instead if construction fails. Each body owns its own batch.
      *
+     * <p>The pinned native-box3d 1.0.0-d1970b4f7b used by CI and distributions
+     * updates mass after each shape. To exercise batching locally, build the JNI
+     * library from this checkout with {@code -PlatticeBox3dFromSource=true}.
+     * Distribution support requires publishing and selecting a native release
+     * that exports {@code deferShapeMass}.
+     *
      * @param bodyId live packed identifier returned by {@link #createBody}
      * @return true if this call started a batch. Older libraries and ineligible
      *         bodies keep their current shape insertion behaviour.
