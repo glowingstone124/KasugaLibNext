@@ -1,18 +1,22 @@
 package cn.kycraft.lattice.mixins.modelling;
 
 import cn.kycraft.lattice.rendering.models.mc.compat.voxy.VoxyCompat;
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Pseudo
-@Mixin(targets = "me.cortex.voxy.client.config.VoxyConfig", remap = false)
+@Mixin(value = LevelRenderer.class, priority = 1200)
 abstract class VoxyDimensionMixin {
-    @Inject(method = "isRenderingEnabled()Z", at = @At("HEAD"), cancellable = true, require = 0)
-    private void lattice$skipTerrainForScene(CallbackInfoReturnable<Boolean> result) {
-        if (RenderSystem.isOnRenderThread() && VoxyCompat.terrainExcluded()) result.setReturnValue(false);
+    @Shadow private ClientLevel level;
+
+    // Iris builds the VOXY macro and registers its uniforms at different times. Keep the
+    // user's config stable for both. Only the renderer for this particular level opts out.
+    @ModifyExpressionValue(method = {"voxy$createRenderer()V", "createRenderer()V"}, remap = false, require = 0,
+            at = @At(value = "INVOKE", target = "Lme/cortex/voxy/client/config/VoxyConfig;isRenderingEnabled()Z"))
+    private boolean lattice$allowTerrainForScene(boolean enabled) {
+        return enabled && (level == null || !VoxyCompat.terrainExcluded(level.dimension()));
     }
 }

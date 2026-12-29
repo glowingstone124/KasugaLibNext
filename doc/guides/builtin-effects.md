@@ -34,7 +34,7 @@ Modelling 与 Render Core 提供可复用的后处理、水体仿真和空间音
 
 需要短暂保留旧地形时，先检查 `CameraTerrainSections.lattice$canRetainTerrain()`，再在原场景仍有可见区段时调用 `lattice$retainTerrain(include, limit)`。`include` 接收打包的区段坐标，应排除飞船等即将移动的几何。旧网格仍在使用时，引用的内容可能继续更新。切换后调用 `snapshot.draw(anchor, modelView, projection)`，其中 `anchor` 是源世界中对应局部原点的位置。区段一旦换位，该次引用就会被跳过，即使它后来又回到原坐标。动态方块实体需另外绘制。切换完成、替换引用或取消时在渲染线程调用 `snapshot.close()`。最后一个引用关闭后，已退役的缓冲进入分帧回收队列。可以用 `lattice$hasTerrainMesh(block)` 检查已知非空位置是否有编译结果，实际方块和视锥可见性需由调用方核对。
 
-对于由场景提供几何、无需体素地形的维度，在客户端进入前调用 `VoxyCompat.excludeTerrain(dimensionKey)`。注册持续到客户端退出。使用 `VoxyConfig.isRenderingEnabled()` 的 Voxy 移植版会跳过该维度的地形渲染器。通过兼容的 `VoxelIngestService.tryIngestChunk` 自动采集区块时，也会跳过属于该维度的区块。注册只匹配维度键，其他维度继续使用玩家设置。
+对于由场景提供几何、无需体素地形的维度，在客户端进入前调用 `VoxyCompat.excludeTerrain(dimensionKey)`。注册持续到客户端退出。在兼容的 Voxy 移植版中，Lattice 仅在 `LevelRenderer` 创建地形渲染器时检查该维度的排除设置。Iris 仍能读取原始 `VoxyConfig.isRenderingEnabled()` 设置，在换维和资源重载后为光影包注册矩阵和视距参数。可用 `VoxyCompat.hasActiveTerrainPass(levelRenderer)` 检查当前视图是否具有活动的地形渲染器。通过兼容的 `VoxelIngestService.tryIngestChunk` 自动采集区块时，也会跳过属于该维度的区块。注册只匹配维度键，其他维度继续使用玩家设置。
 
 启用 Iris 光影包后，如果主视图即将换维，可在渲染线程调用 `IrisCompat.prepareLevelChange()`。取消转移时调用 `IrisCompat.cancelLevelChange()`。无需引入 Iris 类。没有启用光影或当前版本缺少所需接口时，预备调用会直接返回。
 
