@@ -1,5 +1,6 @@
 package cn.kycraft.lattice.create.interaction;
 
+import com.simibubi.create.content.contraptions.ContraptionHandler;
 import com.simibubi.create.content.trains.entity.CarriageContraption;
 import com.simibubi.create.content.trains.entity.CarriageContraptionEntity;
 
@@ -123,9 +124,16 @@ public final class CarriagePartPicker {
         var level = player.level();
         var eye = player.getEyePosition(partial);
         var end = eye.add(player.getViewVector(partial).scale(player.blockInteractionRange()));
-        var nearby =
-                level.getEntitiesOfClass(
-                        CarriageContraptionEntity.class, new AABB(eye, end).inflate(2));
+        // A carriage is indexed by its pivot's section, which can be several chunks
+        // from the end under the cursor. Check Create's loaded bodies by world bounds.
+        var bounds = new AABB(eye, end).inflate(2);
+        var nearby = new java.util.ArrayList<CarriageContraptionEntity>();
+        for (var ref : ContraptionHandler.loadedContraptions.get(level).values()) {
+            if (ref.get() instanceof CarriageContraptionEntity car && !car.isRemoved()
+                    && car.level() == level && car.getBoundingBox().intersects(bounds)) {
+                nearby.add(car);
+            }
+        }
         if (nearby.isEmpty()) return null;
         var wall =
                 level.clip(
