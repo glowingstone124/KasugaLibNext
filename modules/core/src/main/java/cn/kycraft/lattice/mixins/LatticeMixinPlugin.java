@@ -33,7 +33,7 @@ public class LatticeMixinPlugin extends ServiceMixinPlugin {
                     "modelling.WorldViewSodiumMixin",
                     "modelling.WorldViewSodiumAssetJobMixin",
                     "modelling.WorldViewShaderMixin", "modelling.WorldViewGaussianSamplerMixin", "modelling.WorldViewSkyColorMixin",
-                    "modelling.ShaderSamplerAccessor",
+                    "modelling.ShaderSamplerAccessor", "modelling.ChannelSourceAccessor", "modelling.ChannelLifetimeMixin",
                     "modelling.WorldViewMinecraftAccessor", "modelling.WorldViewNativeBuffersAccessor",
                     "modelling.WorldViewSkyBuffersAccessor", "modelling.WorldViewOutlineBuffersAccessor",
                     "modelling.WorldViewBufferPoolMixin", "modelling.WorldViewVanillaChunkJobMixin",
