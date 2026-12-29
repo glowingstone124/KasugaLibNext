@@ -121,10 +121,15 @@ public final class RigidBodyWorld implements AutoCloseable {
         this.bodies.addAll(Objects.requireNonNull(bodies, "bodies"));
         this.joints.addAll(Objects.requireNonNull(joints, "joints"));
         backend = new Box3DBackend(gravity, sleepingEnabled, continuousCollisionEnabled);
-        backend.setRestitutionThreshold(restitutionThreshold);
-        backend.setMaximumLinearSpeed(maxLinearSpeed);
-        for (SimBody body : this.bodies) backend.addBody(body);
-        for (BallJoint joint : this.joints) backend.addJoint(joint);
+        try {
+            backend.setRestitutionThreshold(restitutionThreshold);
+            backend.setMaximumLinearSpeed(maxLinearSpeed);
+            for (SimBody body : this.bodies) backend.addBody(body);
+            for (BallJoint joint : this.joints) backend.addJoint(joint);
+        } catch (RuntimeException | Error failure) {
+            backend.close();
+            throw failure;
+        }
     }
 
     /**
@@ -139,8 +144,8 @@ public final class RigidBodyWorld implements AutoCloseable {
         ensureOpen();
         Objects.requireNonNull(body, "body");
         if (bodies.contains(body)) return false;
-        bodies.add(body);
         backend.addBody(body);
+        bodies.add(body);
         return true;
     }
 
@@ -183,8 +188,8 @@ public final class RigidBodyWorld implements AutoCloseable {
         if (!bodies.contains(value.bodyA()) || !bodies.contains(value.bodyB())) {
             throw new IllegalArgumentException("joint bodies must belong to this world");
         }
-        joints.add(value);
         backend.addJoint(value);
+        joints.add(value);
     }
 
     /**
@@ -217,8 +222,8 @@ public final class RigidBodyWorld implements AutoCloseable {
         if (!bodies.contains(value.bodyA()) || !bodies.contains(value.bodyB())) {
             throw new IllegalArgumentException("joint bodies must belong to this world");
         }
-        physicsJoints.add(value);
         backend.addJoint(value);
+        physicsJoints.add(value);
     }
 
     /**

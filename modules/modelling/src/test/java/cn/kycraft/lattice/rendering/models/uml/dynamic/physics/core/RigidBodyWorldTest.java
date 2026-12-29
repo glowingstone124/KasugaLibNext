@@ -7,12 +7,14 @@ import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
 
+import java.lang.reflect.Proxy;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,6 +24,68 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("box3d")
 class RigidBodyWorldTest {
     private static final float DT = 1f / 60f;
+
+    @Test
+    void compoundForceUsesWeightedCenterAndCurrentPose() {
+        Vector3f half = new Vector3f(.5f);
+        List<BodyShape> shapes = List.of(new BodyShape.Box(new Vector3f(-1,0,0),half),
+                new BodyShape.Box(new Vector3f(1,0,0),half),
+                new BodyShape.Box(new Vector3f(0,4,0),half));
+        float[] densities = {1,3,0};
+        GenericRigidBody body = GenericRigidBody.compound(shapes,8,densities);
+        densities[0] = 500;
+        assertEquals(1f,body.shapeDensity(0));
+        try (RigidBodyWorld world = new RigidBodyWorld(List.of(body),List.of(),4)) {
+            world.setGravity(new Vector3f());
+            world.setSimulationHertz(60);
+            body.teleport(new Vector3f(8,1,0),new Quaternionf());
+            // Centre x = (3 - 1) / 4. The massless collision shape contributes no torque.
+            assertTrue(world.applyForce(body,new Vector3f(0,480,0),new Vector3f(8.5f,0,0)));
+            world.step(DT,RigidBodyWorld.KinematicDriver.none());
+            assertEquals(1f,body.linearVelocityRef().y,1e-4f);
+            assertEquals(0f,body.angularVelocityRef().length(),1e-5f);
+            body.teleport(new Vector3f(),new Quaternionf());
+            world.applyForce(body,new Vector3f(0,480,0),new Vector3f());
+            world.step(DT,RigidBodyWorld.KinematicDriver.none());
+            // Izz = 8 * (3/4 + 1/6) about the weighted centre.
+            assertEquals(-.5 / (.75 + 1.0 / 6),body.angularVelocityRef().z,1e-4);
+        }
+    }
+
+    @Test
+    void failedCompoundRegistrationCanRetryTheSameBody() {
+        GenericRigidBody model = GenericRigidBody.compound(List.of(
+                new BodyShape.Sphere(.5f), new BodyShape.Box(new Vector3f(1,0,0),new Vector3f(.5f))),2);
+        boolean[] rejectSecond = {true};
+        // Simulate a third-party body adapter failing after its first native shape.
+        SimBody body = (SimBody)Proxy.newProxyInstance(SimBody.class.getClassLoader(),new Class<?>[]{SimBody.class},
+                (self,method,args) -> {
+                    if (method.getName().equals("equals")) return self == args[0];
+                    if (method.getName().equals("shapeDensity") && rejectSecond[0] && (int)args[0] == 1) return -1f;
+                    return method.invoke(model,args);
+                });
+        assertThrows(IllegalArgumentException.class,() -> new RigidBodyWorld(List.of(model,body),List.of(),2));
+        try (RigidBodyWorld world = new RigidBodyWorld(List.of(),List.of(),2)) {
+            assertThrows(IllegalArgumentException.class,() -> world.add(body));
+            assertTrue(world.bodies().isEmpty());
+            rejectSecond[0] = false;
+            assertTrue(world.add(body));
+            assertFalse(world.add(body));
+            world.setGravity(new Vector3f());
+            assertTrue(world.applyImpulse(body,new Vector3f(0,1,0)));
+            world.step(DT,RigidBodyWorld.KinematicDriver.none());
+            assertEquals(.5f,body.linearVelocityRef().y,1e-5f);
+        }
+    }
+
+    @Test
+    void rejectsInvalidCompoundDensitiesBeforeRegistration() {
+        List<BodyShape> shapes = List.of(new BodyShape.Sphere(1),new BodyShape.Sphere(2));
+        for (float[] values : new float[][]{{1},{1,Float.NaN},{1,-1},{0,0},{Float.POSITIVE_INFINITY,1}}) {
+            assertThrows(IllegalArgumentException.class,() -> GenericRigidBody.compound(shapes,1,values));
+        }
+        assertThrows(IllegalArgumentException.class,() -> GenericRigidBody.compound(shapes,0,new float[]{1,1}));
+    }
 
     @Test
     void convertsWorldBorderCoordinatesAroundADoubleOrigin() {

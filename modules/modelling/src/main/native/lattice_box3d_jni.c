@@ -264,11 +264,34 @@ JNIEXPORT jlong JNICALL JNI_METHOD(createBody)(JNIEnv* env, jclass type, jint pa
     return (jlong)b3StoreBodyId(bodyId);
 }
 
-static b3ShapeDef shape_def(jfloat density, jfloat friction, jfloat restitution,
+// Per-body tag. Its lifetime ends with the body, even if a partial build fails.
+// The normal single-shape API still updates the mass immediately.
+static char pending_mass;
+
+JNIEXPORT jboolean JNICALL JNI_METHOD(deferShapeMass)(JNIEnv* env, jclass type, jlong packedBody)
+{
+    (void)env;
+    (void)type;
+    b3BodyId id = body_id(packedBody);
+    if (!b3Body_IsValid(id) || b3Body_GetType(id) != b3_dynamicBody ||
+        b3Body_GetShapeCount(id) != 0 || b3Body_GetUserData(id) != NULL)
+    {
+        return JNI_FALSE;
+    }
+    // With spin, each change of centre also updates linear velocity. Preserve
+    // the exact rounding order of incremental assembly for those bodies.
+    b3Vec3 spin = b3Body_GetAngularVelocity(id);
+    if (spin.x != 0.0f || spin.y != 0.0f || spin.z != 0.0f) return JNI_FALSE;
+    b3Body_SetUserData(id, &pending_mass);
+    return JNI_TRUE;
+}
+
+static b3ShapeDef shape_def(b3BodyId body, jfloat density, jfloat friction, jfloat restitution,
                             jfloat rollingResistance, jlong categoryBits, jlong maskBits, jint groupIndex)
 {
     b3ShapeDef shapeDef = b3DefaultShapeDef();
     shapeDef.density = density;
+    shapeDef.updateBodyMass = b3Body_GetUserData(body) != &pending_mass;
     shapeDef.baseMaterial.friction = friction;
     shapeDef.baseMaterial.restitution = restitution;
     shapeDef.baseMaterial.rollingResistance = rollingResistance;
@@ -286,10 +309,11 @@ JNIEXPORT jlong JNICALL JNI_METHOD(addSphereShape)(JNIEnv* env, jclass type, jlo
 {
     (void)env;
     (void)type;
-    b3ShapeDef def = shape_def(density, friction, restitution, rollingResistance,
+    b3BodyId body = body_id(packedBody);
+    b3ShapeDef def = shape_def(body, density, friction, restitution, rollingResistance,
                               categoryBits, maskBits, groupIndex);
     b3Sphere sphere = {.center = {cx, cy, cz}, .radius = radius};
-    return (jlong)b3StoreShapeId(b3CreateSphereShape(body_id(packedBody), &def, &sphere));
+    return (jlong)b3StoreShapeId(b3CreateSphereShape(body, &def, &sphere));
 }
 
 JNIEXPORT jlong JNICALL JNI_METHOD(addBoxShape)(JNIEnv* env, jclass type, jlong packedBody,
@@ -302,11 +326,12 @@ JNIEXPORT jlong JNICALL JNI_METHOD(addBoxShape)(JNIEnv* env, jclass type, jlong 
 {
     (void)env;
     (void)type;
-    b3ShapeDef def = shape_def(density, friction, restitution, rollingResistance,
+    b3BodyId body = body_id(packedBody);
+    b3ShapeDef def = shape_def(body, density, friction, restitution, rollingResistance,
                               categoryBits, maskBits, groupIndex);
     b3Transform transform = {.p = vec3(cx, cy, cz), .q = quat(qx, qy, qz, qw)};
     b3BoxHull box = b3MakeTransformedBoxHull(hx, hy, hz, transform);
-    return (jlong)b3StoreShapeId(b3CreateHullShape(body_id(packedBody), &def, &box.base));
+    return (jlong)b3StoreShapeId(b3CreateHullShape(body, &def, &box.base));
 }
 
 JNIEXPORT jlong JNICALL JNI_METHOD(addCapsuleShape)(JNIEnv* env, jclass type, jlong packedBody,
@@ -318,10 +343,11 @@ JNIEXPORT jlong JNICALL JNI_METHOD(addCapsuleShape)(JNIEnv* env, jclass type, jl
 {
     (void)env;
     (void)type;
-    b3ShapeDef def = shape_def(density, friction, restitution, rollingResistance,
+    b3BodyId body = body_id(packedBody);
+    b3ShapeDef def = shape_def(body, density, friction, restitution, rollingResistance,
                               categoryBits, maskBits, groupIndex);
     b3Capsule capsule = {.center1 = {ax, ay, az}, .center2 = {bx, by, bz}, .radius = radius};
-    return (jlong)b3StoreShapeId(b3CreateCapsuleShape(body_id(packedBody), &def, &capsule));
+    return (jlong)b3StoreShapeId(b3CreateCapsuleShape(body, &def, &capsule));
 }
 
 JNIEXPORT jlongArray JNICALL JNI_METHOD(createStaticMesh)(JNIEnv* env, jclass type, jint packedWorld,
@@ -390,7 +416,7 @@ JNIEXPORT jlongArray JNICALL JNI_METHOD(createStaticMesh)(JNIEnv* env, jclass ty
     bodyDef.type = b3_staticBody;
     bodyDef.position = meshOrigin;
     b3BodyId body = b3CreateBody(world_id(packedWorld), &bodyDef);
-    b3ShapeDef shapeDef = shape_def(0.0f, friction, restitution, 0.0f, INT64_MIN, -1, 0);
+    b3ShapeDef shapeDef = shape_def(body, 0.0f, friction, restitution, 0.0f, INT64_MIN, -1, 0);
     b3ShapeId shape = b3CreateMeshShape(body, &shapeDef, mesh, b3Vec3_one);
     if (shape.index1 == 0)
     {
@@ -426,11 +452,12 @@ JNIEXPORT void JNICALL JNI_METHOD(finalizeBodyMass)(JNIEnv* env, jclass type, jl
     (void)env;
     (void)type;
     b3BodyId bodyId = body_id(packedBody);
-    if (b3Body_GetType(bodyId) != b3_dynamicBody || !(mass > 0.0f))
-    {
-        return;
-    }
-    b3Body_ApplyMassFromShapes(bodyId);
+    if (b3Body_GetType(bodyId) != b3_dynamicBody) return;
+    bool deferred = b3Body_GetUserData(bodyId) == &pending_mass;
+    if (deferred) b3Body_SetUserData(bodyId, NULL);
+    bool overrideMass = mass > 0.0f && isfinite(mass);
+    if (deferred || overrideMass) b3Body_ApplyMassFromShapes(bodyId);
+    if (!overrideMass) return;
     b3MassData massData = b3Body_GetMassData(bodyId);
     if (massData.mass > 0.0f)
     {

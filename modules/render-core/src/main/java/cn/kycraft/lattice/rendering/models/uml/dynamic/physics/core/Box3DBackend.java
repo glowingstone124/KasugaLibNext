@@ -91,28 +91,38 @@ final class Box3DBackend implements AutoCloseable {
         Vector3f v = body.linearVelocityRef();
         Vector3f w = body.angularVelocityRef();
         float mass = body.inverseLinearMass() > 0f ? 1f / body.inverseLinearMass() : 0f;
+        List<BodyShape> shapes = body.collisionShapes();
+        if (shapes.isEmpty()) throw new IllegalArgumentException("a Box3D body must contain at least one shape");
+        int groupIndex = selfCollisionGroup(body);
         long id = NativeBox3D.createBody(worldId, nativeType,
                 p.x, p.y, p.z, q.x, q.y, q.z, q.w,
                 v.x, v.y, v.z, w.x, w.y, w.z,
                 body.linearDamping(), body.angularDamping(),
                 continuousEnabled);
         if (id == 0L) throw new IllegalStateException("Box3D failed to create a body");
-        List<BodyShape> shapes = body.collisionShapes();
-        if (shapes.isEmpty()) {
-            NativeBox3D.destroyBody(id);
-            throw new IllegalArgumentException("a Box3D body must contain at least one shape");
-        }
-        float density = nativeType == NativeBox3D.DYNAMIC_BODY ? 1f : 0f;
         long activeMask = collisionsEnabled ? maskBits : 0L;
-        int groupIndex = selfCollisionGroup(body);
-        for (BodyShape shape : shapes) {
-            addShape(id, shape, density, body.friction(), body.restitution(), body.rollingResistance(),
-                    categoryBits, activeMask, groupIndex);
+        boolean dynamic = nativeType == NativeBox3D.DYNAMIC_BODY;
+        boolean weighted = false;
+        try {
+            if (dynamic && shapes.size() > 1) NativeBox3D.beginShapeBatch(id);
+            for (int i = 0; i < shapes.size(); i++) {
+                float density = dynamic ? body.shapeDensity(i) : 0f;
+                if (density < 0 || !Float.isFinite(density)) throw new IllegalArgumentException("invalid shape density");
+                if (density > 0) weighted = true;
+                addShape(id, shapes.get(i), density, body.friction(), body.restitution(), body.rollingResistance(),
+                        categoryBits, activeMask, groupIndex);
+            }
+            if (dynamic && !weighted) throw new IllegalArgumentException("a dynamic body needs positive density");
+            NativeBox3D.finalizeBodyMass(id, mass);
+            NativeBox3D.setBodySleepThreshold(id, sleepThreshold(shapes));
+            bodies.put(body, new BodyHandle(id, body));
+            bodiesByNativeId.put(id, body);
+        } catch (RuntimeException | Error failure) {
+            bodies.remove(body);
+            bodiesByNativeId.remove(id);
+            NativeBox3D.destroyBody(id);
+            throw failure;
         }
-        NativeBox3D.finalizeBodyMass(id, mass);
-        NativeBox3D.setBodySleepThreshold(id, sleepThreshold(body));
-        bodies.put(body, new BodyHandle(id, body));
-        bodiesByNativeId.put(id, body);
     }
 
     private static void addShape(long bodyId, BodyShape shape, float density,
@@ -354,6 +364,9 @@ final class Box3DBackend implements AutoCloseable {
         if (point == null) {
             NativeBox3D.applyForce(handle.nativeId, force.x, force.y, force.z);
         } else {
+            // Box3D measures the lever arm immediately, including edits made before this step.
+            pushExternalEdits(body, handle);
+            handle.capture(body);
             NativeBox3D.applyForceAtPoint(handle.nativeId, force.x, force.y, force.z,
                     point.x, point.y, point.z);
         }
@@ -524,13 +537,13 @@ final class Box3DBackend implements AutoCloseable {
         sleepAngularThreshold = angularSpeed;
         for (Map.Entry<SimBody, BodyHandle> entry : bodies.entrySet()) {
             NativeBox3D.setBodySleepThreshold(entry.getValue().nativeId,
-                    sleepThreshold(entry.getKey()));
+                    sleepThreshold(entry.getKey().collisionShapes()));
         }
     }
 
-    private float sleepThreshold(SimBody body) {
+    private float sleepThreshold(List<BodyShape> shapes) {
         float extent = 0f;
-        for (BodyShape shape : body.collisionShapes()) {
+        for (BodyShape shape : shapes) {
             extent = Math.max(extent, shape.boundingRadius());
         }
         return sleepLinearThreshold + sleepAngularThreshold * extent;
