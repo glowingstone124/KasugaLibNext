@@ -49,7 +49,9 @@ Gradle 从 [Kuayue Maven releases](https://maven.kycraft.cn/maven/releases/) 解
 3. 确认匿名公网回读通过并保存工作流的发布记录。记录包含 GAV、JAR 和逐平台库的 SHA-256、原生输入指纹及发布方收据。之后合入消费切换，运行 Build、客户端兼容和渲染工作流，再在默认分支跑一次 nightly 确认公网消费验证。
 4. 部分文件上传成功时，使用冻结步骤摘要中的原始 run ID 和精确 artifact ID 执行 `resume`。工作流复用字节一致的已上传文件，补齐缺失文件后更新 metadata。若冻结归档已过期，恢复原字节或发布新版本。
 
-首版部署期间，有 JDK 21、CMake 3.22 或更新版本及 C/C++ 工具链的开发者可运行 `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true`，将本机库打入开发包。CI 和正式发布使用 Maven 原生制品。需要回退时，将 `latticeBox3dVersion` 改回上一个已验证版本。
+便携性检查会用 Maven 依赖运行建模测试，同时在独立的 JVM 中执行 `testBox3DSource`，加载当前源码编译的 JNI 库，确认符合条件的动态刚体能开启批量质量计算。分发包仍使用 Maven 原生库。
+
+运行源码检查需要 JDK 21、CMake 3.22 或更新版本和 C/C++ 工具链。运行 `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true` 可将本机库打入开发包。需要回退发布依赖时，将 `latticeBox3dVersion` 改回上一个已验证版本。
 
 ## 选择性验证影子模式
 
@@ -63,4 +65,5 @@ Gradle 从 [Kuayue Maven releases](https://maven.kycraft.cn/maven/releases/) 解
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint
 ./gradlew -PlatticeBox3dFromSource=true :modules:modelling:modelUnitTest
+./gradlew :modules:modelling:testBox3DSource
 ```

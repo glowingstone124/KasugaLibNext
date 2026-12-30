@@ -726,6 +726,21 @@ tasks.register('buildBox3D', Exec) {
 ext.box3dLocalResources = box3dResourceDirectory
 apply from: 'box3d-resources.gradle'
 
+// Exercise this checkout's JNI bridge in a separate JVM. Distribution resources stay on Maven.
+tasks.register('testBox3DSource', Test) {
+    description = 'Compiles the local JNI bridge and runs the native contract against that exact binary.'
+    group = 'verification'
+    dependsOn tasks.named('buildBox3D')
+    def library = box3dResourceDirectory.get().file("native/${box3dClassifier}/${System.mapLibraryName('lattice_box3d')}")
+    inputs.file(library)
+    systemProperty 'lattice.box3d.library', library.asFile.absolutePath
+    systemProperty 'lattice.box3d.expectDeferredMass', true
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = tasks.named('modelUnitTest', Test).get().classpath
+    useJUnitPlatform()
+    filter { includeTestsMatching '*.NativeBox3DTest' }
+}
+
 tasks.named('processResources') {
     from('THIRD_PARTY_NOTICES.md') {
         into 'META-INF'

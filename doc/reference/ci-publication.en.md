@@ -49,7 +49,9 @@ Standard Reposilite PUT has no transaction across publications, so files may be 
 3. Confirm the anonymous public readback and save the publication record from the workflow. It contains the GAV, JAR and library SHA-256 values, native input fingerprints and publisher receipts. Enable the Maven consumer change after that record is available. Run the Build, client compatibility and rendering workflows, then run a default-branch nightly and confirm the public consumer check.
 4. For a partial upload, dispatch `resume` with the exact candidate run and artifact IDs from the freeze summary. A matching upload is reused and the workflow fills missing files before updating metadata. If the frozen artifact has expired, recover its original bytes or publish a new version.
 
-During bootstrap, build locally with `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true` using JDK 21, CMake 3.22 or newer, and a C/C++ toolchain. The flag packages the local platform for development. Use the published native artifact for CI and release packages. To roll back, restore the previous verified `latticeBox3dVersion`.
+The portable CI job runs the modelling tests against the Maven dependency. It also runs `testBox3DSource` in a separate JVM with the JNI library compiled from this checkout. This checks that eligible dynamic bodies start a deferred mass batch while keeping the Maven libraries in distribution packages.
+
+Use JDK 21, CMake 3.22 or newer and a C/C++ toolchain to run the source check. To package the local platform for development, run `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true`. To roll back the release dependency, restore the previous verified `latticeBox3dVersion`.
 
 ## Selective Verification Shadow Mode
 
@@ -63,4 +65,5 @@ The standalone `ci-selection-shadow.yml` workflow runs on pull requests and feat
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint
 ./gradlew -PlatticeBox3dFromSource=true :modules:modelling:modelUnitTest
+./gradlew :modules:modelling:testBox3DSource
 ```

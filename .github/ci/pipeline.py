@@ -743,7 +743,8 @@ def properties(plan):
 
 
 def gradle_check(args):
-    tasks = {'render': ['renderGlTest'], 'portable': ['renderHarnessClasses', 'jmhClasses', 'modelUnitTest']}
+    tasks = {'render': ['renderGlTest'],
+             'portable': ['renderHarnessClasses', 'jmhClasses', 'modelUnitTest', 'testBox3DSource']}
     gradle([f':modules:modelling:{task}' for task in tasks[args.part]])
 
 
