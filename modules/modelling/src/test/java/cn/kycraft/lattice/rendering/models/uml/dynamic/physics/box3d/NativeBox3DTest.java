@@ -10,8 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("box3d")
 class NativeBox3DTest {
-    private static final boolean EXPECT_DEFERRED = Boolean.getBoolean("lattice.box3d.expectDeferredMass");
-
     @Test
     void dynamicBoxFallsAndRestsOnStaticGround() {
         NativeBox3D.requireAvailable();
@@ -149,7 +147,7 @@ class NativeBox3DTest {
             long handle = NativeBox3D.createBody(world,NativeBox3D.DYNAMIC_BODY,1,0,2,
                     0,0,0,1,0,0,0,spin,-spin,0,0,0,true);
             if (batch) {
-                assertEquals(EXPECT_DEFERRED && spin == 0f, NativeBox3D.beginShapeBatch(handle));
+                assertEquals(spin == 0f, NativeBox3D.beginShapeBatch(handle));
             }
             NativeBox3D.addSphereShape(handle,1,0,0,.3f,0,.5f,0,0,-1,-1,0);
             NativeBox3D.addBoxShape(handle,-1,2,3,0,0,.6f,.8f,.5f,1,.75f,3,.5f,0,0,-1,-1,0);
@@ -190,14 +188,10 @@ class NativeBox3DTest {
             NativeBox3D.setBodyVelocity(handle, 0, 0, 0, 0, 0, 1);
             assertFalse(NativeBox3D.beginShapeBatch(handle));
             NativeBox3D.setBodyVelocity(handle, 1, 2, 3, 0, 0, 0);
-            if (EXPECT_DEFERRED) {
-                assertTrue(NativeBox3D.beginShapeBatch(handle), "Source JNI must export deferShapeMass");
-                assertFalse(NativeBox3D.beginShapeBatch(handle));
-                NativeBox3D.finalizeBodyMass(handle, 0);
-                assertTrue(NativeBox3D.beginShapeBatch(handle), "Finalization must clear the body tag");
-            } else {
-                assertFalse(NativeBox3D.beginShapeBatch(handle), "The pinned JNI uses incremental mass");
-            }
+            assertTrue(NativeBox3D.beginShapeBatch(handle), "JNI must export deferShapeMass");
+            assertFalse(NativeBox3D.beginShapeBatch(handle));
+            NativeBox3D.finalizeBodyMass(handle, 0);
+            assertTrue(NativeBox3D.beginShapeBatch(handle), "Finalization must clear the body tag");
             NativeBox3D.destroyBody(handle);
             assertFalse(NativeBox3D.beginShapeBatch(handle));
         } finally {
@@ -211,14 +205,14 @@ class NativeBox3DTest {
         int world = NativeBox3D.createWorld(0,-10,0,true,true);
         try {
             long abandoned = empty(world,NativeBox3D.DYNAMIC_BODY);
-            assertEquals(EXPECT_DEFERRED, NativeBox3D.beginShapeBatch(abandoned));
+            assertTrue(NativeBox3D.beginShapeBatch(abandoned));
             assertFalse(NativeBox3D.beginShapeBatch(abandoned));
             long floor = empty(world,NativeBox3D.STATIC_BODY);
             assertFalse(NativeBox3D.beginShapeBatch(floor));
             NativeBox3D.addBoxShape(floor,0,-.5f,0,0,0,0,1,10,.5f,10,0,.5f,0,0,-1,-1,0);
             NativeBox3D.destroyBody(abandoned);
             long handle = empty(world,NativeBox3D.DYNAMIC_BODY);
-            assertEquals(EXPECT_DEFERRED, NativeBox3D.beginShapeBatch(handle));
+            assertTrue(NativeBox3D.beginShapeBatch(handle));
             for (int side : new int[]{-1,1}) {
                 NativeBox3D.addBoxShape(handle,side*.5f,2,0,0,0,0,1,
                         .5f,.5f,.5f,1,.5f,0,0,-1,-1,0);

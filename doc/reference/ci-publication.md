@@ -44,7 +44,7 @@ nightly 入口显式将 `KUAYUE_MAVEN_USERNAME` 与 `KUAYUE_MAVEN_PASSWORD` 映�
 
 Gradle 从 [Kuayue Maven releases](https://maven.kycraft.cn/maven/releases/) 解析普通依赖 `cn.kycraft.lattice:native-box3d`。在 `gradle.properties` 的 `latticeBox3dVersion` 填已发布的具体版本可复现构建。填 `latest.integration` 会按 Gradle 的版本排序选择最高可用版本，SHA 后缀不代表发布时间。使用 `--refresh-dependencies` 刷新解析，或使用 `--offline` 复用本地已缓存的依赖。
 
-1. 首版 Box3D 已用源码提交 `d1970b4f7b4bc8ddbd14310a6e91c326ab821ec0` 发布为 `1.0.0-d1970b4f7b`，当前消费属性固定到该版本。以后从默认分支运行 `native-box3d-release.yml` 时，留空 `source_sha` 会使用触发时默认分支的 HEAD，并按 `X.Y.Z-<10位SHA>` 生成版本。更新 `latticeBox3dVersion` 时，以发布记录中的实际版本为准。
+1. 当前依赖固定为 `1.0.0-b6f1af808a`，由源码提交 `b6f1af808a1a6d2e45beb34844dc671e51cd9814` 构建。三个平台均提供 `deferShapeMass`，可查阅[候选包验证](https://github.com/LatticeTeam/Lattice/actions/runs/52650276941)和[公开 Maven 回读](https://github.com/LatticeTeam/Lattice/actions/runs/52657109316)。留空 `source_sha` 可使用触发时默认分支的 HEAD。将 `latticeBox3dVersion` 设为发布记录中的完整版本号 `X.Y.Z-<10位SHA>`。
 2. 运行全平台 `publish`。工作流在 Ubuntu 24.04 x64、Windows Server 2022 x64 和 macOS 15 arm64 上构建，各自从精确的候选聚合 JAR 再执行一次 JNI 探针。macOS 产物的部署目标为 12.0。清单记录 Linux glibc 要求、Windows PE 版本、部署目标、工具链及原生输入指纹。
 3. 确认匿名公网回读通过并保存工作流的发布记录。记录包含 GAV、JAR 和逐平台库的 SHA-256、原生输入指纹及发布方收据。之后合入消费切换，运行 Build、客户端兼容和渲染工作流，再在默认分支跑一次 nightly 确认公网消费验证。
 4. 部分文件上传成功时，使用冻结步骤摘要中的原始 run ID 和精确 artifact ID 执行 `resume`。工作流复用字节一致的已上传文件，补齐缺失文件后更新 metadata。若冻结归档已过期，恢复原字节或发布新版本。

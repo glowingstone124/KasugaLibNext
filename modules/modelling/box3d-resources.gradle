@@ -120,12 +120,6 @@ def extractBox3d = tasks.register('extractBox3d') {
     }
 }
 
-// The current Maven pin predates deferShapeMass. Change the expectation with the pin.
-// Tests must distinguish a missing export in a source build from the published fallback.
-tasks.withType(Test).configureEach {
-    systemProperty 'lattice.box3d.expectDeferredMass', fromSource
-}
-
 tasks.named('processResources') {
     if (fromSource) {
         dependsOn 'buildBox3D'

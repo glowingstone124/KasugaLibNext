@@ -734,7 +734,6 @@ tasks.register('testBox3DSource', Test) {
     def library = box3dResourceDirectory.get().file("native/${box3dClassifier}/${System.mapLibraryName('lattice_box3d')}")
     inputs.file(library)
     systemProperty 'lattice.box3d.library', library.asFile.absolutePath
-    systemProperty 'lattice.box3d.expectDeferredMass', true
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = tasks.named('modelUnitTest', Test).get().classpath
     useJUnitPlatform()
