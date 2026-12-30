@@ -48,6 +48,19 @@ class VoxyStandbyTest {
         public static void shutdown() {}
     }
 
+    // An Error from the declaring class initializer escapes Method.invoke unwrapped.
+    static class FailingInitializer {
+        static {
+            failInitialization();
+        }
+
+        private static void failInitialization() {
+            throw new AssertionError("renderer initialization failed during cleanup");
+        }
+
+        public static void shutdown() {}
+    }
+
     private Entry entry() throws ReflectiveOperationException {
         return new Entry(SURFACE, engine, services, renderer, settings, Renderer.class.getMethod("shutdown"));
     }
@@ -94,6 +107,16 @@ class VoxyStandbyTest {
             VoxyStandby.enter(null, null);
             assertNull(take());
         }
+        save();
+        assertSame(renderer, take());
+    }
+
+    @Test
+    void directShutdownErrorCannotBreakReloadOrLeaveAStaleRenderer() throws Exception {
+        Method shutdown = FailingInitializer.class.getMethod("shutdown");
+        VoxyStandby.prepare(() -> new Entry(SURFACE, engine, services, renderer, settings, shutdown), ignored -> {});
+        assertDoesNotThrow(VoxyStandby::clear);
+        assertNull(take());
         save();
         assertSame(renderer, take());
     }

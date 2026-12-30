@@ -250,7 +250,8 @@ public final class VoxyStandby {
 
     /**
      * Retire the detached renderer before resource reload or client shutdown on the render thread.
-     * Reentrant calls cancel a pending transfer. A failed shutdown is logged once and never retried.
+     * Reentrant calls cancel a pending transfer. Recoverable shutdown failures are logged once.
+     * VM failures and thread termination propagate after detachment.
      */
     public static void clear() {
         if (cancelPending() || saved == null) return;
@@ -269,7 +270,7 @@ public final class VoxyStandby {
     private static void finish(Entry entry) {
         try {
             if (entry != null) entry.shutdown.invoke(entry.renderer);
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException exception) {
+        } catch (ReflectiveOperationException | RuntimeException | Error exception) {
             LOGGER.warn("Failed to release the detached Voxy renderer for {}", entry.surface, recoverable(exception));
         } finally {
             phase = Phase.IDLE;
