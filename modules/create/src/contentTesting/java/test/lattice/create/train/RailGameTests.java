@@ -9,6 +9,7 @@ import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 public class RailGameTests {
     @SubscribeEvent
     public static void register(RegisterGameTestsEvent event) {
+        event.register(CarriagePartPickerGameTest.class);
         ModList mods = ModList.get();
         if (mods.isLoaded("loconautics")) {
             event.register(LoconauticsGhostGameTest.class);

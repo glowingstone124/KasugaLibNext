@@ -8,9 +8,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.*;
 
 import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Ray against named parts in a carriage's local space. The same query works on both sides.
@@ -109,6 +113,43 @@ public final class CarriagePartPicker {
     }
 
     /**
+     * One candidate for a ray query, valid for the current world sample.
+     * @param entity live carriage providing the transform
+     * @param carriage structure attached to the entity
+     * @param start ray origin in carriage-local blocks
+     * @param end ray endpoint in carriage-local blocks
+     */
+    public record Candidate(CarriageContraptionEntity entity, CarriageContraption carriage,
+                            Vec3 start, Vec3 end) {}
+
+    /**
+     * Finds carriages along a world-space segment on the level's game thread. Callers clip the
+     * segment to their reach and world obstacles, then test the returned local rays against parts.
+     *
+     * @param level world being queried on either logical side
+     * @param start world-space origin in blocks
+     * @param end world-space endpoint in blocks
+     * @param partial interpolation fraction for carriage rotation
+     * @param padding non-negative allowance in blocks for parts projecting outside the structure
+     * @return a fresh list of candidates for this sample
+     */
+    public static List<Candidate> candidates(Level level, Vec3 start, Vec3 end, float partial, double padding) {
+        var result = new ArrayList<Candidate>();
+        // A distant pivot can be outside the queried entity sections. Create's translated
+        // entity box also misses pitched ends, so use the same transform as the precise hit.
+        for (var ref : ContraptionHandler.loadedContraptions.get(level).values()) {
+            if (!(ref.get() instanceof CarriageContraptionEntity entity) || entity.isRemoved()
+                    || entity.level() != level || !(entity.getContraption() instanceof CarriageContraption car))
+                continue;
+            Vec3 from = entity.toLocalVector(start, partial);
+            Vec3 to = entity.toLocalVector(end, partial);
+            if (car.bounds != null && !car.bounds.intersects(new AABB(from, to).inflate(padding))) continue;
+            result.add(new Candidate(entity, car, from, to));
+        }
+        return result;
+    }
+
+    /**
      * Picks the nearest reported part within the player's interaction reach. The world outline clips
      * the ray first; solid-render cells on any nearby carriage can then occlude the winner, except its
      * own owner cell. An occluded winner yields no hit rather than a fallback to another candidate.
@@ -124,17 +165,6 @@ public final class CarriagePartPicker {
         var level = player.level();
         var eye = player.getEyePosition(partial);
         var end = eye.add(player.getViewVector(partial).scale(player.blockInteractionRange()));
-        // A carriage is indexed by its pivot's section, which can be several chunks
-        // from the end under the cursor. Check Create's loaded bodies by world bounds.
-        var bounds = new AABB(eye, end).inflate(2);
-        var nearby = new java.util.ArrayList<CarriageContraptionEntity>();
-        for (var ref : ContraptionHandler.loadedContraptions.get(level).values()) {
-            if (ref.get() instanceof CarriageContraptionEntity car && !car.isRemoved()
-                    && car.level() == level && car.getBoundingBox().intersects(bounds)) {
-                nearby.add(car);
-            }
-        }
-        if (nearby.isEmpty()) return null;
         var wall =
                 level.clip(
                         new ClipContext(
@@ -144,17 +174,12 @@ public final class CarriagePartPicker {
                                 ClipContext.Fluid.NONE,
                                 player));
         if (wall.getType() == HitResult.Type.BLOCK) end = wall.getLocation();
+        var nearby = candidates(level, eye, end, partial, 2);
         Hit<T> found = null;
         double nearest = Double.MAX_VALUE;
-        for (var entity : nearby) {
-            if (!(entity.getContraption() instanceof CarriageContraption car)) continue;
-            var ray =
-                    new Ray<T>(
-                            entity,
-                            entity.toLocalVector(eye, partial),
-                            entity.toLocalVector(end, partial),
-                            nearest);
-            parts.visit(entity, car, ray);
+        for (var candidate : nearby) {
+            var ray = new Ray<T>(candidate.entity(), candidate.start(), candidate.end(), nearest);
+            parts.visit(candidate.entity(), candidate.carriage(), ray);
             if (ray.hit != null) {
                 nearest = ray.distance;
                 found = ray.hit;
@@ -164,12 +189,13 @@ public final class CarriagePartPicker {
         // A part can project through its own anchor cell. Never pick it through a solid
         // wall of this or another car. Traverse just the cells in front of the winning hit.
         Vec3 point = found.entity().toGlobalVector(found.local(), partial);
-        for (var entity : nearby) {
-            if (!(entity.getContraption() instanceof CarriageContraption car)) continue;
+        for (var other : nearby) {
+            var entity = other.entity();
+            var car = other.carriage();
             var blocks = new ContraptionBlockView(car, level);
             boolean blocked =
                     BlockGetter.traverseBlocks(
-                            entity.toLocalVector(eye, partial),
+                            other.start(),
                             entity.toLocalVector(point, partial),
                             found,
                             (candidate, pos) -> {
