@@ -34,6 +34,16 @@ public interface SimBody {
     Vector3f shapeSizeRef();
 
     /**
+     * Relative density used when Box3D computes the centre of mass and inertia at registration.
+     * The world scales the result to the total mass supplied by {@link #inverseLinearMass()}.
+     * Dynamic bodies need at least one positive density.
+     *
+     * @param index zero-based index in {@link #collisionShapes()}
+     * @return finite nonnegative density, uniform by default
+     */
+    default float shapeDensity(int index) { return 1f; }
+
+    /**
      * Local-space shapes attached to the native body. Implementations may
      * override this to expose a compound body; the legacy shape fields map to
      * one centered primitive by default.

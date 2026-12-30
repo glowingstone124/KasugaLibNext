@@ -44,12 +44,14 @@ Standard Reposilite PUT has no transaction across publications, so files may be 
 
 `cn.kycraft.lattice:native-box3d` is a regular Gradle dependency from [Kuayue Maven releases](https://maven.kycraft.cn/maven/releases/). Set `latticeBox3dVersion` in `gradle.properties` to an exact published version for repeatable builds. Set it to `latest.integration` to let Gradle select the highest available version by Gradle's ordering. SHA suffixes do not encode publication order. Use `--refresh-dependencies` to refresh resolution or `--offline` to build against cached dependencies.
 
-1. The first Box3D release, `1.0.0-d1970b4f7b`, was built from source commit `d1970b4f7b4bc8ddbd14310a6e91c326ab821ec0`. The consumer currently pins that version. On future default-branch runs of `native-box3d-release.yml`, leaving `source_sha` blank uses the default branch HEAD at dispatch and produces a version in the form `X.Y.Z-<10-character SHA>`. When updating `latticeBox3dVersion`, use the exact version in the publication record.
+1. The consumer pins `1.0.0-b6f1af808a`, built from `b6f1af808a1a6d2e45beb34844dc671e51cd9814`. This version includes `deferShapeMass` on all three platforms. See the [candidate checks](https://github.com/LatticeTeam/Lattice/actions/runs/52650276941) and the [public Maven readback](https://github.com/LatticeTeam/Lattice/actions/runs/52657109316). Leave `source_sha` blank to build the default branch HEAD at dispatch. Set `latticeBox3dVersion` to the exact `X.Y.Z-<10-character SHA>` from the publication record.
 2. Run `publish` with all platforms. The workflow builds on Ubuntu 24.04 x64, Windows Server 2022 x64 and macOS 15 arm64, then reruns each host's JNI probe against the exact aggregate candidate JAR. The macOS build targets macOS 12.0. The manifest records Linux glibc requirements, Windows PE versions, the deployment target, toolchains and native source fingerprints.
 3. Confirm the anonymous public readback and save the publication record from the workflow. It contains the GAV, JAR and library SHA-256 values, native input fingerprints and publisher receipts. Enable the Maven consumer change after that record is available. Run the Build, client compatibility and rendering workflows, then run a default-branch nightly and confirm the public consumer check.
 4. For a partial upload, dispatch `resume` with the exact candidate run and artifact IDs from the freeze summary. A matching upload is reused and the workflow fills missing files before updating metadata. If the frozen artifact has expired, recover its original bytes or publish a new version.
 
-During bootstrap, build locally with `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true` using JDK 21, CMake 3.22 or newer, and a C/C++ toolchain. The flag packages the local platform for development. Use the published native artifact for CI and release packages. To roll back, restore the previous verified `latticeBox3dVersion`.
+The portable CI job runs the modelling tests against the Maven dependency. It also runs `testBox3DSource` in a separate JVM with the JNI library compiled from this checkout. This checks that eligible dynamic bodies start a deferred mass batch while keeping the Maven libraries in distribution packages.
+
+Use JDK 21, CMake 3.22 or newer and a C/C++ toolchain to run the source check. To package the local platform for development, run `./gradlew :modules:library:assemble -PlatticeBox3dFromSource=true`. To roll back the release dependency, restore the previous verified `latticeBox3dVersion`.
 
 ## Selective Verification Shadow Mode
 
@@ -63,4 +65,5 @@ The standalone `ci-selection-shadow.yml` workflow runs on pull requests and feat
 python3 -m unittest discover -s .github/ci -p 'test_*.py'
 actionlint
 ./gradlew -PlatticeBox3dFromSource=true :modules:modelling:modelUnitTest
+./gradlew :modules:modelling:testBox3DSource
 ```

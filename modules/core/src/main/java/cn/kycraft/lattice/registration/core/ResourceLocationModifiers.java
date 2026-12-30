@@ -1,7 +1,6 @@
 package cn.kycraft.lattice.registration.core;
 
-import cn.kycraft.lattice.registration.core.Modifier;
-import cn.kycraft.lattice.registration.core.ModifierType;
+import cn.kycraft.lattice.registration.Reg;
 import net.minecraft.Util;
 import net.minecraft.resources.ResourceLocation;
 
@@ -30,5 +29,18 @@ public class ResourceLocationModifiers {
 
     public static Modifier<ResourceLocation> withNamespace(String namespace) {
         return id((loc)->ResourceLocation.fromNamespaceAndPath(namespace, loc.getPath()));
+    }
+
+    /**
+     * Resolves an authored path after its registration tree has been assembled.
+     * Inherited namespace and ID modifiers run before resource-location properties.
+     *
+     * @param owner the node that declares the entry
+     * @param path the registry path without a namespace
+     * @return the identifier to use for both the deferred holder and its registration
+     */
+    public static ResourceLocation resolve(Reg<?, ?> owner, String path) {
+        ResourceLocation id = owner.transform(ID, ResourceLocation.withDefaultNamespace(path));
+        return owner.applyProperties(ResourceLocation.class, id);
     }
 }

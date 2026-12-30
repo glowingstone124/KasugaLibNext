@@ -48,6 +48,7 @@
     "client.ContraptionSurfaceFogMixin",
     "client.ModernBezierGirdersMixin",
     "client.ModernBezierSegmentsMixin",
-    "client.WorldOpenFlowsMixin"
+    "client.WorldOpenFlowsMixin",
+    "client.PonderTooltipMixin"
   ]
 }

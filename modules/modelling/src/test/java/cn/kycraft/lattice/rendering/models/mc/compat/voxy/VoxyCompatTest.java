@@ -2,6 +2,7 @@ package cn.kycraft.lattice.rendering.models.mc.compat.voxy;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,14 @@ class VoxyCompatTest {
         public Object getVoxyRenderSystem() {
             throw new IllegalStateException("reloading");
         }
+    }
+
+    @Test
+    void limitsOnlyAutomaticOversizedGeometryAllocations() {
+        assertEquals(512L << 20, VoxyStandby.boundedBytes((4L << 30) - 1024, ""));
+        assertEquals(256L << 20, VoxyStandby.boundedBytes(256L << 20, ""));
+        assertEquals(2048L << 20, VoxyStandby.boundedBytes(2048L << 20, "2048"));
+        assertEquals(64L << 20, VoxyStandby.boundedBytes(64L << 20, "64"));
     }
 
     @Test

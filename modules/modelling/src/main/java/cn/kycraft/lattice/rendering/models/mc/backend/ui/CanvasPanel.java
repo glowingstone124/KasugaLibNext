@@ -22,6 +22,8 @@ public class CanvasPanel implements Renderable, LayoutElement, AutoCloseable {
     private final int width, height, pixelRatio;
     private final Consumer<Canvas2D> painter;
     private int x, y;
+    // Render-thread sequence. A snapshot and its source can invalidate independently.
+    private static long nextRevision;
     private long revision;
     private WorldUiCanvas screenCanvas;
 
@@ -38,12 +40,22 @@ public class CanvasPanel implements Renderable, LayoutElement, AutoCloseable {
     }
 
     /** Requests a repaint at the next draw. Multiple changes before a draw are coalesced. */
-    public void invalidate() { revision++; }
+    public void invalidate() { revision = ++nextRevision; }
 
     /** Physical pixels per logical pixel, independent of Minecraft's GUI scale. */
     public int pixelRatio() { return pixelRatio; }
 
-    int textureId(CanvasTexture texture) { return texture.textureId(revision, painter); }
+    CanvasPanel displayCopy(Consumer<Canvas2D> fallback) {
+        CanvasPanel copy = new CanvasPanel(width, height, pixelRatio, fallback);
+        copy.x = x;
+        copy.y = y;
+        copy.revision = revision;
+        return copy;
+    }
+
+    long contentRevision() { return revision; }
+
+    int textureId(CanvasTexture texture) { return texture.textureId(contentRevision(), painter); }
 
     /** Draws the cached surface in a regular GUI. UIBackend uses a separate world-owned cache. */
     @Override public final void render(GuiGraphics gui, int mouseX, int mouseY, float partialTick) {

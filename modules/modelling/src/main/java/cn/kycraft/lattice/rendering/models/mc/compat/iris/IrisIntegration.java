@@ -22,6 +22,10 @@ public interface IrisIntegration {
 
     boolean isUsingShaderPack();
 
+    default void prepareLevelChange() {}
+
+    default void cancelLevelChange() {}
+
     boolean supportsModelRendering();
 
     VertexFormat compatibleFormat(VertexFormat format, boolean force);

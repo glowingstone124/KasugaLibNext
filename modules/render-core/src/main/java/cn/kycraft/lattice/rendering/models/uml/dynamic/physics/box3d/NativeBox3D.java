@@ -26,6 +26,7 @@ public final class NativeBox3D {
     private static final String LIBRARY_BASE_NAME = "lattice_box3d";
     private static final AtomicBoolean UNAVAILABLE_WARNING_LOGGED = new AtomicBoolean();
     private static final Throwable LOAD_FAILURE;
+    private static volatile boolean deferredMassSupported = true;
 
     static {
         Throwable failure = null;
@@ -161,7 +162,43 @@ public final class NativeBox3D {
     public static native long[] createStaticMesh(int worldId, float[] vertices, int[] indices,
                                                   float friction, float restitution);
     public static native void destroyStaticMesh(long bodyId, long meshPointer);
-    /** Recomputes inertia from every shape and scales it to the requested total mass. */
+    /**
+     * Defers mass updates while inserting shapes into a new, empty dynamic body at zero angular velocity.
+     * Set any initial spin after mass finalization. A spinning body uses incremental
+     * updates to preserve the velocity correction at every change of mass centre.
+     * On the world's simulation thread, add the primitives in the usual order, then
+     * call {@link #finalizeBodyMass(long, float)} before stepping or using the body.
+     * Destroy the body instead if construction fails. Each body owns its own batch.
+     *
+     * <p>The bundled library and local source builds support batching. A custom
+     * library without {@code deferShapeMass} updates mass after each shape.
+     *
+     * @param bodyId live packed identifier returned by {@link #createBody}
+     * @return true if this call started a batch. Older libraries and ineligible
+     *         bodies keep their current shape insertion behaviour.
+     */
+    public static boolean beginShapeBatch(long bodyId) {
+        if (!deferredMassSupported) return false;
+        requireAvailable();
+        try {
+            return deferShapeMass(bodyId);
+        } catch (UnsatisfiedLinkError oldLibrary) {
+            // A user-supplied native library can predate this operation.
+            deferredMassSupported = false;
+            return false;
+        }
+    }
+
+    private static native boolean deferShapeMass(long bodyId);
+
+    /**
+     * Completes any open shape batch and scales the compound inertia to the given mass.
+     * Call on the world's simulation thread after adding all shapes.
+     *
+     * @param bodyId live packed body identifier
+     * @param mass positive, finite total mass in the world's mass units. A nonpositive
+     *             value retains the mass derived from the individual shapes.
+     */
     public static native void finalizeBodyMass(long bodyId, float mass);
     public static native void destroyBody(long bodyId);
     public static native void setBodyTransform(long bodyId, float positionX, float positionY, float positionZ,

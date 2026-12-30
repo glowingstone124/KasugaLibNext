@@ -80,6 +80,20 @@ public class IrisCompat {
         return adapter != null && adapter.isUsingShaderPack();
     }
 
+    /**
+     * Hint on the render thread that the main view is about to change levels.
+     * Compatible packs can precompile one private stage per displayed frame.
+     * A hint expires on reload, level replacement, cancellation or timeout.
+     */
+    public static void prepareLevelChange() {
+        if (adapter != null && adapter.isUsingShaderPack()) adapter.prepareLevelChange();
+    }
+
+    /** Withdraw the pending main-view hint if a planned level change is cancelled. */
+    public static void cancelLevelChange() {
+        if (adapter != null) adapter.cancelLevelChange();
+    }
+
     public static boolean supportsModelRendering() {
         return adapter != null && adapter.supportsModelRendering();
     }

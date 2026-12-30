@@ -227,10 +227,8 @@ public class FluidReg<S extends BaseFlowingFluid.Source, F extends BaseFlowingFl
     }
 
     private void registerFluids(RegisterStageContext context) {
-        ResourceLocation sid = applyProperties(ResourceLocation.class,
-                ResourceLocation.fromNamespaceAndPath("minecraft", sourceName));
-        ResourceLocation fid = applyProperties(ResourceLocation.class,
-                ResourceLocation.fromNamespaceAndPath("minecraft", flowingName));
+        ResourceLocation sid = ResourceLocationModifiers.resolve(this, sourceName);
+        ResourceLocation fid = ResourceLocationModifiers.resolve(this, flowingName);
         this.sourceId = sid;
         this.flowingId = fid;
 

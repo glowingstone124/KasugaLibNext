@@ -40,10 +40,13 @@ def command(*args, cwd=ci.ROOT):
     return subprocess.check_output([str(a) for a in args], cwd=cwd, text=True, stderr=subprocess.STDOUT).strip()
 
 
-def declarations(root):
+def declarations(root, *, public_only=False):
     java = (root / LOADER).read_text(encoding='utf-8')
     methods = {}
-    for result, name, args in re.findall(r'public static native (\S+) (\w+)\(([^)]*)\);', java):
+    pattern = r'^\s*(?:(public|protected|private)\s+)?static\s+native\s+(\S+)\s+(\w+)\(([^)]*)\);'
+    for access, result, name, args in re.findall(pattern, java, re.MULTILINE):
+        if public_only and access != 'public':
+            continue
         methods[name] = [result, *[a.split()[0] for a in args.split(',') if a.strip()]]
     if not methods:
         raise ValueError('NativeBox3D declares no JNI methods')
@@ -51,7 +54,8 @@ def declarations(root):
 
 
 def abi(root):
-    return ci.bytes_digest(json.dumps(declarations(root), sort_keys=True).encode())
+    # Publisher receipts fingerprint the public JNI ABI. Export checks also cover private entry points.
+    return ci.bytes_digest(json.dumps(declarations(root, public_only=True), sort_keys=True).encode())
 
 
 def paths(version):

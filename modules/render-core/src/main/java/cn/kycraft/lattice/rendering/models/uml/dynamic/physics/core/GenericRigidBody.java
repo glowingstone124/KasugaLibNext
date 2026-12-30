@@ -33,6 +33,7 @@ public final class GenericRigidBody implements SimBody {
     private final int shape;
     private final Vector3f shapeSize;
     private final List<BodyShape> collisionShapes;
+    private final float[] densities;
     private final float inverseLinearMass;
     private final boolean kinematic;
 
@@ -50,7 +51,13 @@ public final class GenericRigidBody implements SimBody {
 
     private GenericRigidBody(int shape, Vector3f shapeSize, List<BodyShape> collisionShapes,
                              float mass, boolean kinematic) {
+        this(shape, shapeSize, collisionShapes, mass, kinematic, null);
+    }
+
+    private GenericRigidBody(int shape, Vector3f shapeSize, List<BodyShape> collisionShapes,
+                             float mass, boolean kinematic, float[] densities) {
         this.shape = shape;
+        this.densities = densities;
         this.shapeSize = new Vector3f(shapeSize).absolute();
         this.collisionShapes = collisionShapes == null
                 ? SimBody.super.collisionShapes() : List.copyOf(collisionShapes);
@@ -88,6 +95,34 @@ public final class GenericRigidBody implements SimBody {
         List<BodyShape> values = List.copyOf(Objects.requireNonNull(shapes, "shapes"));
         if (values.isEmpty()) throw new IllegalArgumentException("compound shapes must not be empty");
         return new GenericRigidBody(SHAPE_BOX, compoundBounds(values), values, mass, false);
+    }
+
+    /**
+     * Creates a dynamic compound body with a nonuniform mass distribution.
+     * Box3D weights each primitive by volume times density and scales the resulting
+     * inertia to the total mass. A zero-density shape participates only in contacts.
+     *
+     * @param shapes body-local collision primitives, copied in order
+     * @param mass positive total mass in simulation units
+     * @param densities one nonnegative relative density per primitive, copied on entry
+     * @return an unregistered body that can be added to a rigid-body world
+     * @throws NullPointerException if the list, a shape or the density array is null
+     * @throws IllegalArgumentException if the count, mass or densities are invalid
+     */
+    public static GenericRigidBody compound(List<? extends BodyShape> shapes, float mass, float[] densities) {
+        List<BodyShape> values = List.copyOf(Objects.requireNonNull(shapes, "shapes"));
+        float[] copy = Objects.requireNonNull(densities, "densities").clone();
+        if (values.isEmpty() || values.size() != copy.length) {
+            throw new IllegalArgumentException("supply one density per compound shape");
+        }
+        if (!Float.isFinite(mass) || mass <= 1e-7f) throw new IllegalArgumentException("invalid dynamic mass");
+        boolean weighted = false;
+        for (float density : copy) {
+            if (!Float.isFinite(density) || density < 0) throw new IllegalArgumentException("invalid density");
+            if (density > 0) weighted = true;
+        }
+        if (!weighted) throw new IllegalArgumentException("at least one shape needs positive density");
+        return new GenericRigidBody(SHAPE_BOX, compoundBounds(values), values, mass, false, copy);
     }
 
     /** Kinematic variant of any shape; pose follows external driving each step. */
@@ -210,6 +245,7 @@ public final class GenericRigidBody implements SimBody {
     @Override public int shape() { return shape; }
     @Override public Vector3f shapeSizeRef() { return shapeSize; }
     @Override public List<BodyShape> collisionShapes() { return collisionShapes; }
+    @Override public float shapeDensity(int index) { return densities == null ? 1f : densities[index]; }
     @Override public float friction() { return friction; }
     @Override public float restitution() { return restitution; }
     @Override public int collisionGroup() { return collisionGroup; }

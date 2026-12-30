@@ -549,6 +549,31 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(['1.0.0-cccccccccc', '1.0.0-aaaaaaaaaa'],
                          [node.text for node in root.findall('versioning/versions/version')])
 
+    def test_native_exports_include_private_methods_without_changing_the_public_abi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            loader = root / native_release.LOADER
+            loader.parent.mkdir(parents=True)
+            public = 'public static native void finalizeBodyMass(long body, float mass);'
+            loader.write_text(public, encoding='utf-8')
+            original = native_release.abi(root)
+            loader.write_text(public + '\n    private static native boolean deferShapeMass(long body);'
+                              '\n    // private static native void obsolete();', encoding='utf-8')
+            self.assertEqual(original, native_release.abi(root))
+            methods = native_release.declarations(root)
+            self.assertEqual({'finalizeBodyMass': ['void', 'long', 'float'], 'deferShapeMass': ['boolean', 'long']},
+                             methods)
+
+            elf = bytearray(synthetic_native('linux-x86_64'))
+            struct.pack_into('<H', elf, 16, 3)  # ET_DYN
+            exports = pipeline.JNI_SYMBOL_PREFIX + 'finalizeBodyMass'
+            with patch.object(native_release, 'command', side_effect=[exports, 'GLIBC_2.34']):
+                with self.assertRaisesRegex(ValueError, 'export table lacks .*deferShapeMass'):
+                    native_release.validate_binary('linux-x86_64', elf, methods)
+            exports += '\n' + pipeline.JNI_SYMBOL_PREFIX + 'deferShapeMass'
+            with patch.object(native_release, 'command', side_effect=[exports, 'GLIBC_2.34']):
+                self.assertEqual('glibc 2.34', native_release.validate_binary('linux-x86_64', elf, methods))
+
     def test_native_input_hash_stability_sensitivity_and_exclusions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
