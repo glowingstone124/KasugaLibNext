@@ -2,6 +2,28 @@
 
 Modelling 与 Render Core 提供可复用的后处理、水体仿真和空间音频能力。它们通过统一渲染管线接入场景，Java 配置项和生命周期说明见 [Javadoc](https://lib.kycraft.cn/docs/reference/README)。
 
+## 相机自动曝光
+
+在客户端注册渲染管线时，为需要自动曝光的视图添加 `AutoExposurePass`。以下示例中，`owner` 是模组自己的 `ResourceLocation`。保留 `scope`，在渲染线程结束这条管线时调用 `scope.close()`。切换镜头时可调用 `exposure.reset()`，让各视图在下一帧重新测光。
+
+```java
+RenderPipelineScope scope = RenderPipelineScope.create(owner);
+CameraExposure.Settings response =
+        new CameraExposure.Settings(0.18, -6, 3, 0.10, 0.50);
+AutoExposurePass exposure = scope.own(new AutoExposurePass(
+        scope, owner.withSuffix("/meter"), response, AutoExposurePass.Encoding.SRGB));
+scope.postProcess(RenderPipelineDescriptor.builder(
+        owner.withSuffix("/exposure"), RenderPhase.POST_PROCESS).build(), exposure);
+```
+
+下图使用同一帧 Lattice 云层，初始曝光为 +2 档。从左至右依次是光照变化后的 0、100 和 1,000 毫秒。目标中灰为 0.18，曝光范围为 −6 到 +3 档。变暗时每 0.10 秒、变亮时每 0.50 秒将剩余档差缩小一半。
+
+![同一片云在三个时刻的曝光](../assets/camera-exposure.jpg)
+
+每个视图用两个 1×1 浮点目标交替保存曝光。GPU 从画面均匀采样 16×16 个点，用线性 RGB 的平均亮度测光，保留原始透明度。采样和输出均为手动转换的 sRGB 时选 `SRGB`。浮点 HDR 或硬件自动转换的目标选 `LINEAR`，在色调映射之前运行。
+
+仅处理一个图层时，给它独立的实例，将两个不同的渲染目标传给 `exposure.apply(post, source, output, nowNanos)`。返回 `false` 时继续使用输入。细小光源可能落在采样点之间。已知场景亮度时，可为每台相机创建一个 `new CameraExposure(response)`，每帧将估算的线性亮度和单调纳秒时间传给 `update`，把返回的增益乘到需要调节的线性颜色上。
+
 ## 黑洞引力透镜
 
 黑洞效果将场景颜色和深度输入后处理管线，对背景进行引力透镜扭曲，并可叠加吸积盘和光晕。将效果绑定到当前世界或场景后，离开宿主时应释放对应句柄。

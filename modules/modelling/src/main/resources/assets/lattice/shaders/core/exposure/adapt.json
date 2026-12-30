@@ -1,0 +1,14 @@
+{
+  "vertex": "lattice:exposure/adapt",
+  "fragment": "lattice:exposure/adapt",
+  "samplers": [
+    { "name": "Scene" },
+    { "name": "Exposure" }
+  ],
+  "uniforms": [
+    { "name": "Metering", "type": "int", "count": 1, "values": [0] },
+    { "name": "Srgb", "type": "int", "count": 1, "values": [0] },
+    { "name": "Meter", "type": "float", "count": 3, "values": [0, 0, 0] },
+    { "name": "Response", "type": "float", "count": 2, "values": [-1, 1] }
+  ]
+}

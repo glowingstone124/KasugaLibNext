@@ -2,6 +2,28 @@
 
 Modelling and Render Core provide reusable post-processing, water simulation, and spatial audio. They integrate with scenes through the managed rendering pipeline. Java configuration and lifecycle contracts live in [Javadoc](https://lib.kycraft.cn/en/docs/reference/README).
 
+## Automatic camera exposure
+
+Register an `AutoExposurePass` during client pipeline setup. Give the pipeline its own `ResourceLocation` as `owner`. Retain the scope and call `scope.close()` on the render thread when the pipeline ends. For a camera cut, call `exposure.reset()` to start each view from its next reading.
+
+```java
+RenderPipelineScope scope = RenderPipelineScope.create(owner);
+CameraExposure.Settings response =
+        new CameraExposure.Settings(0.18, -6, 3, 0.10, 0.50);
+AutoExposurePass exposure = scope.own(new AutoExposurePass(
+        scope, owner.withSuffix("/meter"), response, AutoExposurePass.Encoding.SRGB));
+scope.postProcess(RenderPipelineDescriptor.builder(
+        owner.withSuffix("/exposure"), RenderPhase.POST_PROCESS).build(), exposure);
+```
+
+These frames use the same Lattice cloud image and start at +2 stops. From left to right they show 0, 100 and 1,000 ms after the light changes. The target grey is 0.18 and the exposure range is −6 to +3 stops. The remaining gap in stops halves every 0.10 seconds while darkening and every 0.50 seconds while brightening.
+
+![One cloud field at three exposure times](../assets/camera-exposure.jpg)
+
+Each view alternates between two 1×1 floating-point targets. The GPU meters mean linear luminance on an evenly spaced 16×16 grid and preserves alpha. Use `SRGB` when the shader must decode and encode sRGB. Use `LINEAR` for floating-point HDR or hardware conversions. Apply exposure before tone mapping.
+
+To adjust a single layer, give it a separate pass and call `exposure.apply(post, source, output, nowNanos)` with distinct targets. Keep using the input if the call returns `false`. Small lights can fall between grid samples. If the scene supplies its own estimate, create one `new CameraExposure(response)` per camera. Pass linear luminance and a monotonic nanosecond timestamp to `update` each frame and multiply the desired linear colours by the returned gain.
+
 ## Black-hole lensing
 
 The black-hole effect feeds scene color and depth into a post-processing pass, distorts the background through gravitational lensing, and can add an accretion disk and halo. Attach the effect to the active world or scene and release its handle when the host closes.

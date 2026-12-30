@@ -88,6 +88,7 @@ public final class StandaloneRenderHarness {
             run(results, "shared-preview-windows", cn.kycraft.lattice.rendering.output.gl.PreviewWindowRegression::run);
             run(results, "cumulonimbus-volume", () -> CloudVolumeRegression.run(options.report.getParent()));
             run(results, "sky-cloud-field", () -> SkyCloudRegression.run(options.report.getParent()));
+            run(results, "camera-exposure", ExposureRegression::run);
             if (results.stream().anyMatch(result -> !Boolean.TRUE.equals(result.get("passed")))) {
                 throw new AssertionError("Standalone GPU regression failed; inspect report.json");
             }
