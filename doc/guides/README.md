@@ -6,6 +6,7 @@ Java API 的方法签名和成员说明见 [Javadoc](https://lib.kycraft.cn/docs
 
 | 页面 | 内容 |
 | --- | --- |
+| [手柄输入](gamepads.md) | 手柄热插拔、按键边沿、摇杆与扳机校准、焦点和测试 |
 | [构建与验证入口](verification.md) | Gradle 任务、独立 GL、客户端验收与证据边界 |
 | [真实素材换装与 MC 装备示例](wardrobe-example.md) | RibbonDress 换纹理/换模型、MC 手持物品、客户端截图和性能对照 |
 | [内容接入：方块与物品的模型资源](model-content.md) | blockstate 变体规则、占位模型的作用、item model 两种写法、BEWLR 三步接入与显示变换表 |

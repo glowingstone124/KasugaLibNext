@@ -37,6 +37,15 @@ test {
     useJUnitPlatform()
 }
 
+tasks.register('gamepadGlfwTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks mapped controller polling and callback ownership in a private GLFW process.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'cn.kycraft.lattice.client.input.GamepadGlfwSmoke'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    if (System.getProperty('os.name').startsWith('Mac')) jvmArgs '-XstartOnFirstThread'
+}
+
 sourceSets {
     contentTesting {
         java {
