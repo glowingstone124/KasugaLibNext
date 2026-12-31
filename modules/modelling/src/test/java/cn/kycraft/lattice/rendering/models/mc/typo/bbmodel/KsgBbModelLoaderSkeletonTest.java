@@ -16,7 +16,12 @@ import cn.kycraft.lattice.rendering.models.uml.structure.material.Texture;
 import cn.kycraft.lattice.rendering.models.uml.structure.skeleton.Bone;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -27,6 +32,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -116,6 +122,140 @@ class KsgBbModelLoaderSkeletonTest {
             return Map.of();
         }
     };
+
+    private static JsonObject skinFixture(String kind) throws IOException {
+        try (InputStream input = KsgBbModelLoaderSkeletonTest.class.getResourceAsStream("/models/skin-" + kind + ".bbmodel")) {
+            assertNotNull(input);
+            return JsonParser.parseString(new String(input.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+        }
+    }
+
+    private static ModelInstance skinInstance(JsonObject input) {
+        Material material = new Material(new Texture[0], null);
+        Model model = KsgBbModelLoader.buildSkeletonAndGeometry(BbModelDefinition.parse(input.toString()),
+                Map.of(-1, material), new MaterialSet(List.of(), List.of(material)));
+        return new ModelInstance(model, null, null, null, null, null);
+    }
+
+    @Test
+    void pluginGroupWeightsResolveForwardReferencesAndPreserveUnpaintedVertices() throws IOException {
+        ModelInstance instance = skinInstance(skinFixture("group"));
+        SkeletonInstance skeleton = instance.getSkeletonInstance();
+        assertTrue(skeleton.transform("tip", new Transform().translate(.5f, 0, 0)));
+        skeleton.updateTransform();
+        Map<Vertex, Vertex> positions = skeleton.getVertexTransforms(instance.getModel(), BDEF_BRIDGE);
+        int painted = 0;
+        for (Vertex vertex : instance.getModel().getVertices()) {
+            Vector3f expected = new Vector3f(vertex.getPosition());
+            if (vertex.getBinding().getWeights().length == 2) {
+                painted++;
+                // 75% of an 8 px translation, under a parent rotated by 30 degrees.
+                expected.add(new Vector3f(6f / 16f, 0, 0).rotateZ((float) Math.toRadians(30)));
+            } else {
+                assertEquals("mount", vertex.getBinding().getWeights()[0].getFirst().getName());
+            }
+            assertPosition(positions.get(vertex).getPosition(), expected.x, expected.y, expected.z);
+        }
+        assertEquals(4, painted, "two shared vertices repeated on both faces");
+        assertEquals(16, positions.size());
+    }
+
+    @Test
+    void nativeArmatureBendsEveryCopyOfSharedVerticesThroughTheClipSampler() throws IOException {
+        ModelInstance instance = skinInstance(skinFixture("native"));
+        assertEquals(bone(instance, "lower"), bone(instance, "upper").getParent());
+        assertTrue(instance.getPosing().play("bend", false));
+        instance.animate(1);
+        instance.sample(1);
+        SkeletonInstance skeleton = instance.getSkeletonInstance();
+        skeleton.updateTransform();
+        Map<Vertex, Vertex> positions = skeleton.getVertexTransforms(instance.getModel(), BDEF_BRIDGE);
+        assertEquals(16, positions.size());
+        for (Vertex vertex : instance.getModel().getVertices()) {
+            Vector3f rest = vertex.getPosition();
+            float blend = rest.y * 16 / 24;
+            Vector3f rotated = new Vector3f(rest).sub(0, .75f, 0).rotateZ((float) Math.toRadians(60)).add(0, .75f, 0);
+            Vector3f expected = new Vector3f(rest).lerp(rotated, blend);
+            assertPosition(positions.get(vertex).getPosition(), expected.x, expected.y, expected.z);
+        }
+    }
+
+    @Test
+    void armatureRestAnglesAreAddedBeforeRotationAndPositionKeysUseParentSpace() throws IOException {
+        JsonObject input = skinFixture("native");
+        JsonObject upper = input.getAsJsonArray("elements").get(2).getAsJsonObject();
+        upper.add("rotation", JsonParser.parseString("[90,0,0]"));
+        JsonObject animators = input.getAsJsonArray("animations").get(0).getAsJsonObject().getAsJsonObject("animators");
+        animators.getAsJsonObject(upper.get("uuid").getAsString()).getAsJsonArray("keyframes").add(JsonParser.parseString("""
+                {"channel":"position","time":0,"data_points":[{"x":0,"y":8,"z":0}]}
+                """));
+        JsonObject mount = JsonParser.parseString("""
+                {"uuid":"mount-id","name":"mount","origin":[16,0,0],"rotation":[0,0,90]}
+                """).getAsJsonObject();
+        mount.add("children", input.get("outliner"));
+        input.add("outliner", JsonParser.parseString("[]"));
+        input.getAsJsonArray("outliner").add(mount);
+        ModelInstance instance = skinInstance(input);
+        assertTrue(instance.getPosing().play("bend", false));
+        instance.animate(1);
+        instance.sample(1);
+        instance.getSkeletonInstance().updateTransform();
+        int tips = 0;
+        for (Vertex vertex : instance.getModel().getVertices()) {
+            // Local top row y=24 maps to world x=(16-24)/16 under the rotated mount.
+            Vector3f rest = vertex.getPosition();
+            if (Math.abs(rest.x + .5f) > EPS) continue;
+            tips++;
+            Vector3f expected = new Vector3f(rest.y, .75f, 0).rotateZ((float) Math.toRadians(60))
+                    .add(0, 1.25f, 0).rotateZ((float) Math.toRadians(90)).add(1, 0, 0);
+            assertPosition(skinnedPosition(instance, vertex), expected.x, expected.y, expected.z);
+        }
+        assertEquals(2, tips);
+    }
+
+    @Test
+    void groupSkinRejectsStaleKeysAndInvalidWeights() throws IOException {
+        JsonObject input = skinFixture("group");
+        JsonObject skins = input.getAsJsonObject("lattice").getAsJsonObject("skins");
+        JsonObject vertices = skins.entrySet().iterator().next().getValue().getAsJsonObject();
+        JsonObject weights = vertices.getAsJsonObject("a2");
+        vertices.add("deleted", weights);
+        assertThrows(IllegalArgumentException.class, () -> skinInstance(input));
+        vertices.remove("deleted");
+        weights.addProperty("missing", 1);
+        assertThrows(IllegalArgumentException.class, () -> skinInstance(input));
+        weights.remove("missing");
+        weights.addProperty(weights.keySet().iterator().next(), -1);
+        assertThrows(IllegalArgumentException.class, () -> skinInstance(input));
+    }
+
+    @Test
+    void nativeWeightsAreScopedToTheirMeshAndLimitedToFourStrongest() {
+        JsonObject input = JsonParser.parseString("""
+                {"elements":[
+                  {"type":"armature","uuid":"rig"},
+                  {"type":"armature_bone","uuid":"1","name":"one","vertex_weights":{"a":1,"123456:a":0}},
+                  {"type":"armature_bone","uuid":"2","name":"two","vertex_weights":{"abcdef:a":2}},
+                  {"type":"armature_bone","uuid":"3","name":"three","vertex_weights":{"abcdef:a":3}},
+                  {"type":"armature_bone","uuid":"4","name":"four","vertex_weights":{"abcdef:a":4}},
+                  {"type":"armature_bone","uuid":"5","name":"five","vertex_weights":{"abcdef:a":5}},
+                  {"type":"mesh","uuid":"abcdef-mesh","vertices":{"a":[0,0,0],"b":[1,0,0],"c":[0,1,0]},
+                   "faces":{"f":{"vertices":["a","b","c"],"uv":{"a":[0,0],"b":[1,0],"c":[0,1]}}}}
+                 ],"outliner":[{"uuid":"rig","children":[{"uuid":"1"},{"uuid":"2"},{"uuid":"3"},{"uuid":"4"},
+                        {"uuid":"5"},"abcdef-mesh","123456-mesh"]}]}
+                """).getAsJsonObject();
+        JsonObject other = input.getAsJsonArray("elements").get(6).getAsJsonObject().deepCopy();
+        other.addProperty("uuid", "123456-mesh");
+        input.getAsJsonArray("elements").add(other);
+        Vertex[] vertices = skinInstance(input).getModel().getVertices();
+        assertEquals(6, vertices.length);
+        assertEquals(4, vertices[0].getBinding().getWeights().length);
+        assertEquals("five", vertices[0].getBinding().getWeights()[0].getFirst().getName());
+        assertEquals(5f / 14, vertices[0].getBinding().getWeights()[0].getSecond(), EPS);
+        assertEquals("root", vertices[3].getBinding().getWeights()[0].getFirst().getName());
+        input.getAsJsonArray("elements").get(1).getAsJsonObject().getAsJsonObject("vertex_weights").remove("123456:a");
+        assertEquals("one", skinInstance(input).getModel().getVertices()[3].getBinding().getWeights()[0].getFirst().getName());
+    }
 
     private static ModelInstance loadFanAsset() throws Exception {
         String input = Files.readString(findFanAsset());

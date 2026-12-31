@@ -8,7 +8,7 @@ Blockbench 编辑与预览插件由独立仓库 [Lattice-BlockBenchPlugin](https
 
 | 模型 | 字段位置 | 骨骼来源 |
 |---|---|---|
-| `.bbmodel` | 根 `lattice` | 原生大纲组 |
+| `.bbmodel` | 根 `lattice` | 原生大纲组和 Armature 骨骼 |
 | Java 方块/物品 JSON | 根 `lattice` | 扩展 `bones`，原 `elements` 不变 |
 | Bedrock geometry JSON | 每个 `minecraft:geometry[i].lattice` | 原生 bones + 扩展中的空控制骨骼 |
 
@@ -34,6 +34,18 @@ Blockbench 编辑与预览插件由独立仓库 [Lattice-BlockBenchPlugin](https
 三种扩展都使用 **Blockbench 坐标**：像素长度、角度单位度、+Y 向上。游戏入口将像素转换为 1/16 方块，角度转换为弧度。Bedrock 原生 pivot 的 X 在其既有加载器中反射；扩展已经是 Blockbench 坐标，不再反射。刚体与粒子源 `position` 是相对绑定骨骼的局部偏移；其 `rotation` 为局部 ZYX 欧拉角。Java 组只提供平移枢轴，模型体块原生旋转仍由 `elements[].rotation` 表达。
 
 Java 的 `bindings` 以最终导出的 `elements` **零基索引**对应骨骼 ID：`{"element":0,"bone":"arm-id"}`；null 或未指定绑定则跟随合成根。映射按 codec 的实际大纲遍历顺序生成，不用名称、位置或 Cube.all 顺序猜测。继承父模型的元素时可继承其扩展；子模型有自有元素则不继承父扩展的索引映射。
+
+## 网格蒙皮
+
+使用 Blockbench 的通用模型格式保存完整 `.bbmodel`。原生 Armature 下的 Mesh 可直接使用权重笔刷和动画轨道。加载器按大纲层级读取 `armature_bone` 的父级局部位置和旋转，从 `vertex_weights` 读取权重。优先使用“网格 UUID 前六位 + 冒号 + 顶点键”，旧工程可使用单独的顶点键。每个顶点保留最大的四项，权重相同时按大纲顺序选择。
+
+已有 Group 骨架可在插件的“模型蒙皮”中绑定网格。可选的 `lattice.skins` 按 Mesh UUID、顶点键、Group UUID 依次索引。下面的 `v1` 以 1:3 混合两根骨骼，`v2` 完全跟随第二根。
+
+```json
+{"skins":{"mesh-id":{"v1":{"base-id":0.25,"tip-id":0.75},"v2":{"tip-id":1}}}}
+```
+
+每个顶点指定 1–4 个有限正权重。每张网格选用一种骨架。加载器归一化权重，用现有 BDEF 管线执行线性混合，UV 接缝处拆出的顶点共享同一绑定。未设置权重的顶点仍随最近的命名父组或模型根运动。
 
 ## IK
 

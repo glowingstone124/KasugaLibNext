@@ -156,8 +156,18 @@ public record BbModelAnimation(
      *
      * @param bone exported bone name used when writing a pose
      * @param channels per-channel tracks sorted by increasing keyframe time when parsed
+     * @param restRotation native ArmatureBone bind angles in degrees for additive Euler animation,
+     *                     or null for regular group channels
      */
-    public record BoneAnim(String bone, Map<Channel, List<Keyframe>> channels) {
+    public record BoneAnim(String bone, Map<Channel, List<Keyframe>> channels, @Nullable Vector3f restRotation) {
+        /**
+         * Creates a regular group track.
+         * @param bone exported group name
+         * @param channels keyframes sorted by increasing time for each channel
+         */
+        public BoneAnim(String bone, Map<Channel, List<Keyframe>> channels) {
+            this(bone, channels, null);
+        }
     }
 
     /**
@@ -226,10 +236,11 @@ public record BbModelAnimation(
     public record BezierHandle(Vector3f time, Vector3f value) {
     }
 
-    static BbModelAnimation parse(JsonObject json) {
+    static BbModelAnimation parse(JsonObject json, Map<String, Vector3f> restRotations) {
         Input input = ModelJson.GSON.fromJson(json, Input.class);
         List<BoneAnim> bones = new ArrayList<>();
-        for (AnimatorInput animator : input.animators.values()) {
+        for (Map.Entry<String, AnimatorInput> entry : input.animators.entrySet()) {
+            AnimatorInput animator = entry.getValue();
             if (animator.name == null || animator.name.isEmpty()) continue;
             Map<Channel, List<Keyframe>> byChannel = new HashMap<>();
             for (KeyframeInput keyframe : animator.keyframes) {
@@ -243,7 +254,7 @@ public record BbModelAnimation(
                 keyframes.sort(Comparator.comparingDouble(Keyframe::time));
                 channels.put(channel, List.copyOf(keyframes));
             });
-            bones.add(new BoneAnim(animator.name, Map.copyOf(channels)));
+            bones.add(new BoneAnim(animator.name, Map.copyOf(channels), restRotations.get(entry.getKey())));
         }
         return new BbModelAnimation(input.name == null ? "" : input.name, Loop.get(input.loop), input.length,
                 input.snapping, input.animTimeUpdate == null ? "" : input.animTimeUpdate, List.copyOf(bones));

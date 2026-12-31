@@ -4,6 +4,8 @@ import com.google.gson.JsonParseException;
 import com.mojang.logging.LogUtils;
 import cn.kycraft.lattice.rendering.models.mc.Constants;
 import cn.kycraft.lattice.rendering.models.mc.backend.RenderState;
+import cn.kycraft.lattice.rendering.models.mc.component.ModelComponents;
+import cn.kycraft.lattice.rendering.models.mc.component.ModelComponentsData;
 import cn.kycraft.lattice.rendering.models.mc.java_and_bedrock.IdentifierHelper;
 import cn.kycraft.lattice.rendering.models.mc.java_and_bedrock.data.MCTexture;
 import cn.kycraft.lattice.rendering.models.mc.java_and_bedrock.data.MCTextureData;
@@ -47,7 +49,9 @@ import java.util.Map;
 import static cn.kycraft.lattice.rendering.models.mc.typo.bbmodel.BbModelFaceMaterials.MISSING_TEXTURE;
 
 /**
- * Loads native Blockbench {@code .bbmodel} JSON into the UML model structure.
+ * Loads native Blockbench {@code .bbmodel} JSON into the UML model structure. Native armatures
+ * and {@code lattice.skins} group bindings use up to four normalized BDEF influences per mesh
+ * vertex. Unpainted vertices follow the nearest named ancestor group or the synthetic root.
  * The textured loader uses the Minecraft client's texture services and reuses
  * a material builder; do not run concurrent loads on one loader instance.
  */
@@ -122,11 +126,8 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
     }
 
     /**
-     * Pure geometry + skeleton construction (no Minecraft runtime state): tests drive it directly with
-     * stub materials. Named outliner groups become skeleton bones (bind = pivot offset relative to the
-     * nearest named ancestor, translation-only — the group's own rotation stays baked into the vertices),
-     * so the bind pose is byte-identical to the flattened loader; runtime bone rotations pivot around the
-     * group origin via the BDEF conjugation. Unnamed groups flatten into their nearest named ancestor.
+     * Pure geometry and skeleton construction with caller-provided materials. The loader bakes rest
+     * positions into model space and applies animated transforms through the inverse bind pose.
      */
     static Model buildSkeletonAndGeometry(BbModelDefinition definition, Map<Integer, Material> materials,
                                           MaterialSet materialSet) {
@@ -137,26 +138,32 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
                                           MaterialSet materialSet) {
         List<Vertex> vertices = new ArrayList<>();
         List<Mesh> meshes = new ArrayList<>();
-        var components = cn.kycraft.lattice.rendering.models.mc.component.ModelComponents.parse(definition.components());
+        ModelComponents components = ModelComponents.parse(definition.components());
         Bone root = new Bone(components.isEmpty() ? "root" : components.rootName(), new Transform(), null);
         List<Bone> bones = new ArrayList<>();
         bones.add(root);
 
+        BbModelSkin skin = new BbModelSkin();
+        List<Geometry> geometry = new ArrayList<>();
         if (definition.outliner().isEmpty()) {
             for (BbModelDefinition.Element element : definition.elements().values()) {
-                appendElement(element, BlockBenchTransform.IDENTITY, true, materials, root, vertices, meshes);
+                geometry.add(new Geometry(element, BlockBenchTransform.IDENTITY, root));
             }
         } else {
             // Pass 1: resolve each group's pivot in Blockbench pixels — explicit origin, else the average
             // of the subtree element origins (auto-exported models often drop group origins).
             Map<BbModelDefinition.GroupNode, Vector3f> pivots =
                     computeGroupPivots(definition.outliner(), definition.elements());
-            // Pass 2: walk the outliner building bones + binding vertices to their nearest named ancestor.
+            // Collect the full skeleton before resolving meshes that target later siblings.
             for (BbModelDefinition.OutlineNode node : definition.outliner()) {
-                appendOutline(node, BlockBenchTransform.IDENTITY, true, definition, materials, pivots,
-                        root, ZERO_PX, null, bones, vertices, meshes);
+                appendOutline(node, BlockBenchTransform.IDENTITY, true, definition, pivots,
+                        root, null, bones, skin, geometry);
             }
             wireChildren(bones);
+        }
+        skin.bindGroups(definition);
+        for (Geometry item : geometry) {
+            appendElement(item.element, item.parent, materials, item.bone, skin.weights(item.element.id()), vertices, meshes);
         }
 
         Skeleton skeleton = new Skeleton(bones.toArray(new Bone[0]), root, new cn.kycraft.lattice.rendering.models.uml.structure.skeleton.Anchor[0], null, new Transform());
@@ -164,7 +171,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
         Model model = new Model(
                 vertices.toArray(new Vertex[0]), meshes.toArray(new Mesh[0]), bones.toArray(new Bone[0]), skeleton,
                 materialSet, MeshMode.QUADS,
-                components.isEmpty() ? null : new cn.kycraft.lattice.rendering.models.mc.component.ModelComponentsData(components), null
+                components.isEmpty() ? null : new ModelComponentsData(components), null
         );
         for (int index = 0; index < definition.animations().size(); index++) {
             BbModelAnimation animation = definition.animations().get(index);
@@ -198,6 +205,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             BbModelDefinition.Element element = elements.get(elementNode.elementId());
             return element == null ? null : new Vector3f(element.origin());
         }
+        if (node instanceof BbModelDefinition.ArmatureNode) return null;
         BbModelDefinition.GroupNode group = (BbModelDefinition.GroupNode) node;
         Vector3f explicit = group.origin();
         if (explicit != null) {
@@ -333,21 +341,27 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
         };
     }
 
-    /**
-     * Walks the outliner building both the baked geometry and the skeleton. {@code bindTarget} is the
-     * nearest named ancestor bone (or {@code root}) — unnamed groups keep it, named groups create a new
-     * bone whose children (elements and nested groups) bind to it. {@code parentBonePivotPx} is the
-     * nearest named ancestor's pivot in Blockbench pixels, used for the relative bind offset.
-     */
-    private static void appendOutline(BbModelDefinition.OutlineNode node, BlockBenchTransform parentTransform, boolean parentVisible,
-                               BbModelDefinition definition, BbModelFaceMaterials materials,
+    private record Geometry(BbModelDefinition.Element element, BlockBenchTransform parent, Bone bone) {}
+
+    private static void appendOutline(BbModelDefinition.OutlineNode node, BlockBenchTransform parentTransform,
+                               boolean parentVisible, BbModelDefinition definition,
                                Map<BbModelDefinition.GroupNode, Vector3f> pivots, Bone bindTarget,
-                               Vector3f parentBonePivotPx, @Nullable BlockBenchTransform parentBoneTransform,
-                               List<Bone> bones, List<Vertex> vertices, List<Mesh> meshes) {
+                               @Nullable BlockBenchTransform parentBoneTransform,
+                               List<Bone> bones, BbModelSkin skin, List<Geometry> geometry) {
         if (node instanceof BbModelDefinition.ElementNode elementNode) {
             BbModelDefinition.Element element = definition.elements().get(elementNode.elementId());
-            if (element != null) {
-                appendElement(element, parentTransform, parentVisible, materials, bindTarget, vertices, meshes);
+            if (parentVisible && element != null) geometry.add(new Geometry(element, parentTransform, bindTarget));
+            return;
+        }
+        if (node instanceof BbModelDefinition.ArmatureNode armature) {
+            if (!armature.exported()) return;
+            skin.armature(armature, definition, bindTarget, bones);
+            if (!parentVisible) return;
+            // Native armature children are local to the containing group's origin.
+            BlockBenchTransform local = new BlockBenchTransform(parentTransform.rotation, parentTransform.absoluteOrigin, ZERO_PX);
+            for (String id : armature.elements()) {
+                BbModelDefinition.Element element = definition.elements().get(id);
+                if (element != null) geometry.add(new Geometry(element, local, bindTarget));
             }
             return;
         }
@@ -359,7 +373,6 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
         Vector3f rawOrigin = group.origin() == null ? ZERO_PX : group.origin();
         BlockBenchTransform transform = parentTransform.child(rawOrigin, group.rotation());
         Bone nextBind = bindTarget;
-        Vector3f nextParentPivotPx = parentBonePivotPx;
         BlockBenchTransform nextParentBoneTransform = parentBoneTransform;
         if (!group.name().isEmpty()) {
             Vector3f pivotPx = pivots.get(group);
@@ -375,19 +388,19 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             bone.setParent(bindTarget);
             bones.add(bone);
             nextBind = bone;
-            nextParentPivotPx = pivotPx;
+            skin.group(group.id(), bone);
             nextParentBoneTransform = boneWorld;
         }
         for (BbModelDefinition.OutlineNode child : group.children()) {
-            appendOutline(child, transform, parentVisible && group.visible(), definition, materials, pivots,
-                    nextBind, nextParentPivotPx, nextParentBoneTransform, bones, vertices, meshes);
+            appendOutline(child, transform, parentVisible && group.visible(), definition, pivots,
+                    nextBind, nextParentBoneTransform, bones, skin, geometry);
         }
     }
 
-    private static void appendElement(BbModelDefinition.Element element, BlockBenchTransform parentTransform, boolean parentVisible,
-                               BbModelFaceMaterials materials, Bone bindTarget,
+    private static void appendElement(BbModelDefinition.Element element, BlockBenchTransform parentTransform,
+                               BbModelFaceMaterials materials, Bone bindTarget, Map<String, BoneBinding> weights,
                                List<Vertex> vertices, List<Mesh> meshes) {
-        if (!parentVisible || !element.visible()) return;
+        if (!element.visible()) return;
         boolean mesh = "mesh".equals(element.type());
         // Blockbench 5.2.2 assigns Format.euler_order (ZYX) to groups and cubes, while its Mesh preview
         // leaves three.js' default XYZ order in place. Preserve that distinction in the baked geometry.
@@ -395,7 +408,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
                 ? parentTransform.child(element.origin(), QuaternionHelper.fromXYZDegrees(element.rotation()))
                 : parentTransform.child(element.origin(), element.rotation());
         if (mesh) {
-            appendMeshElement(element, transform, materials, bindTarget, vertices, meshes);
+            appendMeshElement(element, transform, materials, bindTarget, weights, vertices, meshes);
         } else {
             appendCubeElement(element, transform, materials, bindTarget, vertices, meshes);
         }
@@ -409,35 +422,38 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             Vector3f[] positions = cubeFacePositions(entry.getKey(), from, to);
             Vector2f[] uvs = rectangularUvs(entry.getValue().uv(), entry.getValue().rotation());
             Material material = materials.resolve(entry.getValue().texture(), uvs);
-            if (material != null) appendFace(positions, uvs, transform, material, bindTarget, vertices, meshes);
+            if (material != null) appendFace(positions, uvs, transform, material, bindTarget, null, vertices, meshes);
         }
     }
 
     private static void appendMeshElement(BbModelDefinition.Element element, BlockBenchTransform transform,
-                                   BbModelFaceMaterials materials, Bone bindTarget, List<Vertex> vertices, List<Mesh> meshes) {
+                                   BbModelFaceMaterials materials, Bone bindTarget, Map<String, BoneBinding> weights,
+                                   List<Vertex> vertices, List<Mesh> meshes) {
         for (BbModelDefinition.MeshFace face : element.meshFaces()) {
             if (face.vertices().size() < 3) continue;
             List<String> names = face.vertices();
             if (names.size() <= 4) {
                 appendMeshFace(element, sortMeshFaceVertices(element.vertices(), names),
-                        transform, face, materials, bindTarget, vertices, meshes);
+                        transform, face, materials, bindTarget, weights, vertices, meshes);
                 continue;
             }
             for (int index = 1; index < names.size() - 1; index++) {
                 appendMeshFace(element, List.of(names.get(0), names.get(index), names.get(index + 1)),
-                        transform, face, materials, bindTarget, vertices, meshes);
+                        transform, face, materials, bindTarget, weights, vertices, meshes);
             }
         }
     }
 
     private static void appendMeshFace(BbModelDefinition.Element element, List<String> names,
                                 BlockBenchTransform transform, BbModelDefinition.MeshFace face,
-                                BbModelFaceMaterials materials, Bone bindTarget,
+                                BbModelFaceMaterials materials, Bone bindTarget, Map<String, BoneBinding> weights,
                                 List<Vertex> vertices, List<Mesh> meshes) {
+        BoneBinding[] bindings = weights.isEmpty() ? null : new BoneBinding[names.size()];
         Vector3f[] positions = new Vector3f[names.size()];
         Vector2f[] uvs = new Vector2f[names.size()];
         for (int index = 0; index < names.size(); index++) {
             String name = names.get(index);
+            if (bindings != null) bindings[index] = weights.get(name);
             Vector3f position = element.vertices().get(name);
             Vector2f uv = face.uvs().get(name);
             if (position == null || uv == null) return;
@@ -446,7 +462,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
             uvs[index] = new Vector2f(uv);
         }
         Material material = materials.resolve(face.texture(), uvs);
-        if (material != null) appendFace(positions, uvs, transform, material, bindTarget, vertices, meshes);
+        if (material != null) appendFace(positions, uvs, transform, material, bindTarget, bindings, vertices, meshes);
     }
 
     static List<String> sortMeshFaceVertices(Map<String, Vector3f> vertices, List<String> names) {
@@ -478,7 +494,7 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
     }
 
     private static void appendFace(Vector3f[] positions, Vector2f[] uvs, BlockBenchTransform transform, Material material, Bone bindTarget,
-                            List<Vertex> vertices, List<Mesh> meshes) {
+                            @Nullable BoneBinding[] bindings, List<Vertex> vertices, List<Mesh> meshes) {
         Vector3f[] transformed = new Vector3f[positions.length];
         for (int index = 0; index < positions.length; index++) transformed[index] = transform.apply(positions[index]);
         Vector3f cross = new Vector3f(transformed[1]).sub(transformed[0])
@@ -494,9 +510,9 @@ public final class KsgBbModelLoader implements ModelLoader<String, ResourceLocat
         for (int index = 0; index < transformed.length; index++) {
             Vertex vertex = new Vertex(transformed[index], null);
             vertex.addUV(mesh, material, normalizePixelUv(uvs[index], material));
-            // Bind to the nearest named ancestor bone (or root): BDEF skinning conjugates the pivot
-            // translation (W·B⁻¹), so runtime rotations of that bone pivot AROUND its bind origin.
-            vertex.setBinding(new BoneBinding(new Pair[]{Pair.of(bindTarget, 1.0f)}, BoneBindingFunc.BDEF, null));
+            BoneBinding binding = bindings == null ? null : bindings[index];
+            vertex.setBinding(binding != null ? binding
+                    : new BoneBinding(new Pair[]{Pair.of(bindTarget, 1.0f)}, BoneBindingFunc.BDEF, null));
             mesh.getVertices()[index] = vertex;
             vertices.add(vertex);
         }

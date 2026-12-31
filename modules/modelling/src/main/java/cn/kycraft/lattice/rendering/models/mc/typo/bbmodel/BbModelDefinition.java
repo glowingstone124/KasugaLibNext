@@ -83,9 +83,14 @@ public record BbModelDefinition(
                     "emissive".equals(texture.renderMode)));
         }
         Map<String, Element> elements = new HashMap<>();
+        Map<String, ElementInput> rig = new HashMap<>();
         for (JsonObject value : root.elements) {
             ElementInput element = ModelJson.GSON.fromJson(value, ElementInput.class);
             String id = element.uuid != null ? element.uuid : element.id != null ? element.id : "element_" + value.hashCode();
+            if ("armature".equals(element.type) || "armature_bone".equals(element.type)) {
+                rig.put(id, element);
+                continue;
+            }
             Map<Direction, Face> cubeFaces = new HashMap<>();
             List<MeshFace> meshFaces = new ArrayList<>();
             if ("mesh".equals(element.type)) {
@@ -111,19 +116,46 @@ public record BbModelDefinition(
         }
         Map<String, GroupInput> groups = new HashMap<>();
         for (GroupInput group : root.groups) if (!group.uuid.isEmpty()) groups.put(group.uuid, group);
-        List<OutlineNode> outliner = root.outliner.stream().map(value -> outline(value, groups)).toList();
-        List<BbModelAnimation> animations = root.animations.stream().map(BbModelAnimation::parse).toList();
+        List<OutlineNode> outliner = root.outliner.stream().map(value -> outline(value, groups, rig)).toList();
+        Map<String, Vector3f> rotations = new HashMap<>();
+        rig.forEach((id, node) -> {
+            if ("armature_bone".equals(node.type)) rotations.put(id, node.rotation);
+        });
+        List<BbModelAnimation> animations = root.animations.stream().map(clip -> BbModelAnimation.parse(clip, rotations)).toList();
         return new BbModelDefinition(width, height, List.copyOf(textures), Map.copyOf(elements), outliner, animations, root.components);
     }
 
-    private static OutlineNode outline(JsonElement value, Map<String, GroupInput> groups) {
+    private static OutlineNode outline(JsonElement value, Map<String, GroupInput> groups, Map<String, ElementInput> rig) {
         if (value.isJsonPrimitive()) return new ElementNode(ModelJson.GSON.fromJson(value, String.class));
         GroupInput group = ModelJson.GSON.fromJson(value, GroupInput.class);
+        ElementInput armature = rig.get(group.uuid);
+        if (armature != null && "armature".equals(armature.type)) {
+            List<ArmatureBone> bones = new ArrayList<>();
+            List<String> meshes = new ArrayList<>();
+            for (JsonElement child : group.children) {
+                if (child.isJsonPrimitive()) meshes.add(child.getAsString());
+                else bones.add(armatureBone(child, rig));
+            }
+            return new ArmatureNode(armature.export, List.copyOf(bones), List.copyOf(meshes));
+        }
         GroupInput meta = groups.getOrDefault(group.uuid, group);
         Boolean boneVisible = meta.visible == null ? group.visible : meta.visible;
         return new GroupNode(meta.name, meta.visibility && meta.export, !Boolean.FALSE.equals(boneVisible),
                 meta.origin, meta.rotation,
-                group.children.stream().map(child -> outline(child, groups)).toList());
+                group.children.stream().map(child -> outline(child, groups, rig)).toList(), group.uuid);
+    }
+
+    private static ArmatureBone armatureBone(JsonElement value, Map<String, ElementInput> rig) {
+        GroupInput node = ModelJson.GSON.fromJson(value, GroupInput.class);
+        ElementInput bone = rig.get(node.uuid);
+        if (bone == null || !"armature_bone".equals(bone.type) || bone.name.isBlank()) {
+            throw new IllegalArgumentException("Invalid armature bone " + node.uuid);
+        }
+        List<ArmatureBone> children = new ArrayList<>();
+        for (JsonElement child : node.children) {
+            if (child.isJsonObject()) children.add(armatureBone(child, rig));
+        }
+        return new ArmatureBone(bone.name, bone.origin, bone.rotation, Map.copyOf(bone.vertexWeights), List.copyOf(children));
     }
 
     private static final class Input {
@@ -141,7 +173,8 @@ public record BbModelDefinition(
         Integer width, height, uvWidth, uvHeight;
     }
     private static final class ElementInput {
-        String type = "cube", uuid, id;
+        String type = "cube", uuid, id, name = "";
+        Map<String, Float> vertexWeights = Map.of();
         Boolean visibility = true, export = true;
         Vector3f from = new Vector3f(), to = new Vector3f(), origin = new Vector3f(), rotation = new Vector3f();
         Map<String, Vector3f> vertices = Map.of();
@@ -247,9 +280,29 @@ public record BbModelDefinition(
     public record MeshFace(List<String> vertices, Map<String, Vector2f> uvs, int texture) {}
 
     /**
-     * Node in the authored outliner: either a nested group or a reference to an element.
+     * Node in the authored outliner. Armatures carry their own local skeleton and mesh references.
      */
-    public sealed interface OutlineNode permits ElementNode, GroupNode {}
+    public sealed interface OutlineNode permits ElementNode, GroupNode, ArmatureNode {}
+
+    /**
+     * Native Blockbench armature container in its parent group's local space.
+     * @param exported whether to include the rig and meshes in the model
+     * @param bones root bones in outliner order
+     * @param elements direct child element IDs, including the meshes deformed by this rig
+     */
+    public record ArmatureNode(boolean exported, List<ArmatureBone> bones, List<String> elements) implements OutlineNode {}
+
+    /**
+     * One native armature joint. Treat its vectors as read-only.
+     * @param name animation target name
+     * @param origin parent-local pivot offset in pixels
+     * @param rotation parent-local rest angles in ZYX order, in degrees
+     * @param weights raw vertex weights keyed by the first six characters of the mesh UUID,
+     *                a colon and the vertex key, or just the vertex key for legacy projects
+     * @param children directly attached bones in outliner order
+     */
+    public record ArmatureBone(String name, Vector3f origin, Vector3f rotation, Map<String, Float> weights,
+                               List<ArmatureBone> children) {}
 
     /**
      * An outliner leaf that refers to an entry in {@link BbModelDefinition#elements()}.
@@ -269,9 +322,23 @@ public record BbModelDefinition(
      *        and a fallback derived from the resolved child origins for the bone pivot
      * @param rotation authored Euler angles in degrees, composed ZYX by the loader
      * @param children authored child nodes, in outliner order
+     * @param id native UUID for vertex weight references, or empty when absent
      */
     public record GroupNode(String name, boolean visible, boolean boneVisible, @Nullable Vector3f origin,
-                            Vector3f rotation, List<OutlineNode> children) implements OutlineNode {
+                            Vector3f rotation, List<OutlineNode> children, String id) implements OutlineNode {
+        /**
+         * Creates a group without a UUID for rigid geometry.
+         * @param name skeleton bone name, or empty to flatten this group
+         * @param visible whether geometry is included in the bake
+         * @param boneVisible initial skeleton visibility
+         * @param origin pivot in pixels, or null for automatic derivation
+         * @param rotation ZYX Euler angles in degrees
+         * @param children direct descendants in outliner order
+         */
+        public GroupNode(String name, boolean visible, boolean boneVisible, @Nullable Vector3f origin,
+                         Vector3f rotation, List<OutlineNode> children) {
+            this(name, visible, boneVisible, origin, rotation, children, "");
+        }
         /**
          * Creates a group with its initial bone visibility enabled independently of bake visibility.
          *

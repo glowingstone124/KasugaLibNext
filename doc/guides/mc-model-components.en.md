@@ -8,7 +8,7 @@ Adds a `lattice` object to existing model JSON files. This object does not repla
 
 | Model | Field location | Bone source |
 |---|---|---|
-| `.bbmodel` | Root `lattice` | Native outliner groups |
+| `.bbmodel` | Root `lattice` | Native outliner groups and Armature bones |
 | Java block/item JSON | Root `lattice` | Extension `bones`; base `elements` unchanged |
 | Bedrock geometry JSON | Each `minecraft:geometry[i].lattice` | Native bones + empty control bones from the extension |
 
@@ -34,6 +34,18 @@ Each bone entry contains `id` (a stable project-local identifier; Blockbench use
 All three extension targets use **Blockbench coordinates**: lengths in pixels, angles in degrees, and +Y up. The game entry converts pixels to 1/16 blocks and angles to radians. Bedrock native pivots negate X in the existing Bedrock loader; extension data is already in Blockbench coordinates and is not negated again. Rigid-body and particle-emitter `position` values are local offsets relative to their bound bone, and `rotation` values are local ZYX Euler angles. Java groups provide translation pivots only; native cube rotations continue to be expressed via `elements[].rotation`.
 
 Java `bindings` map **zero-based indices** of the finally exported `elements` to bone IDs: `{"element":0,"bone":"arm-id"}`; `null` or an omitted binding follows the synthetic root. The mapping is generated in the codec's actual outliner traversal order rather than guessing by name, position, or `Cube.all` order. When inheriting a parent model's elements, its extension can be inherited; if a child model defines its own elements, the parent extension's index mappings are not inherited.
+
+## Mesh skinning
+
+Save the complete generic Blockbench project as a `.bbmodel`. For meshes directly under an Armature, use the native weight brush and animation tracks. The loader reads parent-local rest offsets and rotations from each `armature_bone` in the outliner hierarchy. It looks up `vertex_weights` by the first six characters of the mesh UUID, a colon and the vertex key, then falls back to the legacy vertex key alone. The four strongest weights are retained, with ties resolved in outliner order.
+
+Use the plugin's skin editor to bind a mesh to existing Groups. The optional `lattice.skins` object maps mesh UUIDs to vertex keys and then Group UUIDs. Here `v1` blends two bones in a 1:3 ratio and `v2` follows the second bone.
+
+```json
+{"skins":{"mesh-id":{"v1":{"base-id":0.25,"tip-id":0.75},"v2":{"tip-id":1}}}}
+```
+
+Choose one rig per mesh and supply one to four finite positive weights per painted vertex. The loader normalizes them for linear blending through BDEF. Face vertices split at UV seams share their source vertex's binding. Unpainted vertices follow the nearest named parent group or the model root.
 
 ## Inverse Kinematics (IK)
 

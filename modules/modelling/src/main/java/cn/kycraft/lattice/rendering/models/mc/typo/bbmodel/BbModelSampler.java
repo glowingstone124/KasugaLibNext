@@ -72,8 +72,13 @@ public final class BbModelSampler implements AnimationSampler<BbModelAnimation> 
             Vector3f rotation = sampleChannel(bone, BbModelAnimation.Channel.ROTATION, time, new Vector3f());
             Vector3f scale = sampleChannel(bone, BbModelAnimation.Channel.SCALE, time, new Vector3f(1f));
             Transform transform = new Transform();
+            // Armature channels add to the parent-local rest position and Euler angles.
+            // The skeleton multiplies bind * delta, so cancel the rest rotation first.
+            if (bone.restRotation() != null) {
+                transform.mul(QuaternionHelper.fromZYXDegrees(bone.restRotation()).invert());
+                rotation = new Vector3f(rotation).add(bone.restRotation());
+            }
             transform.translate(position.x() / PIXELS_PER_BLOCK, position.y() / PIXELS_PER_BLOCK, position.z() / PIXELS_PER_BLOCK);
-            // Blockbench keyframes use the same Z→Y→X euler composition as the model's own rotations.
             transform.mul(QuaternionHelper.fromZYXDegrees(rotation));
             transform.scale(scale.x(), scale.y(), scale.z());
             builder.bone(bone.bone(), transform, ApplyMode.REPLACE);
